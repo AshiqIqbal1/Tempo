@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:frontend/src/services/service.dart';
 
@@ -11,6 +12,7 @@ class QueueSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final handler = ref.read(audioHandlerProvider);
     final upcoming = handler.upcomingEntries;
+    final thumbnails = ref.watch(mediaUrlsProvider);
 
     return Container(
       height: MediaQuery.of(context).size.height * 0.7,
@@ -58,6 +60,7 @@ class QueueSheet extends ConsumerWidget {
           if (handler.currentTrack case final current?)
             _QueueTile(
               track: current,
+              thumbnailUrl: thumbnails.thumbnail(current.id).toString(),
               isPlaying: true,
               onTap: () {},
               onDismiss: null,
@@ -86,6 +89,7 @@ class QueueSheet extends ConsumerWidget {
                 final queueIndex = upcoming[index].index;
                 return _QueueTile(
                   track: track,
+                  thumbnailUrl: thumbnails.thumbnail(track.id).toString(),
                   isPlaying: false,
                   onTap: () {
                     handler.skipToIndex(queueIndex);
@@ -104,12 +108,14 @@ class QueueSheet extends ConsumerWidget {
 
 class _QueueTile extends StatelessWidget {
   final TrackModel track;
+  final String thumbnailUrl;
   final bool isPlaying;
   final VoidCallback onTap;
   final VoidCallback? onDismiss;
 
   const _QueueTile({
     required this.track,
+    required this.thumbnailUrl,
     required this.isPlaying,
     required this.onTap,
     this.onDismiss,
@@ -138,7 +144,7 @@ class _QueueTile extends StatelessWidget {
                 width: 44,
                 height: 44,
                 child: CachedNetworkImage(
-                  imageUrl: track.thumbnailUrl,
+                  imageUrl: thumbnailUrl,
                   fit: BoxFit.cover,
                   memCacheWidth: 88,
                   memCacheHeight: 88,

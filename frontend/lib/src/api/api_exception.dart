@@ -1,0 +1,44 @@
+/// A failed call to the Tempo server, with a message fit to show the user.
+sealed class ApiException implements Exception {
+  const ApiException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// The server could not be reached (refused, no route, DNS, TLS, dropped).
+final class NetworkException extends ApiException {
+  const NetworkException(this.url, [this.cause])
+    : super('Could not reach the server');
+
+  final Uri url;
+  final Object? cause;
+}
+
+/// The server accepted the request but did not answer in time.
+final class ApiTimeoutException extends ApiException {
+  const ApiTimeoutException(this.url)
+    : super('The server took too long to respond');
+
+  final Uri url;
+}
+
+/// The server answered with a non-2xx status.
+final class HttpStatusException extends ApiException {
+  const HttpStatusException(this.statusCode, [String? serverMessage])
+    : super(serverMessage ?? 'The server returned an error (HTTP $statusCode)');
+
+  final int statusCode;
+}
+
+/// The server answered 2xx with a body the app does not understand.
+final class BadResponseException extends ApiException {
+  const BadResponseException()
+    : super('The server sent an unexpected response');
+}
+
+/// The message to show for any error caught from the data layer.
+String describeError(Object error) =>
+    error is ApiException ? error.message : 'Something went wrong';

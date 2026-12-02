@@ -1,19 +1,27 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/models/playlist.dart';
 import 'package:frontend/src/models/track.dart';
-import 'package:http/http.dart' as http;
+import 'package:frontend/src/widgets/state_views.dart';
 
 Future<void> showAddToPlaylistDialog(
   BuildContext context,
   TrackModel track,
 ) async {
-  final response = await http.get(Uri.parse('${TrackModel.baseUrl}/playlists'));
-  if (response.statusCode != 200) return;
-
-  final List<dynamic> json = jsonDecode(response.body);
-  final playlists = json.map((e) => PlaylistModel.fromJson(e)).toList();
+  final repository = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(playlistRepositoryProvider);
+  final List<PlaylistModel> playlists;
+  try {
+    playlists = await repository.playlists();
+  } catch (e) {
+    if (context.mounted) {
+      showErrorSnackBar(context, e, prefix: 'Could not load playlists');
+    }
+    return;
+  }
 
   if (!context.mounted) return;
 
@@ -68,17 +76,25 @@ Future<void> showAddToPlaylistDialog(
                 ),
               ),
               onTap: () async {
-                await http.post(
-                  Uri.parse('${TrackModel.baseUrl}/playlists/${p.id}/tracks'),
-                  headers: {'Content-Type': 'application/json'},
-                  body: jsonEncode({'track_id': track.id}),
-                );
-                if (ctx.mounted) Navigator.pop(ctx);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(
-                    context,
-                  ).showSnackBar(SnackBar(content: Text('Added to ${p.name}')));
+                Object? failure;
+                try {
+                  await repository.addTrack(p.id, track.id);
+                } catch (e) {
+                  failure = e;
                 }
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (!context.mounted) return;
+                if (failure != null) {
+                  showErrorSnackBar(
+                    context,
+                    failure,
+                    prefix: 'Could not add to ${p.name}',
+                  );
+                  return;
+                }
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(SnackBar(content: Text('Added to ${p.name}')));
               },
             ),
           ),

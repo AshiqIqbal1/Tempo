@@ -36,7 +36,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   just_audio: ^0.10.5
   audio_waveforms: ^2.0.2
-  http: ^1.2.2
+  http: ^1.5.0
   cached_network_image: ^3.4.1
   shared_preferences: ^2.3.3
   audio_service: ^0.18.15                                                 

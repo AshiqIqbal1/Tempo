@@ -1,0 +1,106 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/src/api/media_urls.dart';
+import 'package:frontend/src/api/server_url.dart';
+
+void main() {
+  group('normalizeServerUrl', () {
+    String norm(String input) => normalizeServerUrl(input).toString();
+
+    test('adds http:// when the scheme is missing', () {
+      expect(norm('192.168.1.10:8081'), 'http://192.168.1.10:8081');
+    });
+
+    test('trims surrounding spaces', () {
+      expect(norm('  192.168.1.10:8081  '), 'http://192.168.1.10:8081');
+      expect(norm('\thttp://tempo.lan:8081\n'), 'http://tempo.lan:8081');
+    });
+
+    test('removes trailing slashes', () {
+      expect(norm('http://192.168.1.10:8081/'), 'http://192.168.1.10:8081');
+      expect(norm('192.168.1.10:8081//'), 'http://192.168.1.10:8081');
+    });
+
+    test('keeps https and its default port', () {
+      expect(norm('https://music.example.com'), 'https://music.example.com');
+      expect(norm('https://music.example.com/'), 'https://music.example.com');
+    });
+
+    test('accepts a hostname with a port', () {
+      expect(norm('tempo.local:8081'), 'http://tempo.local:8081');
+      expect(norm('localhost:8081'), 'http://localhost:8081');
+    });
+
+    test('accepts a Tailscale IP with a port', () {
+      expect(norm('100.80.35.106:8081'), 'http://100.80.35.106:8081');
+    });
+
+    test('accepts an IPv6 literal', () {
+      expect(norm('[fd7a:115c::1]:8081'), 'http://[fd7a:115c::1]:8081');
+    });
+
+    test('keeps a sub-path for reverse proxies', () {
+      expect(norm('https://example.com/tempo/'), 'https://example.com/tempo');
+    });
+
+    test('lowercases the scheme and host', () {
+      expect(norm('HTTP://Tempo.LAN:8081'), 'http://tempo.lan:8081');
+    });
+
+    for (final garbage in [
+      '',
+      '   ',
+      'not a url!!',
+      'http://',
+      '://host',
+      'ftp://tempo.lan',
+      'http://tempo.lan:99999',
+      'http://tempo.lan:0',
+      'http://tempo.lan:abc',
+      'tempo lan:8081',
+      'http://-bad-.example.com',
+      'http://user:secret@tempo.lan',
+      'http://tempo.lan:8081?x=1',
+      'http://tempo.lan:8081#top',
+      '!!!',
+    ]) {
+      test('rejects ${garbage.isEmpty ? 'an empty string' : '"$garbage"'}', () {
+        expect(
+          () => normalizeServerUrl(garbage),
+          throwsA(isA<InvalidServerUrl>()),
+        );
+      });
+    }
+
+    test('the rejection message tells the user what to enter', () {
+      try {
+        normalizeServerUrl('not a url!!');
+        fail('expected InvalidServerUrl');
+      } on InvalidServerUrl catch (e) {
+        expect(e.message, contains('192.168.1.10:8081'));
+      }
+    });
+  });
+
+  group('MediaUrls', () {
+    test('builds stream, art and thumbnail URLs from the saved server', () {
+      final urls = MediaUrls(Uri.parse('http://192.168.1.10:8081'));
+      expect(
+        urls.stream(7).toString(),
+        'http://192.168.1.10:8081/tracks/7/stream',
+      );
+      expect(urls.art(7).toString(), 'http://192.168.1.10:8081/tracks/7/art');
+      expect(
+        urls.thumbnail(7).toString(),
+        'http://192.168.1.10:8081/tracks/7/art/thumbnail',
+      );
+    });
+
+    test('keeps a sub-path base', () {
+      final urls = MediaUrls(Uri.parse('https://example.com/tempo'));
+      expect(
+        urls.stream(3).toString(),
+        'https://example.com/tempo/tracks/3/stream',
+      );
+    });
+  });
+}

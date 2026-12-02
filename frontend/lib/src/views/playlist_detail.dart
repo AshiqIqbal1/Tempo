@@ -1,14 +1,14 @@
-import 'dart:convert';
-
 import 'package:audio_service/audio_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:frontend/src/api/api_exception.dart';
 import 'package:frontend/src/audio/handler.dart';
+import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/models/playlist.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:frontend/src/services/service.dart';
-import 'package:http/http.dart' as http;
+import 'package:frontend/src/widgets/state_views.dart';
 
 class PlaylistDetailView extends ConsumerStatefulWidget {
   final PlaylistModel playlist;
@@ -21,7 +21,6 @@ class PlaylistDetailView extends ConsumerStatefulWidget {
 class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
   static const _pageSize = 20;
   static const _allPageSize = 500;
-  bool _failedLoad = false;
   final List<TrackModel> _tracks = [];
   int _offset = 0;
   bool _hasMore = true;
@@ -29,6 +28,8 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
   bool _isLoadingMore = false;
   bool _playing = false;
   late int _count = widget.playlist.trackCount;
+  Object? _error;
+  Object? _loadMoreError;
   final ScrollController _scrollController = ScrollController();
 
   @override
@@ -46,34 +47,43 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
   }
 
   void _onScroll() {
-    if (!_hasMore || _isLoadingMore) return;
+    if (!_hasMore || _isLoadingMore || _loadMoreError != null) return;
     if (_scrollController.position.pixels >=
         _scrollController.position.maxScrollExtent - 300) {
       _loadMore();
     }
   }
 
+  Future<List<TrackModel>> _page(int offset, {int limit = _pageSize}) => ref
+      .read(playlistRepositoryProvider)
+      .tracks(widget.playlist.id, limit: limit, offset: offset);
+
+  void _retry() {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    _fetchTracks();
+  }
+
   Future<void> _fetchTracks() async {
     try {
-      final response = await http.get(
-        Uri.parse(
-          '${TrackModel.baseUrl}/playlists/${widget.playlist.id}/tracks?limit=$_pageSize&offset=0',
-        ),
-      );
-      if (response.statusCode != 200) {
-        throw Exception('status ${response.statusCode}');
-      }
-      final List<dynamic> json = jsonDecode(response.body);
-      final tracks = json.map((e) => TrackModel.fromJson(e)).toList();
+      final tracks = await _page(0);
       if (!mounted) return;
       setState(() {
-        _tracks.addAll(tracks);
+        _tracks
+          ..clear()
+          ..addAll(tracks);
         _offset = tracks.length;
         _hasMore = tracks.length == _pageSize;
         _loading = false;
       });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
     }
   }
 
@@ -88,7 +98,7 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
       }
       await _loadMore(limit: _allPageSize);
       if (!mounted) return false;
-      if (_failedLoad) return false;
+      if (_loadMoreError != null) return false;
     }
     return true;
   }
@@ -120,14 +130,9 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
   /// Returns false (and shows an error) if the server refuses.
   Future<bool> _remove(TrackModel track) async {
     try {
-      final response = await http.delete(
-        Uri.parse(
-          '${TrackModel.baseUrl}/playlists/${widget.playlist.id}/tracks/${track.id}',
-        ),
-      );
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw Exception('status ${response.statusCode}');
-      }
+      await ref
+          .read(playlistRepositoryProvider)
+          .removeTrack(widget.playlist.id, track.id);
     } catch (_) {
       if (mounted) _showError('Could not remove track');
       return false;
@@ -145,19 +150,12 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
   }
 
   Future<void> _loadMore({int limit = _pageSize}) async {
-    _failedLoad = false;
-    setState(() => _isLoadingMore = true);
+    setState(() {
+      _isLoadingMore = true;
+      _loadMoreError = null;
+    });
     try {
-      final response = await http.get(
-        Uri.parse(
-          '${TrackModel.baseUrl}/playlists/${widget.playlist.id}/tracks?limit=$limit&offset=$_offset',
-        ),
-      );
-      if (response.statusCode != 200) {
-        throw Exception('status ${response.statusCode}');
-      }
-      final List<dynamic> json = jsonDecode(response.body);
-      final newTracks = json.map((e) => TrackModel.fromJson(e)).toList();
+      final newTracks = await _page(_offset, limit: limit);
       if (!mounted) return;
       setState(() {
         _tracks.addAll(newTracks);
@@ -165,15 +163,21 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
         _hasMore = newTracks.length == limit;
         _isLoadingMore = false;
       });
-    } catch (_) {
-      _failedLoad = true;
-      if (mounted) setState(() => _isLoadingMore = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadMoreError = e;
+        _isLoadingMore = false;
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final handler = ref.read(audioHandlerProvider);
+    final thumbnails = ref.watch(mediaUrlsProvider);
+    final error = _error;
+    final loadMoreError = _loadMoreError;
 
     return Scaffold(
       body: CustomScrollView(
@@ -204,6 +208,15 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
           if (_loading)
             const SliverFillRemaining(
               child: Center(child: CircularProgressIndicator()),
+            )
+          else if (error != null)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: ErrorView(
+                title: 'Could not load playlist',
+                error: error,
+                onRetry: _retry,
+              ),
             )
           else if (_tracks.isEmpty)
             SliverFillRemaining(
@@ -244,6 +257,26 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
             SliverList(
               delegate: SliverChildBuilderDelegate((context, index) {
                 if (index >= _tracks.length) {
+                  if (loadMoreError != null) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Column(
+                        children: [
+                          Text(
+                            describeError(loadMoreError),
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.4),
+                              fontSize: 13,
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: _loadMore,
+                            child: const Text('Retry'),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
                   return const Padding(
                     padding: EdgeInsets.symmetric(vertical: 24),
                     child: Center(child: CircularProgressIndicator()),
@@ -264,6 +297,7 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
                     track: track,
                     index: index,
                     handler: handler,
+                    thumbnailUrl: thumbnails.thumbnail(track.id).toString(),
                     onTap: () => _play(index),
                   ),
                 );
@@ -281,12 +315,14 @@ class _PlaylistTrackTile extends StatelessWidget {
   final TrackModel track;
   final int index;
   final TempoAudioHandler handler;
+  final String thumbnailUrl;
   final VoidCallback onTap;
 
   const _PlaylistTrackTile({
     required this.track,
     required this.index,
     required this.handler,
+    required this.thumbnailUrl,
     required this.onTap,
   });
 
@@ -326,7 +362,7 @@ class _PlaylistTrackTile extends StatelessWidget {
                     width: 52,
                     height: 52,
                     child: CachedNetworkImage(
-                      imageUrl: track.thumbnailUrl,
+                      imageUrl: thumbnailUrl,
                       fit: BoxFit.cover,
                       memCacheWidth: 256,
                       memCacheHeight: 256,

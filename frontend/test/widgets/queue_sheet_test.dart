@@ -8,11 +8,11 @@ import '../support/fakes.dart';
 void main() {
   testWidgets('queue shows the shuffled upcoming order', (tester) async {
     final handler = FakeHandler()
-      ..fakeCurrent = track(1)
+      ..fakeCurrent = trackModel(1)
       ..fakeUpcoming = [
-        QueueEntry(4, track(4)),
-        QueueEntry(2, track(2)),
-        QueueEntry(3, track(3)),
+        QueueEntry(4, trackModel(4)),
+        QueueEntry(2, trackModel(2)),
+        QueueEntry(3, trackModel(3)),
       ];
     await tester.pumpWidget(
       host(const Scaffold(body: QueueSheet()), handler: handler),

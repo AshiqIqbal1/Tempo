@@ -88,7 +88,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byType(CircularProgressIndicator), findsNothing);
-      expect(find.text('0 tracks'), findsOneWidget);
+      expect(find.text('Could not load tracks'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
     },
     handler: (_) async => http.Response('server error', 500),
   );
@@ -103,7 +104,7 @@ void main() {
     );
     await tester.pumpWidget(const SizedBox());
     pending.complete(jsonResponse([trackJson(10)]));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 31));
     expect(tester.takeException(), isNull);
   }, handler: (_) => pending.future);
 }

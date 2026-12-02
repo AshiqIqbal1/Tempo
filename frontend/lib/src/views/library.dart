@@ -1,22 +1,19 @@
-import 'dart:convert';
-import 'package:flutter/foundation.dart';
-
 import 'package:audio_service/audio_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:frontend/src/audio/handler.dart';
+import 'package:frontend/src/data/providers.dart';
+import 'package:frontend/src/models/library.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:frontend/src/services/service.dart';
 import 'package:frontend/src/views/album_detail.dart';
 import 'package:frontend/src/views/artist_detail.dart';
 import 'package:frontend/src/widgets/add_to_playlist.dart';
-import 'package:http/http.dart' as http;
+import 'package:frontend/src/widgets/state_views.dart';
 
-List<TrackModel> _parseTracks(String body) {
-  final List<dynamic> json = jsonDecode(body);
-  return json.map((e) => TrackModel.fromJson(e)).toList();
-}
+const _emptyLibraryMessage =
+    'No music yet. Add files to your music folder and run a scan.';
 
 class Library extends ConsumerStatefulWidget {
   const Library({super.key});
@@ -26,125 +23,104 @@ class Library extends ConsumerStatefulWidget {
 }
 
 class _LibraryState extends ConsumerState<Library> {
-  static const _maxTracks = 150;
-
-  final List<TrackModel> _tracks = [];
-  late Future<List<TrackModel>> _tracksFuture;
-
-  Future<List<TrackModel>> _fetchRandomTracks() async {
+  Future<void> _refresh() async {
     try {
-      final response = await http.get(
-        Uri.parse('${TrackModel.baseUrl}/tracks/shuffle?limit=$_maxTracks'),
-      );
-      if (response.statusCode != 200) return [];
-      return compute(_parseTracks, response.body);
+      final _ = await ref.refresh(libraryTracksProvider.future);
     } catch (e) {
-      rethrow;
+      if (mounted) showErrorSnackBar(context, e);
     }
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _tracksFuture = _fetchRandomTracks().then((tracks) {
-      setState(() {
-        _tracks.addAll(tracks);
-      });
-      return tracks;
-    });
+  Future<void> _loadMix(TempoAudioHandler handler, int count) async {
+    try {
+      final tracks = await ref
+          .read(libraryRepositoryProvider)
+          .shuffledTracks(limit: count);
+      if (tracks.isNotEmpty) await handler.loadQueue(tracks, 0);
+    } catch (e) {
+      if (mounted) showErrorSnackBar(context, e);
+    }
   }
 
-  Future<void> _loadMix(dynamic handler, int count) async {
+  Future<void> _shuffleAll(
+    TempoAudioHandler handler,
+    List<TrackModel> loaded,
+  ) async {
     try {
-      final response = await http.get(
-        Uri.parse('${TrackModel.baseUrl}/tracks/shuffle?limit=$count'),
-      );
-      if (response.statusCode == 200) {
-        final List<dynamic> json = jsonDecode(response.body);
-        final tracks = json.map((e) => TrackModel.fromJson(e)).toList();
-        if (tracks.isNotEmpty) handler.loadQueue(tracks, 0);
-      }
-    } catch (_) {}
+      final shuffled = await ref
+          .read(libraryRepositoryProvider)
+          .shuffledTracks(limit: 500);
+      if (shuffled.isNotEmpty) await handler.loadQueue(shuffled, 0);
+    } catch (_) {
+      // Offline: shuffle what is already on screen.
+      await handler.loadQueue(loaded, 0);
+      handler.toggleShuffle();
+    }
   }
+
+  Widget _appBar() => SliverAppBar(
+    backgroundColor: const Color(0xFF0A0A0A),
+    surfaceTintColor: Colors.transparent,
+    pinned: true,
+    expandedHeight: 100,
+    flexibleSpace: FlexibleSpaceBar(
+      titlePadding: const EdgeInsets.only(left: 20, bottom: 16),
+      title: const Text(
+        'Library',
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 28,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      background: const ColoredBox(color: Color(0xFF0A0A0A)),
+    ),
+  );
+
+  Widget _empty() => RefreshIndicator(
+    color: Colors.white,
+    backgroundColor: const Color(0xFF1A1A1A),
+    onRefresh: _refresh,
+    child: CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        _appBar(),
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: EmptyView(
+            icon: Icons.library_music_outlined,
+            message: _emptyLibraryMessage,
+            actionLabel: 'Refresh',
+            onAction: () => ref.invalidate(libraryTracksProvider),
+          ),
+        ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     final handler = ref.read(audioHandlerProvider);
+    final thumbnails = ref.watch(mediaUrlsProvider);
 
     return Scaffold(
-      body: FutureBuilder(
-        future: _tracksFuture,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.wifi_off_rounded,
-                    color: Colors.white24,
-                    size: 56,
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Could not load library',
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.5),
-                      fontSize: 16,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  FilledButton.tonal(
-                    onPressed: () => setState(() {
-                      _tracks.clear();
-                      _tracksFuture = _fetchRandomTracks().then((t) {
-                        setState(() => _tracks.addAll(t));
-                        return t;
-                      });
-                    }),
-                    child: const Text('Retry'),
-                  ),
-                ],
-              ),
-            );
-          }
+      body: asyncView(
+        ref.watch(libraryTracksProvider),
+        error: (error) => ErrorView(
+          title: 'Could not load library',
+          error: error,
+          onRetry: () => ref.invalidate(libraryTracksProvider),
+        ),
+        data: (tracks) {
+          if (tracks.isEmpty) return _empty();
 
           return RefreshIndicator(
             color: Colors.white,
             backgroundColor: const Color(0xFF1A1A1A),
-            onRefresh: () async {
-              try {
-                final tracks = await _fetchRandomTracks();
-                setState(() {
-                  _tracks
-                    ..clear()
-                    ..addAll(tracks);
-                });
-              } catch (_) {}
-            },
+            onRefresh: _refresh,
             child: CustomScrollView(
               slivers: [
-                SliverAppBar(
-                  backgroundColor: const Color(0xFF0A0A0A),
-                  surfaceTintColor: Colors.transparent,
-                  pinned: true,
-                  expandedHeight: 100,
-                  flexibleSpace: FlexibleSpaceBar(
-                    titlePadding: const EdgeInsets.only(left: 20, bottom: 16),
-                    title: const Text(
-                      'Library',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    background: const ColoredBox(color: Color(0xFF0A0A0A)),
-                  ),
-                ),
+                _appBar(),
                 // Today's Mixes
                 SliverToBoxAdapter(
                   child: Column(
@@ -285,7 +261,7 @@ class _LibraryState extends ConsumerState<Library> {
                     child: Row(
                       children: [
                         Text(
-                          '${_tracks.length} tracks',
+                          '${tracks.length} tracks',
                           style: TextStyle(
                             color: Colors.white.withValues(alpha: 0.4),
                             fontSize: 13,
@@ -293,31 +269,9 @@ class _LibraryState extends ConsumerState<Library> {
                           ),
                         ),
                         const Spacer(),
-                        if (_tracks.isNotEmpty)
+                        if (tracks.isNotEmpty)
                           TextButton.icon(
-                            onPressed: () async {
-                              try {
-                                final response = await http.get(
-                                  Uri.parse(
-                                    '${TrackModel.baseUrl}/tracks/shuffle?limit=500',
-                                  ),
-                                );
-                                if (response.statusCode == 200) {
-                                  final List<dynamic> json = jsonDecode(
-                                    response.body,
-                                  );
-                                  final shuffled = json
-                                      .map((e) => TrackModel.fromJson(e))
-                                      .toList();
-                                  if (shuffled.isNotEmpty) {
-                                    handler.loadQueue(shuffled, 0);
-                                  }
-                                }
-                              } catch (_) {
-                                handler.loadQueue(_tracks, 0);
-                                handler.toggleShuffle();
-                              }
-                            },
+                            onPressed: () => _shuffleAll(handler, tracks),
                             icon: const Icon(Icons.shuffle, size: 18),
                             label: const Text('Shuffle'),
                             style: TextButton.styleFrom(
@@ -332,31 +286,26 @@ class _LibraryState extends ConsumerState<Library> {
                 ),
                 SliverList(
                   delegate: SliverChildBuilderDelegate((context, index) {
-                    if (index >= _tracks.length) {
-                      return const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 24),
-                        child: Center(child: CircularProgressIndicator()),
-                      );
-                    }
-                    final track = _tracks[index];
+                    final track = tracks[index];
                     return _TrackTile(
                       track: track,
                       index: index,
                       handler: handler,
+                      thumbnailUrl: thumbnails.thumbnail(track.id).toString(),
                       onTap: () {
                         const window = 25;
-                        final start = (index - window).clamp(0, _tracks.length);
+                        final start = (index - window).clamp(0, tracks.length);
                         final end = (index + window + 1).clamp(
                           0,
-                          _tracks.length,
+                          tracks.length,
                         );
                         handler.loadQueue(
-                          _tracks.sublist(start, end),
+                          tracks.sublist(start, end),
                           index - start,
                         );
                       },
                     );
-                  }, childCount: _tracks.length),
+                  }, childCount: tracks.length),
                 ),
                 const SliverToBoxAdapter(child: SizedBox(height: 96)),
               ],
@@ -372,11 +321,13 @@ class _TrackTile extends StatelessWidget {
   final TrackModel track;
   final int index;
   final TempoAudioHandler handler;
+  final String thumbnailUrl;
   final VoidCallback onTap;
   const _TrackTile({
     required this.track,
     required this.index,
     required this.handler,
+    required this.thumbnailUrl,
     required this.onTap,
   });
 
@@ -420,7 +371,7 @@ class _TrackTile extends StatelessWidget {
                     width: 52,
                     height: 52,
                     child: CachedNetworkImage(
-                      imageUrl: track.thumbnailUrl,
+                      imageUrl: thumbnailUrl,
                       fit: BoxFit.cover,
                       memCacheWidth: 256,
                       memCacheHeight: 256,
@@ -539,41 +490,42 @@ class _MixCard extends StatelessWidget {
   }
 }
 
-class _ArtistBrowser extends StatefulWidget {
-  const _ArtistBrowser();
-  @override
-  State<_ArtistBrowser> createState() => _ArtistBrowserState();
+/// Loading, error and empty slivers for the browse pages, or null once
+/// there is something to list.
+Widget? _browseState<T>(
+  AsyncValue<List<T>> value, {
+  required String errorTitle,
+  required String emptyMessage,
+  required IconData emptyIcon,
+  required VoidCallback onRetry,
+}) {
+  if (value.hasValue && value.requireValue.isNotEmpty) return null;
+  return SliverFillRemaining(
+    hasScrollBody: false,
+    child: asyncView(
+      value,
+      error: (error) =>
+          ErrorView(title: errorTitle, error: error, onRetry: onRetry),
+      data: (_) => EmptyView(icon: emptyIcon, message: emptyMessage),
+    ),
+  );
 }
 
-class _ArtistBrowserState extends State<_ArtistBrowser> {
-  List<Map<String, dynamic>> _artists = [];
-  bool _loading = true;
+class _ArtistBrowser extends ConsumerWidget {
+  const _ArtistBrowser();
 
   @override
-  void initState() {
-    super.initState();
-    _fetch();
-  }
+  Widget build(BuildContext context, WidgetRef ref) {
+    final value = ref.watch(artistsProvider);
+    final artists = value.valueOrNull ?? const <ArtistSummary>[];
+    final state = _browseState(
+      value,
+      errorTitle: 'Could not load artists',
+      emptyMessage: 'No artists yet',
+      emptyIcon: Icons.person_outline,
+      onRetry: () => ref.invalidate(artistsProvider),
+    );
 
-  Future<void> _fetch() async {
-    try {
-      final response = await http.get(
-        Uri.parse('${TrackModel.baseUrl}/artists'),
-      );
-      if (response.statusCode == 200) {
-        final List<dynamic> json = jsonDecode(response.body);
-        setState(() {
-          _artists = json.cast<Map<String, dynamic>>();
-          _loading = false;
-        });
-      }
-    } catch (_) {
-      setState(() => _loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
     return Scaffold(
       body: CustomScrollView(
         slivers: [
@@ -599,14 +551,12 @@ class _ArtistBrowserState extends State<_ArtistBrowser> {
               background: const ColoredBox(color: Color(0xFF0A0A0A)),
             ),
           ),
-          if (_loading)
-            const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
-            )
+          if (state != null)
+            state
           else
             SliverList(
               delegate: SliverChildBuilderDelegate((context, index) {
-                final a = _artists[index];
+                final a = artists[index];
                 return ListTile(
                   leading: CircleAvatar(
                     backgroundColor: Colors.white.withValues(alpha: 0.08),
@@ -617,14 +567,14 @@ class _ArtistBrowserState extends State<_ArtistBrowser> {
                     ),
                   ),
                   title: Text(
-                    a['artist'] as String,
+                    a.name,
                     style: const TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   subtitle: Text(
-                    '${a['track_count']} tracks',
+                    '${a.trackCount} tracks',
                     style: TextStyle(
                       color: Colors.white.withValues(alpha: 0.4),
                       fontSize: 12,
@@ -638,13 +588,13 @@ class _ArtistBrowserState extends State<_ArtistBrowser> {
                     context,
                     MaterialPageRoute(
                       builder: (_) => ArtistDetailView(
-                        artist: a['artist'] as String,
-                        trackCount: a['track_count'] as int,
+                        artist: a.name,
+                        trackCount: a.trackCount,
                       ),
                     ),
                   ),
                 );
-              }, childCount: _artists.length),
+              }, childCount: artists.length),
             ),
         ],
       ),
@@ -652,41 +602,22 @@ class _ArtistBrowserState extends State<_ArtistBrowser> {
   }
 }
 
-class AlbumBrowser extends StatefulWidget {
+class AlbumBrowser extends ConsumerWidget {
   const AlbumBrowser({super.key});
-  @override
-  State<AlbumBrowser> createState() => _AlbumBrowserState();
-}
-
-class _AlbumBrowserState extends State<AlbumBrowser> {
-  List<Map<String, dynamic>> _albums = [];
-  bool _loading = true;
 
   @override
-  void initState() {
-    super.initState();
-    _fetch();
-  }
+  Widget build(BuildContext context, WidgetRef ref) {
+    final value = ref.watch(albumsProvider);
+    final albums = value.valueOrNull ?? const <AlbumSummary>[];
+    final thumbnails = ref.watch(mediaUrlsProvider);
+    final state = _browseState(
+      value,
+      errorTitle: 'Could not load albums',
+      emptyMessage: 'No albums yet',
+      emptyIcon: Icons.album_outlined,
+      onRetry: () => ref.invalidate(albumsProvider),
+    );
 
-  Future<void> _fetch() async {
-    try {
-      final response = await http.get(
-        Uri.parse('${TrackModel.baseUrl}/albums'),
-      );
-      if (response.statusCode == 200) {
-        final List<dynamic> json = jsonDecode(response.body);
-        setState(() {
-          _albums = json.cast<Map<String, dynamic>>();
-          _loading = false;
-        });
-      }
-    } catch (_) {
-      setState(() => _loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
     return Scaffold(
       body: CustomScrollView(
         slivers: [
@@ -712,10 +643,8 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
               background: const ColoredBox(color: Color(0xFF0A0A0A)),
             ),
           ),
-          if (_loading)
-            const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
-            )
+          if (state != null)
+            state
           else
             SliverPadding(
               padding: const EdgeInsets.all(16),
@@ -727,15 +656,14 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
                   mainAxisSpacing: 12,
                 ),
                 delegate: SliverChildBuilderDelegate((context, index) {
-                  final a = _albums[index];
+                  final a = albums[index];
+                  final artTrack = a.firstTrackId;
                   return GestureDetector(
                     onTap: () => Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (_) => AlbumDetailView(
-                          album: a['album'] as String,
-                          artist: a['artist'] as String,
-                        ),
+                        builder: (_) =>
+                            AlbumDetailView(album: a.title, artist: a.artist),
                       ),
                     ),
                     child: Container(
@@ -751,8 +679,9 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(8),
                               child: CachedNetworkImage(
-                                imageUrl:
-                                    '${TrackModel.baseUrl}/tracks/${a['first_track_id']}/art/thumbnail',
+                                imageUrl: artTrack == null
+                                    ? ''
+                                    : thumbnails.thumbnail(artTrack).toString(),
                                 fit: BoxFit.cover,
                                 memCacheWidth: 256,
                                 memCacheHeight: 256,
@@ -771,7 +700,7 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            a['album'] as String,
+                            a.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -781,7 +710,7 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
                             ),
                           ),
                           Text(
-                            a['artist'] as String,
+                            a.artist,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -793,7 +722,7 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
                       ),
                     ),
                   );
-                }, childCount: _albums.length),
+                }, childCount: albums.length),
               ),
             ),
         ],

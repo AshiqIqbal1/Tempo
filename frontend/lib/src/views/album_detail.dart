@@ -1,59 +1,25 @@
-import 'dart:convert';
-
 import 'package:audio_service/audio_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:frontend/src/services/service.dart';
 import 'package:frontend/src/widgets/add_to_playlist.dart';
-import 'package:http/http.dart' as http;
+import 'package:frontend/src/widgets/state_views.dart';
 
-class AlbumDetailView extends ConsumerStatefulWidget {
+class AlbumDetailView extends ConsumerWidget {
   final String album;
   final String artist;
   const AlbumDetailView({super.key, required this.album, required this.artist});
 
   @override
-  ConsumerState<AlbumDetailView> createState() => _AlbumDetailViewState();
-}
-
-class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
-  List<TrackModel> _tracks = [];
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _fetch();
-  }
-
-  Future<void> _fetch() async {
-    var tracks = <TrackModel>[];
-    try {
-      final response = await http.get(
-        Uri.parse(TrackModel.baseUrl).replace(
-          path: '/albums/tracks',
-          queryParameters: {'album': widget.album, 'artist': widget.artist},
-        ),
-      );
-      if (response.statusCode == 200) {
-        final List<dynamic> json = jsonDecode(response.body);
-        tracks = json.map((e) => TrackModel.fromJson(e)).toList();
-      }
-    } catch (_) {
-      // Network or parse failure: show the empty album.
-    }
-    if (!mounted) return;
-    setState(() {
-      _tracks = tracks;
-      _loading = false;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final handler = ref.read(audioHandlerProvider);
+    final thumbnails = ref.watch(mediaUrlsProvider);
+    final key = (album: album, artist: artist);
+    final value = ref.watch(albumTracksProvider(key));
+    final tracks = value.valueOrNull ?? const <TrackModel>[];
 
     return Scaffold(
       body: CustomScrollView(
@@ -70,7 +36,7 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
             flexibleSpace: FlexibleSpaceBar(
               titlePadding: const EdgeInsets.only(left: 56, bottom: 16),
               title: Text(
-                widget.album,
+                album,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -82,9 +48,21 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
               background: const ColoredBox(color: Color(0xFF0A0A0A)),
             ),
           ),
-          if (_loading)
-            const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
+          if (tracks.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: asyncView(
+                value,
+                error: (error) => ErrorView(
+                  title: 'Could not load tracks',
+                  error: error,
+                  onRetry: () => ref.invalidate(albumTracksProvider(key)),
+                ),
+                data: (_) => const EmptyView(
+                  icon: Icons.music_off_outlined,
+                  message: 'No tracks found for this album',
+                ),
+              ),
             )
           else ...[
             SliverToBoxAdapter(
@@ -93,7 +71,7 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
                 child: Row(
                   children: [
                     Text(
-                      '${_tracks.length} tracks',
+                      '${tracks.length} tracks',
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.4),
                         fontSize: 13,
@@ -101,7 +79,7 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
                     ),
                     const Spacer(),
                     TextButton.icon(
-                      onPressed: () => handler.loadQueue(_tracks, 0),
+                      onPressed: () => handler.loadQueue(tracks, 0),
                       icon: const Icon(Icons.play_arrow, size: 18),
                       label: const Text('Play All'),
                       style: TextButton.styleFrom(
@@ -114,13 +92,13 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
             ),
             SliverList(
               delegate: SliverChildBuilderDelegate((context, index) {
-                final track = _tracks[index];
+                final track = tracks[index];
                 return StreamBuilder<MediaItem?>(
                   stream: handler.mediaItem,
                   builder: (context, snap) {
                     final isPlaying = snap.data?.id == track.id.toString();
                     return InkWell(
-                      onTap: () => handler.loadQueue(_tracks, index),
+                      onTap: () => handler.loadQueue(tracks, index),
                       onLongPress: () =>
                           showAddToPlaylistDialog(context, track),
                       child: Padding(
@@ -136,7 +114,9 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
                                 width: 48,
                                 height: 48,
                                 child: CachedNetworkImage(
-                                  imageUrl: track.thumbnailUrl,
+                                  imageUrl: thumbnails
+                                      .thumbnail(track.id)
+                                      .toString(),
                                   fit: BoxFit.cover,
                                   memCacheWidth: 192,
                                   memCacheHeight: 192,
@@ -188,7 +168,7 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
                     );
                   },
                 );
-              }, childCount: _tracks.length),
+              }, childCount: tracks.length),
             ),
           ],
           const SliverToBoxAdapter(child: SizedBox(height: 96)),

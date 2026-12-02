@@ -1,11 +1,9 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/models/playlist.dart';
-import 'package:frontend/src/models/track.dart';
 import 'package:frontend/src/views/playlist_detail.dart';
-import 'package:http/http.dart' as http;
+import 'package:frontend/src/widgets/state_views.dart';
 
 class PlaylistsView extends ConsumerStatefulWidget {
   const PlaylistsView({super.key});
@@ -15,31 +13,36 @@ class PlaylistsView extends ConsumerStatefulWidget {
 }
 
 class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
-  List<PlaylistModel> _playlists = [];
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _fetchPlaylists();
+  Future<void> _refresh() async {
+    try {
+      final _ = await ref.refresh(playlistsProvider.future);
+    } catch (e) {
+      if (mounted) showErrorSnackBar(context, e);
+    }
   }
 
-  Future<void> _fetchPlaylists() async {
+  Future<void> _create(String name) async {
     try {
-      final response = await http.get(
-        Uri.parse('${TrackModel.baseUrl}/playlists'),
-      );
-      if (response.statusCode == 200) {
-        final List<dynamic> json = jsonDecode(response.body);
-        setState(() {
-          _playlists = json.map((e) => PlaylistModel.fromJson(e)).toList();
-          _loading = false;
-        });
-      }
+      await ref.read(playlistRepositoryProvider).create(name);
     } catch (e) {
-      debugPrint('Playlist fetch error: $e');
-      setState(() => _loading = false);
+      if (mounted) {
+        showErrorSnackBar(context, e, prefix: 'Could not create playlist');
+      }
+      return;
     }
+    if (mounted) ref.invalidate(playlistsProvider);
+  }
+
+  Future<void> _delete(PlaylistModel playlist) async {
+    try {
+      await ref.read(playlistRepositoryProvider).delete(playlist.id);
+    } catch (e) {
+      if (mounted) {
+        showErrorSnackBar(context, e, prefix: 'Could not delete playlist');
+      }
+      return;
+    }
+    if (mounted) ref.invalidate(playlistsProvider);
   }
 
   void _showCreateDialog() {
@@ -60,15 +63,11 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () async {
-              if (controller.text.trim().isEmpty) return;
+            onPressed: () {
+              final name = controller.text.trim();
+              if (name.isEmpty) return;
               Navigator.pop(ctx);
-              await http.post(
-                Uri.parse('${TrackModel.baseUrl}/playlists'),
-                headers: {'Content-Type': 'application/json'},
-                body: jsonEncode({'name': controller.text.trim()}),
-              );
-              _fetchPlaylists();
+              _create(name);
             },
             child: const Text('Create'),
           ),
@@ -79,14 +78,22 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator());
-    }
+    return asyncView(
+      ref.watch(playlistsProvider),
+      error: (error) => ErrorView(
+        title: 'Could not load playlists',
+        error: error,
+        onRetry: () => ref.invalidate(playlistsProvider),
+      ),
+      data: _list,
+    );
+  }
 
+  Widget _list(List<PlaylistModel> playlists) {
     return RefreshIndicator(
       color: Colors.white,
       backgroundColor: const Color(0xFF1A1A1A),
-      onRefresh: _fetchPlaylists,
+      onRefresh: _refresh,
       child: CustomScrollView(
         slivers: [
           SliverAppBar(
@@ -114,7 +121,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
               const SizedBox(width: 8),
             ],
           ),
-          if (_playlists.isEmpty)
+          if (playlists.isEmpty)
             SliverFillRemaining(
               child: Center(
                 child: Column(
@@ -144,7 +151,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
           else
             SliverList(
               delegate: SliverChildBuilderDelegate((context, index) {
-                final playlist = _playlists[index];
+                final playlist = playlists[index];
                 return InkWell(
                   onTap: () async {
                     await Navigator.push(
@@ -153,7 +160,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
                         builder: (_) => PlaylistDetailView(playlist: playlist),
                       ),
                     );
-                    _fetchPlaylists();
+                    if (mounted) ref.invalidate(playlistsProvider);
                   },
                   onLongPress: () => _showDeleteDialog(playlist),
                   child: Padding(
@@ -208,7 +215,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
                     ),
                   ),
                 );
-              }, childCount: _playlists.length),
+              }, childCount: playlists.length),
             ),
           const SliverToBoxAdapter(child: SizedBox(height: 96)),
         ],
@@ -230,12 +237,9 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () async {
+            onPressed: () {
               Navigator.pop(ctx);
-              await http.delete(
-                Uri.parse('${TrackModel.baseUrl}/playlists/${playlist.id}'),
-              );
-              _fetchPlaylists();
+              _delete(playlist);
             },
             child: const Text('Delete'),
           ),

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:frontend/src/api/media_urls.dart';
 import 'package:frontend/src/audio/eq_store.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:just_audio/just_audio.dart';
@@ -8,15 +9,16 @@ import 'package:just_audio/just_audio.dart';
 /// Notification and lock-screen item for [t]. Uses the small thumbnail so the
 /// system does not download and decode the full-size cover; the full-size
 /// cover for the in-app player is in `extras['artUrl']`.
-MediaItem mediaItemFor(TrackModel t, {bool withArt = true}) => MediaItem(
-  id: t.id.toString(),
-  title: t.title,
-  artist: t.artist,
-  album: t.album,
-  artUri: withArt ? Uri.parse(t.thumbnailUrl) : null,
-  extras: withArt ? {'artUrl': t.artUrl} : null,
-  duration: t.durationValue,
-);
+MediaItem mediaItemFor(TrackModel t, MediaUrls urls, {bool withArt = true}) =>
+    MediaItem(
+      id: t.id.toString(),
+      title: t.title,
+      artist: t.artist,
+      album: t.album,
+      artUri: withArt ? urls.thumbnail(t.id) : null,
+      extras: withArt ? {'artUrl': urls.art(t.id).toString()} : null,
+      duration: t.durationValue,
+    );
 
 /// Queue positions that play after [currentIndex], given the player's play
 /// order ([effectiveIndices], which follows the shuffle order).
@@ -74,6 +76,30 @@ class TempoAudioHandler extends BaseAudioHandler
 
   bool get hasQueue => _tracks.isNotEmpty;
 
+  MediaUrls? _urls;
+
+  MediaUrls get _media {
+    final urls = _urls;
+    if (urls == null) throw StateError('No server configured');
+    return urls;
+  }
+
+  /// Points stream and artwork URLs at [baseUrl]. When the server changes
+  /// while a queue is loaded, playback stops and the queue is cleared,
+  /// because track ids from the old server mean nothing on the new one.
+  Future<void> setServer(Uri? baseUrl) async {
+    final previous = _urls?.baseUrl;
+    if (previous == baseUrl) return;
+    _urls = baseUrl == null ? null : MediaUrls(baseUrl);
+    if (previous != null && _tracks.isNotEmpty) {
+      _tracks.clear();
+      queue.add(const []);
+      mediaItem.add(null);
+      await _player.stop();
+      await _player.clearAudioSources();
+    }
+  }
+
   void _broadcastState() {
     playbackState.add(
       PlaybackState(
@@ -120,11 +146,13 @@ class TempoAudioHandler extends BaseAudioHandler
 
     _player.currentIndexStream.listen((index) {
       if (index == null || index >= _tracks.length) return;
-      mediaItem.add(mediaItemFor(_tracks[index]));
+      mediaItem.add(mediaItemFor(_tracks[index], _media));
     });
 
     _player.sequenceStateStream.listen((_) {
-      queue.add(_tracks.map((t) => mediaItemFor(t, withArt: false)).toList());
+      queue.add(
+        _tracks.map((t) => mediaItemFor(t, _media, withArt: false)).toList(),
+      );
     });
   }
 
@@ -155,7 +183,7 @@ class TempoAudioHandler extends BaseAudioHandler
     _consecutiveFailures = 0;
 
     // Broadcast immediately so mini player + notification show up
-    mediaItem.add(mediaItemFor(tracks[start]));
+    mediaItem.add(mediaItemFor(tracks[start], _media));
 
     playbackState.add(
       PlaybackState(
@@ -176,7 +204,7 @@ class TempoAudioHandler extends BaseAudioHandler
     );
 
     final sources = tracks
-        .map((t) => AudioSource.uri(Uri.parse(t.streamUrl)))
+        .map((t) => AudioSource.uri(_media.stream(t.id)))
         .toList();
     try {
       await _player.setAudioSources(
@@ -243,7 +271,7 @@ class TempoAudioHandler extends BaseAudioHandler
   Future<void> appendToQueue(List<TrackModel> newTracks) async {
     _tracks.addAll(newTracks);
     final sources = newTracks
-        .map((t) => AudioSource.uri(Uri.parse(t.streamUrl)))
+        .map((t) => AudioSource.uri(_media.stream(t.id)))
         .toList();
     _player.addAudioSources(sources);
   }

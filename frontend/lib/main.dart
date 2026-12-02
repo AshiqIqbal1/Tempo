@@ -6,12 +6,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:frontend/src/audio/handler.dart';
+import 'package:frontend/src/services/server_config.dart';
 import 'package:frontend/src/services/service.dart';
+import 'package:frontend/src/views/connect_server.dart';
 import 'package:frontend/src/views/library.dart';
 import 'package:frontend/src/views/playlists.dart';
 import 'package:frontend/src/views/search.dart';
 import 'package:frontend/src/views/settings.dart';
 import 'package:frontend/src/widgets/mini_player.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 late TempoAudioHandler _audioHandler;
 
@@ -27,6 +30,8 @@ Future<void> main() async {
     ),
   );
 
+  final prefs = await SharedPreferences.getInstance();
+
   _audioHandler = await AudioService.init(
     builder: () => TempoAudioHandler(),
     config: const AudioServiceConfig(
@@ -38,7 +43,10 @@ Future<void> main() async {
 
   runApp(
     ProviderScope(
-      overrides: [audioHandlerProvider.overrideWithValue(_audioHandler)],
+      overrides: [
+        audioHandlerProvider.overrideWithValue(_audioHandler),
+        sharedPreferencesProvider.overrideWithValue(prefs),
+      ],
       child: const TempoApp(),
     ),
   );
@@ -70,26 +78,57 @@ class TempoApp extends StatelessWidget {
           behavior: SnackBarBehavior.floating,
         ),
       ),
-      home: const HomeScreen(),
+      home: const ServerGate(),
     );
   }
 }
 
-class HomeScreen extends StatefulWidget {
+/// Shows the connect screen until a server is saved, then the app.
+///
+/// The home screen is keyed by the server URL, so switching servers starts
+/// it fresh instead of showing pages loaded from the old server. The audio
+/// handler is told about every change so playback never mixes servers.
+class ServerGate extends ConsumerStatefulWidget {
+  const ServerGate({super.key});
+
+  @override
+  ConsumerState<ServerGate> createState() => _ServerGateState();
+}
+
+class _ServerGateState extends ConsumerState<ServerGate> {
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual<Uri?>(
+      serverUrlProvider,
+      (_, url) => ref.read(audioHandlerProvider).setServer(url),
+      fireImmediately: true,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final server = ref.watch(serverUrlProvider);
+    if (server == null) return const ConnectServerView();
+    return HomeScreen(key: ValueKey(server.toString()));
+  }
+}
+
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends ConsumerState<HomeScreen> {
   int _currentIndex = 0;
   StreamSubscription<String>? _errorSub;
 
   @override
   void initState() {
     super.initState();
-    _errorSub = _audioHandler.playbackErrors.listen((message) {
+    _errorSub = ref.read(audioHandlerProvider).playbackErrors.listen((message) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
