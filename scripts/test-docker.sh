@@ -28,15 +28,21 @@ cat > "$OVERRIDE" <<EOF
 services:
   tempo-init:
     image: $IMG
+    build:
+      labels:
+        tempo-test: $PROJECT
   tempo:
     image: $IMG
+    build:
+      labels:
+        tempo-test: $PROJECT
     ports: !override
       - "$TEST_PORT:8081"
 EOF
 
 # dc ARGS: docker compose on the test stack
 dc() {
-  TEMPO_MUSIC_DIR="${TEMPO_MUSIC_DIR:-$WORK}" \
+  env -u TEMPO_UID -u TEMPO_GID TEMPO_MUSIC_DIR="${TEMPO_MUSIC_DIR:-$WORK}" \
     docker compose -p "$PROJECT" --env-file /dev/null -f "$ROOT/docker-compose.yml" -f "$OVERRIDE" "$@"
 }
 
@@ -45,6 +51,7 @@ cleanup() {
   docker rm -f -v "${PROJECT}-old" "${PROJECT}-run" >/dev/null 2>&1
   docker volume rm -f "${PROJECT}_tempo-data" "${PROJECT}-rootvol" "${PROJECT}-music" >/dev/null 2>&1
   [ "$IMG" = "tempo-test:$PROJECT" ] && docker image rm "$IMG" >/dev/null 2>&1
+  docker image prune -f --filter "label=tempo-test=$PROJECT" >/dev/null 2>&1
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -88,7 +95,7 @@ fixture() {
 }
 
 build_new() {
-  docker build -q -t "$IMG" "$ROOT/backend" >/dev/null
+  docker build -q --label "tempo-test=$PROJECT" -t "$IMG" "$ROOT/backend" >/dev/null
 }
 
 build_old() {
@@ -134,7 +141,7 @@ t_taglib_ffmpeg_present() {
 t_builder_go_matches_gomod() {
   local want got id
   want="go$(awk '$1 == "go" { print $2; exit }' "$ROOT/backend/go.mod")"
-  id="$(docker build -q --target build "$ROOT/backend")" || return 1
+  id="$(docker build -q --label "tempo-test=$PROJECT" --target build "$ROOT/backend")" || return 1
   got="$(docker run --rm "$id" go env GOVERSION)" || return 1
   echo "go.mod: $want, builder: $got"
   [ "$got" = "$want" ]
