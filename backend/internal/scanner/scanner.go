@@ -74,8 +74,12 @@ func Scan(dir string, database *db.DB) error {
 				Path:     path,
 				Duration: getDuration(path),
 			}
-			id, _ := database.InsertTrack(fallback)
-			if id > 0 {
+			id, created, err := database.InsertTrack(fallback)
+			if err != nil {
+				log.Printf("scanner: storing %s: %v", path, err)
+				return nil
+			}
+			if created {
 				rel, _ := filepath.Rel(dir, path)
 				parts := strings.Split(rel, string(filepath.Separator))
 				if len(parts) > 1 && audiobookFolders[parts[0]] {
@@ -107,8 +111,12 @@ func Scan(dir string, database *db.DB) error {
 			newTrack.Album = "Unknown Album"
 		}
 
-		id, err := database.InsertTrack(newTrack)
-		if err != nil || id == 0 {
+		id, created, err := database.InsertTrack(newTrack)
+		if err != nil {
+			log.Printf("scanner: storing %s: %v", path, err)
+			return nil
+		}
+		if !created {
 			return nil
 		}
 
@@ -134,7 +142,9 @@ func Scan(dir string, database *db.DB) error {
 				if pic != nil {
 					thumb, err := _GenerateThumbnail(pic.Data)
 					if err == nil {
-						database.InsertArt(id, pic.Data, thumb)
+						if err := database.InsertArt(id, pic.Data, thumb); err != nil {
+							log.Printf("scanner: storing cover of %s: %v", path, err)
+						}
 					}
 				}
 			}
@@ -165,26 +175,27 @@ func Scan(dir string, database *db.DB) error {
 		if len(ids) == 0 {
 			continue
 		}
-		playlistID, err := database.CreatePlaylist(name)
-		if err != nil || playlistID == 0 {
-			continue
-		}
-		for _, trackID := range ids {
-			database.AddTrackToPlaylist(playlistID, trackID)
-		}
-		log.Printf("created playlist %q with %d tracks", name, len(ids))
+		addToAutoPlaylist(database, name, ids)
 	}
 
 	// Create Audiobooks playlist
 	if len(audiobookTrackIDs) > 0 {
-		playlistID, err := database.CreatePlaylist("Audiobooks")
-		if err == nil && playlistID > 0 {
-			for _, trackID := range audiobookTrackIDs {
-				database.AddTrackToPlaylist(playlistID, trackID)
-			}
-			log.Printf("created playlist %q with %d tracks", "Audiobooks", len(audiobookTrackIDs))
-		}
+		addToAutoPlaylist(database, "Audiobooks", audiobookTrackIDs)
 	}
 
 	return nil
+}
+
+// addToAutoPlaylist appends newly scanned tracks to the named playlist,
+// creating it on first use.
+func addToAutoPlaylist(database *db.DB, name string, trackIDs []int64) {
+	playlistID, err := database.EnsurePlaylist(name)
+	if err == nil {
+		err = database.AddTracksToPlaylist(playlistID, trackIDs)
+	}
+	if err != nil {
+		log.Printf("scanner: adding %d tracks to playlist %q: %v", len(trackIDs), name, err)
+		return
+	}
+	log.Printf("added %d new tracks to playlist %q", len(trackIDs), name)
 }

@@ -1,163 +1,223 @@
 package db
 
 import (
+	"context"
 	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"net/url"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
+// ErrPlaylistExists is returned by CreatePlaylist when the name is taken.
+var ErrPlaylistExists = errors.New("playlist already exists")
+
+// DB is the Tempo database. Every write goes through one connection, so
+// writes never contend with each other. Reads use a separate pool and, in WAL
+// mode, never wait for a write, so a running scan does not fail API requests.
 type DB struct {
-	conn *sql.DB
+	write *sql.DB
+	read  *sql.DB
 }
 
+const busyTimeout = "busy_timeout(5000)"
+
+func dsn(path string, params url.Values) string {
+	return (&url.URL{Scheme: "file", Path: path, RawQuery: params.Encode()}).String()
+}
+
+// writerDSN opens the single write connection. Transactions begin with
+// BEGIN IMMEDIATE so they take the write lock up front instead of failing
+// with SQLITE_BUSY when they upgrade from a read.
+func writerDSN(path string) string {
+	return dsn(path, url.Values{
+		"_pragma": {busyTimeout, "foreign_keys(1)", "synchronous(NORMAL)"},
+		"_txlock": {"immediate"},
+	})
+}
+
+func readerDSN(path string) string {
+	return dsn(path, url.Values{"_pragma": {busyTimeout, "query_only(1)"}})
+}
+
+// New opens the database at path, creating it if needed, and brings its
+// schema up to date (see migrate). It switches the database to WAL mode.
 func New(path string) (*DB, error) {
-
-	db, err := sql.Open("sqlite", path)
-
+	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
+	if fstype, err := filesystemType(filepath.Dir(abs)); err == nil && isNetworkFS(fstype) {
+		log.Print(networkFSWarning(abs, fstype))
+	}
 
-	query := `
-		CREATE TABLE IF NOT EXISTS tracks (
-			id     INTEGER PRIMARY KEY AUTOINCREMENT,
-			title  TEXT NOT NULL,
-			artist TEXT NOT NULL,
-			album  TEXT NOT NULL,
-			path     TEXT NOT NULL UNIQUE,
-			year     INTEGER NOT NULL DEFAULT 0,
-			duration REAL NOT NULL DEFAULT 0
-		)
-	`
-
-	_, err = db.Exec(query)
+	write, err := sql.Open("sqlite", writerDSN(abs))
 	if err != nil {
 		return nil, err
 	}
-
-	_, err = db.Exec(
-		`
-			CREATE TABLE IF NOT EXISTS art 
-			(
-				track_id  INTEGER PRIMARY KEY,
-				data      BLOB,
-				thumbnail BLOB
-			)
-		`,
-	)
-	if err != nil {
+	write.SetMaxOpenConns(1)
+	write.SetMaxIdleConns(1)
+	if err := prepare(context.Background(), write, abs); err != nil {
+		write.Close()
 		return nil, err
 	}
 
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS playlists (
-			id   INTEGER PRIMARY KEY AUTOINCREMENT,
-			name TEXT NOT NULL UNIQUE
-		)
-	`)
+	read, err := sql.Open("sqlite", readerDSN(abs))
 	if err != nil {
+		write.Close()
 		return nil, err
 	}
-
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS playlist_tracks (
-			playlist_id INTEGER NOT NULL,
-			track_id    INTEGER NOT NULL,
-			position    INTEGER NOT NULL,
-			PRIMARY KEY (playlist_id, track_id)
-		)
-	`)
-	if err != nil {
+	readers := max(4, runtime.NumCPU())
+	read.SetMaxOpenConns(readers)
+	read.SetMaxIdleConns(readers)
+	if err := read.Ping(); err != nil {
+		read.Close()
+		write.Close()
 		return nil, err
 	}
-
-	db.Exec("CREATE INDEX IF NOT EXISTS idx_tracks_title ON tracks(title COLLATE NOCASE)")
-	db.Exec("CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist COLLATE NOCASE)")
-	db.Exec("CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album COLLATE NOCASE)")
-
-	return &DB{conn: db}, nil
+	return &DB{write: write, read: read}, nil
 }
 
-func (db *DB) InsertTrack(track models.Track) (int64, error) {
-	query := `
-		INSERT OR IGNORE INTO tracks (title, artist, album, path, year, duration)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`
-
-	result, err := db.conn.Exec(query, track.Title, track.Artist, track.Album, track.Path, track.Year, track.Duration)
+// prepare migrates the schema and only then enables WAL, so a failed backup
+// or migration leaves the original file exactly as it was.
+func prepare(ctx context.Context, write *sql.DB, path string) error {
+	conn, err := write.Conn(ctx)
 	if err != nil {
-		return 0, err
+		return fmt.Errorf("opening database %s: %w", path, err)
 	}
-	return result.LastInsertId()
+	defer conn.Close()
+
+	// The migration may run in rollback-journal mode, where only FULL
+	// guarantees durability across a power cut.
+	if _, err := conn.ExecContext(ctx, "PRAGMA synchronous = FULL"); err != nil {
+		return fmt.Errorf("opening database %s: %w", path, err)
+	}
+	if err := migrate(ctx, conn, path, migrations); err != nil {
+		return err
+	}
+
+	var mode string
+	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode = WAL").Scan(&mode); err != nil {
+		return fmt.Errorf("enabling WAL on %s: %w", path, err)
+	}
+	if mode != "wal" {
+		log.Printf("WARNING: could not enable WAL on %s (journal mode is %q); API requests may fail while a scan runs. Keep the database on a local disk.", path, mode)
+	}
+	_, err = conn.ExecContext(ctx, "PRAGMA synchronous = NORMAL")
+	return err
+}
+
+// Close closes both connection pools.
+func (db *DB) Close() error {
+	return errors.Join(db.read.Close(), db.write.Close())
+}
+
+func (db *DB) inTx(fn func(tx *sql.Tx) error) error {
+	tx, err := db.write.Begin()
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+func sqliteCode(err error) int {
+	var e *sqlite.Error
+	if errors.As(err, &e) {
+		return e.Code()
+	}
+	return 0
+}
+
+// collect reads every row with scan and reports an error that ends the
+// iteration early, so a partial result is never returned as a success.
+func collect[T any](rows *sql.Rows, scan func(*sql.Rows) (T, error)) ([]T, error) {
+	defer rows.Close()
+	var out []T
+	for rows.Next() {
+		v, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func scanTrack(rows *sql.Rows) (models.Track, error) {
+	var t models.Track
+	err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.Year, &t.Duration)
+	return t, err
+}
+
+func (db *DB) queryTracks(query string, args ...any) ([]models.Track, error) {
+	rows, err := db.read.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, scanTrack)
+}
+
+// InsertTrack stores track unless a track with the same path already exists.
+// It returns the id of the track stored at that path and whether this call
+// created it.
+func (db *DB) InsertTrack(track models.Track) (id int64, created bool, err error) {
+	err = db.inTx(func(tx *sql.Tx) error {
+		switch err := tx.QueryRow("SELECT id FROM tracks WHERE path = ?", track.Path).Scan(&id); {
+		case err == nil:
+			return nil // already stored
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+		created = true
+		return tx.QueryRow(`
+			INSERT INTO tracks (title, artist, album, path, year, duration)
+			VALUES (?, ?, ?, ?, ?, ?)
+			RETURNING id
+		`, track.Title, track.Artist, track.Album, track.Path, track.Year, track.Duration).Scan(&id)
+	})
+	if err != nil {
+		return 0, false, err
+	}
+	return id, created, nil
 }
 
 func (db *DB) GetTracks(limit int, offset int) ([]models.Track, error) {
-	query := `
+	return db.queryTracks(`
 		SELECT id, title, artist, album, path, year, duration
 		FROM tracks
 		ORDER BY id
 		LIMIT ? OFFSET ?
-	`
-
-	rows, err := db.conn.Query(query, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var tracks []models.Track
-	for rows.Next() {
-		var track models.Track
-
-		err = rows.Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.Path, &track.Year, &track.Duration)
-		if err != nil {
-			return nil, err
-		}
-
-		tracks = append(tracks, track)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return tracks, nil
+	`, limit, offset)
 }
 
 func (db *DB) GetRandomTracks(limit int) ([]models.Track, error) {
-	query := `
+	return db.queryTracks(`
 		SELECT id, title, artist, album, path, year, duration
 		FROM tracks
 		ORDER BY RANDOM()
 		LIMIT ?
-	`
-
-	rows, err := db.conn.Query(query, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var tracks []models.Track
-	for rows.Next() {
-		var track models.Track
-		err = rows.Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.Path, &track.Year, &track.Duration)
-		if err != nil {
-			return nil, err
-		}
-		tracks = append(tracks, track)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return tracks, nil
+	`, limit)
 }
 
 func (db *DB) SearchTracks(query string, limit int) ([]models.Track, error) {
 	q := "%" + escapeLike(query) + "%"
 	prefix := escapeLike(query) + "%"
-	rows, err := db.conn.Query(`
+	return db.queryTracks(`
 		SELECT id, title, artist, album, path, year, duration
 		FROM tracks
 		WHERE title LIKE ? ESCAPE '\' OR artist LIKE ? ESCAPE '\' OR album LIKE ? ESCAPE '\'
@@ -168,90 +228,82 @@ func (db *DB) SearchTracks(query string, limit int) ([]models.Track, error) {
 			title
 		LIMIT ?
 	`, q, q, q, prefix, prefix, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var tracks []models.Track
-	for rows.Next() {
-		var track models.Track
-		if err := rows.Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.Path, &track.Year, &track.Duration); err != nil {
-			return nil, err
-		}
-		tracks = append(tracks, track)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return tracks, nil
 }
 
 func (db *DB) GetTrack(id int64) (*models.Track, error) {
-	query := `
+	var track models.Track
+	err := db.read.QueryRow(`
 		SELECT id, title, artist, album, path, year, duration
 		FROM tracks
 		WHERE id = ?
-	`
-	var track models.Track
-	err := db.conn.QueryRow(query, id).Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.Path, &track.Year, &track.Duration)
+	`, id).Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.Path, &track.Year, &track.Duration)
 	if err != nil {
 		return nil, err
 	}
-
 	return &track, nil
 }
 
 func (db *DB) InsertArt(trackID int64, art []byte, thumbnail []byte) error {
-	query := `
+	_, err := db.write.Exec(`
 		INSERT OR IGNORE INTO art (track_id, data, thumbnail)
 		VALUES (?, ?, ?)
-	`
-
-	_, err := db.conn.Exec(query, trackID, art, thumbnail)
+	`, trackID, art, thumbnail)
 	return err
 }
 
 func (db *DB) GetArt(trackID int64) ([]byte, error) {
-	query := `
-		SELECT data
-		FROM art
-		WHERE track_id = ?
-	`
 	var data []byte
-	err := db.conn.QueryRow(query, trackID).Scan(&data)
+	err := db.read.QueryRow("SELECT data FROM art WHERE track_id = ?", trackID).Scan(&data)
 	if err != nil {
 		return nil, err
 	}
-
 	return data, nil
 }
 
 func (db *DB) GetThumbnail(trackID int64) ([]byte, error) {
-	query := `
-		SELECT thumbnail
-		FROM art
-		WHERE track_id = ?
-	`
 	var thumbnail []byte
-	err := db.conn.QueryRow(query, trackID).Scan(&thumbnail)
+	err := db.read.QueryRow("SELECT thumbnail FROM art WHERE track_id = ?", trackID).Scan(&thumbnail)
 	if err != nil {
 		return nil, err
 	}
-
 	return thumbnail, nil
 }
 
+// CreatePlaylist creates a playlist and returns its id. It returns
+// ErrPlaylistExists if a playlist with that exact name exists.
 func (db *DB) CreatePlaylist(name string) (int64, error) {
-	result, err := db.conn.Exec("INSERT OR IGNORE INTO playlists (name) VALUES (?)", name)
+	var id int64
+	err := db.write.QueryRow("INSERT INTO playlists (name) VALUES (?) RETURNING id", name).Scan(&id)
+	if sqliteCode(err) == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+		return 0, ErrPlaylistExists
+	}
 	if err != nil {
 		return 0, err
 	}
-	return result.LastInsertId()
+	return id, nil
+}
+
+// EnsurePlaylist returns the id of the playlist with that name, creating it
+// if it does not exist.
+func (db *DB) EnsurePlaylist(name string) (int64, error) {
+	var id int64
+	err := db.inTx(func(tx *sql.Tx) error {
+		switch err := tx.QueryRow("SELECT id FROM playlists WHERE name = ?", name).Scan(&id); {
+		case err == nil:
+			return nil
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+		return tx.QueryRow("INSERT INTO playlists (name) VALUES (?) RETURNING id", name).Scan(&id)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return id, nil
 }
 
 func (db *DB) GetPlaylists() ([]models.Playlist, error) {
-	rows, err := db.conn.Query(`
+	rows, err := db.read.Query(`
 		SELECT p.id, p.name, COUNT(pt.track_id) as track_count
 		FROM playlists p
 		LEFT JOIN playlist_tracks pt ON p.id = pt.playlist_id
@@ -261,24 +313,15 @@ func (db *DB) GetPlaylists() ([]models.Playlist, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var playlists []models.Playlist
-	for rows.Next() {
+	return collect(rows, func(rows *sql.Rows) (models.Playlist, error) {
 		var p models.Playlist
-		if err := rows.Scan(&p.ID, &p.Name, &p.TrackCount); err != nil {
-			return nil, err
-		}
-		playlists = append(playlists, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return playlists, nil
+		err := rows.Scan(&p.ID, &p.Name, &p.TrackCount)
+		return p, err
+	})
 }
 
 func (db *DB) GetPlaylistTracks(playlistID int64, limit, offset int) ([]models.Track, error) {
-	rows, err := db.conn.Query(`
+	return db.queryTracks(`
 		SELECT t.id, t.title, t.artist, t.album, t.path, t.year, t.duration
 		FROM tracks t
 		JOIN playlist_tracks pt ON t.id = pt.track_id
@@ -286,56 +329,61 @@ func (db *DB) GetPlaylistTracks(playlistID int64, limit, offset int) ([]models.T
 		ORDER BY pt.position
 		LIMIT ? OFFSET ?
 	`, playlistID, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var tracks []models.Track
-	for rows.Next() {
-		var t models.Track
-		if err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.Year, &t.Duration); err != nil {
-			return nil, err
-		}
-		tracks = append(tracks, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return tracks, nil
 }
 
+// AddTrackToPlaylist appends a track to a playlist. Adding a track that is
+// already in the playlist does nothing. The playlist and track must exist.
 func (db *DB) AddTrackToPlaylist(playlistID, trackID int64) error {
-	var maxPos int
-	db.conn.QueryRow("SELECT COALESCE(MAX(position), -1) FROM playlist_tracks WHERE playlist_id = ?", playlistID).Scan(&maxPos)
-	_, err := db.conn.Exec("INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id, position) VALUES (?, ?, ?)",
-		playlistID, trackID, maxPos+1)
-	return err
+	return db.AddTracksToPlaylist(playlistID, []int64{trackID})
+}
+
+// AddTracksToPlaylist appends tracks to a playlist in order, in one
+// transaction: either every track is added or none is.
+func (db *DB) AddTracksToPlaylist(playlistID int64, trackIDs []int64) error {
+	return db.inTx(func(tx *sql.Tx) error {
+		var next int64
+		if err := tx.QueryRow(
+			"SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_tracks WHERE playlist_id = ?", playlistID,
+		).Scan(&next); err != nil {
+			return err
+		}
+		stmt, err := tx.Prepare(`
+			INSERT INTO playlist_tracks (playlist_id, track_id, position)
+			VALUES (?, ?, ?)
+			ON CONFLICT (playlist_id, track_id) DO NOTHING
+		`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for _, trackID := range trackIDs {
+			res, err := stmt.Exec(playlistID, trackID, next)
+			if err != nil {
+				return fmt.Errorf("adding track %d to playlist %d: %w", trackID, playlistID, err)
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			next += n
+		}
+		return nil
+	})
 }
 
 func (db *DB) RemoveTrackFromPlaylist(playlistID, trackID int64) error {
-	_, err := db.conn.Exec("DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?", playlistID, trackID)
+	_, err := db.write.Exec("DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?", playlistID, trackID)
 	return err
 }
 
-// DeletePlaylist removes a playlist and its entries in one transaction.
+// DeletePlaylist deletes a playlist; its entries go with it (ON DELETE CASCADE).
 func (db *DB) DeletePlaylist(playlistID int64) error {
-	tx, err := db.conn.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }() // no-op after Commit
-	if _, err := tx.Exec("DELETE FROM playlist_tracks WHERE playlist_id = ?", playlistID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec("DELETE FROM playlists WHERE id = ?", playlistID); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := db.write.Exec("DELETE FROM playlists WHERE id = ?", playlistID)
+	return err
 }
 
 func (db *DB) GetArtists() ([]models.ArtistGroup, error) {
-	rows, err := db.conn.Query("SELECT artist, COUNT(*) FROM tracks GROUP BY artist")
+	rows, err := db.read.Query("SELECT artist, COUNT(*) FROM tracks GROUP BY artist")
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +411,7 @@ func (db *DB) GetArtists() ([]models.ArtistGroup, error) {
 }
 
 func (db *DB) GetAlbums() ([]models.AlbumGroup, error) {
-	rows, err := db.conn.Query(`
+	rows, err := db.read.Query(`
 		SELECT album, artist, COUNT(*) as track_count, MAX(year) as year, MIN(id) as first_track_id
 		FROM tracks
 		GROUP BY album, artist
@@ -372,23 +420,15 @@ func (db *DB) GetAlbums() ([]models.AlbumGroup, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var albums []models.AlbumGroup
-	for rows.Next() {
+	return collect(rows, func(rows *sql.Rows) (models.AlbumGroup, error) {
 		var a models.AlbumGroup
-		if err := rows.Scan(&a.Album, &a.Artist, &a.TrackCount, &a.Year, &a.FirstTrackID); err != nil {
-			return nil, err
-		}
-		albums = append(albums, a)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return albums, nil
+		err := rows.Scan(&a.Album, &a.Artist, &a.TrackCount, &a.Year, &a.FirstTrackID)
+		return a, err
+	})
 }
 
 func (db *DB) GetTracksByArtist(artist string) ([]models.Track, error) {
-	tagRows, err := db.conn.Query("SELECT DISTINCT artist FROM tracks")
+	tagRows, err := db.read.Query("SELECT DISTINCT artist FROM tracks")
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +451,7 @@ func (db *DB) GetTracksByArtist(artist string) ([]models.Track, error) {
 	if len(tags) == 0 {
 		return tracks, nil
 	}
-	rows, err := db.conn.Query(`
+	rows, err := db.read.Query(`
 		SELECT id, title, artist, album, path, year, duration
 		FROM tracks WHERE artist IN (?`+strings.Repeat(",?", len(tags)-1)+`) ORDER BY album, title
 	`, tags...)
@@ -433,31 +473,15 @@ func (db *DB) GetTracksByArtist(artist string) ([]models.Track, error) {
 }
 
 func (db *DB) GetTracksByAlbum(album, artist string) ([]models.Track, error) {
-	rows, err := db.conn.Query(`
+	return db.queryTracks(`
 		SELECT id, title, artist, album, path, year, duration
 		FROM tracks WHERE album = ? AND artist = ? ORDER BY id
 	`, album, artist)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var tracks []models.Track
-	for rows.Next() {
-		var t models.Track
-		if err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.Year, &t.Duration); err != nil {
-			return nil, err
-		}
-		tracks = append(tracks, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return tracks, nil
 }
 
 func (db *DB) GetPlaylistByName(name string) (*models.Playlist, error) {
 	var p models.Playlist
-	err := db.conn.QueryRow(`
+	err := db.read.QueryRow(`
 		SELECT p.id, p.name, COUNT(pt.track_id)
 		FROM playlists p
 		LEFT JOIN playlist_tracks pt ON p.id = pt.playlist_id
@@ -480,12 +504,12 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 func (db *DB) PlaylistExists(id int64) (bool, error) {
 	var exists bool
-	err := db.conn.QueryRow("SELECT EXISTS(SELECT 1 FROM playlists WHERE id = ?)", id).Scan(&exists)
+	err := db.read.QueryRow("SELECT EXISTS(SELECT 1 FROM playlists WHERE id = ?)", id).Scan(&exists)
 	return exists, err
 }
 
 func (db *DB) TrackExists(id int64) (bool, error) {
 	var exists bool
-	err := db.conn.QueryRow("SELECT EXISTS(SELECT 1 FROM tracks WHERE id = ?)", id).Scan(&exists)
+	err := db.read.QueryRow("SELECT EXISTS(SELECT 1 FROM tracks WHERE id = ?)", id).Scan(&exists)
 	return exists, err
 }

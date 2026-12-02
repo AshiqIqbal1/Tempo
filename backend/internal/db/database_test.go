@@ -1,0 +1,513 @@
+package db
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
+)
+
+// openTestDB opens a fresh database in a temporary directory.
+func openTestDB(t *testing.T) (*DB, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "tempo.db")
+	database, err := New(path)
+	if err != nil {
+		t.Fatalf("New(%q): %v", path, err)
+	}
+	t.Cleanup(func() { database.Close() })
+	return database, path
+}
+
+// rawDB opens the file with no pragmas, the way an external tool would.
+func rawDB(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	conn, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open %q: %v", path, err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn
+}
+
+func pragmaString(t *testing.T, conn *sql.DB, name string) string {
+	t.Helper()
+	var v string
+	if err := conn.QueryRow("PRAGMA " + name).Scan(&v); err != nil {
+		t.Fatalf("PRAGMA %s: %v", name, err)
+	}
+	return v
+}
+
+func track(path string) models.Track {
+	base := filepath.Base(path)
+	return models.Track{
+		Title:    strings.TrimSuffix(base, filepath.Ext(base)),
+		Artist:   "Artist",
+		Album:    "Album",
+		Path:     path,
+		Year:     2024,
+		Duration: 20,
+	}
+}
+
+func mustInsert(t *testing.T, database *DB, path string) int64 {
+	t.Helper()
+	id, _, err := database.InsertTrack(track(path))
+	if err != nil {
+		t.Fatalf("InsertTrack(%q): %v", path, err)
+	}
+	return id
+}
+
+func TestJournalModeIsWAL(t *testing.T) {
+	database, path := openTestDB(t)
+	if got := pragmaString(t, database.read, "journal_mode"); got != "wal" {
+		t.Errorf("reader journal_mode = %q, want wal", got)
+	}
+	if got := pragmaString(t, rawDB(t, path), "journal_mode"); got != "wal" {
+		t.Errorf("journal_mode seen by another connection = %q, want wal", got)
+	}
+}
+
+func TestConnectionPragmas(t *testing.T) {
+	database, _ := openTestDB(t)
+	for _, c := range []struct {
+		conn       *sql.DB
+		name, want string
+	}{
+		{database.write, "foreign_keys", "1"},
+		{database.write, "busy_timeout", "5000"},
+		{database.write, "synchronous", "1"}, // NORMAL
+		{database.read, "busy_timeout", "5000"},
+		{database.read, "query_only", "1"},
+	} {
+		if got := pragmaString(t, c.conn, c.name); got != c.want {
+			t.Errorf("PRAGMA %s = %q, want %q", c.name, got, c.want)
+		}
+	}
+	if n := database.write.Stats().MaxOpenConnections; n != 1 {
+		t.Errorf("writer MaxOpenConnections = %d, want 1", n)
+	}
+}
+
+func TestInsertTrackReturnsOwnIDForExistingPath(t *testing.T) {
+	database, _ := openTestDB(t)
+
+	a, created, err := database.InsertTrack(track("/music/a.mp3"))
+	if err != nil || !created {
+		t.Fatalf("insert /a: id=%d created=%v err=%v", a, created, err)
+	}
+	b, created, err := database.InsertTrack(track("/music/b.mp3"))
+	if err != nil || !created {
+		t.Fatalf("insert /b: id=%d created=%v err=%v", b, created, err)
+	}
+	if a == b {
+		t.Fatalf("two paths got the same id %d", a)
+	}
+
+	again, created, err := database.InsertTrack(track("/music/a.mp3"))
+	if err != nil {
+		t.Fatalf("re-insert /a: %v", err)
+	}
+	if again != a {
+		t.Errorf("re-insert /a returned id %d, want its own id %d (id of /b is %d)", again, a, b)
+	}
+	if created {
+		t.Errorf("re-insert /a reported created=true")
+	}
+
+	// Re-inserting must not burn AUTOINCREMENT ids (report finding S4).
+	c := mustInsert(t, database, "/music/c.mp3")
+	if c != b+1 {
+		t.Errorf("next new track got id %d, want %d", c, b+1)
+	}
+}
+
+func TestCreatePlaylistDuplicateIsConflict(t *testing.T) {
+	database, _ := openTestDB(t)
+
+	id, err := database.CreatePlaylist("X")
+	if err != nil || id == 0 {
+		t.Fatalf("create X: id=%d err=%v", id, err)
+	}
+	mustInsert(t, database, "/music/a.mp3") // moves last_insert_rowid elsewhere
+
+	dup, err := database.CreatePlaylist("X")
+	if !errors.Is(err, ErrPlaylistExists) {
+		t.Fatalf("duplicate create: err=%v, want ErrPlaylistExists", err)
+	}
+	if dup != 0 {
+		t.Errorf("duplicate create returned id %d, want 0", dup)
+	}
+
+	playlists, err := database.GetPlaylists()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(playlists) != 1 || playlists[0].ID != id {
+		t.Errorf("playlists = %+v, want only id %d", playlists, id)
+	}
+
+	y, err := database.CreatePlaylist("Y")
+	if err != nil || y == 0 || y == id {
+		t.Errorf("create Y after duplicate: id=%d err=%v", y, err)
+	}
+}
+
+func TestEnsurePlaylistReturnsExistingID(t *testing.T) {
+	database, _ := openTestDB(t)
+	first, err := database.EnsurePlaylist("2021-2026")
+	if err != nil || first == 0 {
+		t.Fatalf("EnsurePlaylist: id=%d err=%v", first, err)
+	}
+	mustInsert(t, database, "/music/a.mp3")
+	second, err := database.EnsurePlaylist("2021-2026")
+	if err != nil || second != first {
+		t.Errorf("EnsurePlaylist again: id=%d err=%v, want %d", second, err, first)
+	}
+}
+
+func TestForeignKeysEnforced(t *testing.T) {
+	database, path := openTestDB(t)
+	trackID := mustInsert(t, database, "/music/a.mp3")
+	playlistID, err := database.CreatePlaylist("P")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := database.AddTrackToPlaylist(playlistID+100, trackID); err == nil {
+		t.Errorf("adding to a missing playlist succeeded")
+	}
+	if err := database.AddTrackToPlaylist(playlistID, trackID+100); err == nil {
+		t.Errorf("adding a missing track succeeded")
+	}
+	if err := database.AddTrackToPlaylist(playlistID, trackID); err != nil {
+		t.Fatalf("valid add: %v", err)
+	}
+
+	// Deleting the playlist removes its entries.
+	if err := database.DeletePlaylist(playlistID); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := rawDB(t, path).QueryRow("SELECT COUNT(*) FROM playlist_tracks").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("%d playlist_tracks rows left after deleting the playlist", n)
+	}
+	assertNoForeignKeyViolations(t, rawDB(t, path))
+}
+
+func TestAddTrackToPlaylistIsIdempotentAndOrdered(t *testing.T) {
+	database, _ := openTestDB(t)
+	playlistID, err := database.CreatePlaylist("P")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for i := 0; i < 3; i++ {
+		ids = append(ids, mustInsert(t, database, fmt.Sprintf("/music/%d.mp3", i)))
+	}
+	for _, id := range append(ids, ids[0]) {
+		if err := database.AddTrackToPlaylist(playlistID, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := database.GetPlaylistTracks(playlistID, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("playlist has %d tracks, want 3", len(got))
+	}
+	for i, tr := range got {
+		if tr.ID != ids[i] {
+			t.Errorf("position %d holds track %d, want %d", i, tr.ID, ids[i])
+		}
+	}
+}
+
+// simulateScan writes the way the scanner does, one track and its art per
+// file, until n files are written or stop is closed.
+func simulateScan(t *testing.T, database *DB, prefix string, n int, stop <-chan struct{}) <-chan error {
+	t.Helper()
+	art := make([]byte, 16<<10)
+	thumb := make([]byte, 4<<10)
+	done := make(chan error, 1)
+	go func() {
+		defer close(done)
+		for i := 0; i < n; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			id, created, err := database.InsertTrack(track(fmt.Sprintf("%s/%05d - Track %d.mp3", prefix, i, i)))
+			if err != nil {
+				done <- fmt.Errorf("scan insert %d: %w", i, err)
+				return
+			}
+			if created {
+				if err := database.InsertArt(id, art, thumb); err != nil {
+					done <- fmt.Errorf("scan art %d: %w", i, err)
+					return
+				}
+			}
+		}
+	}()
+	return done
+}
+
+func TestConcurrentReadsDuringWrites(t *testing.T) {
+	database, _ := openTestDB(t)
+	seed := mustInsert(t, database, "/music/seed.mp3")
+	if _, err := database.CreatePlaylist("P"); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := make(chan struct{})
+	scanDone := simulateScan(t, database, "/music/scan", 100000, stop)
+
+	reads := map[string]func() error{
+		"GetTracks":   func() error { _, err := database.GetTracks(20, 0); return err },
+		"Search":      func() error { _, err := database.SearchTracks("Track", 30); return err },
+		"GetAlbums":   func() error { _, err := database.GetAlbums(); return err },
+		"GetArtists":  func() error { _, err := database.GetArtists(); return err },
+		"GetPlaylist": func() error { _, err := database.GetPlaylists(); return err },
+		"GetTrack":    func() error { _, err := database.GetTrack(seed); return err },
+		"GetRandom":   func() error { _, err := database.GetRandomTracks(50); return err },
+	}
+
+	var failures atomic.Int64
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+	for name, read := range reads {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				if err := read(); err != nil {
+					failures.Add(1)
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = fmt.Errorf("%s: %w", name, err)
+					}
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	written, err := database.GetTracks(2, 0)
+	close(stop)
+	if err := <-scanDone; err != nil {
+		t.Errorf("writer failed: %v", err)
+	}
+	if n := failures.Load(); n > 0 {
+		t.Errorf("%d of %d reads failed during writes; first: %v", n, 50*len(reads), firstErr)
+	}
+	if err != nil || len(written) < 2 {
+		t.Errorf("writer stored nothing while the reads ran (err=%v); the test did not overlap writes", err)
+	}
+}
+
+func TestAddToPlaylistDuringScan(t *testing.T) {
+	database, path := openTestDB(t)
+	playlistID, err := database.CreatePlaylist("During scan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for i := 0; i < 100; i++ {
+		ids = append(ids, mustInsert(t, database, fmt.Sprintf("/music/fav/%03d.mp3", i)))
+	}
+
+	stop := make(chan struct{})
+	scanDone := simulateScan(t, database, "/music/scan", 100000, stop)
+
+	var failed []error
+	for _, id := range ids {
+		if err := database.AddTrackToPlaylist(playlistID, id); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	close(stop)
+	if err := <-scanDone; err != nil {
+		t.Errorf("writer failed: %v", err)
+	}
+	if len(failed) > 0 {
+		t.Fatalf("%d of 100 adds failed during the scan; first: %v", len(failed), failed[0])
+	}
+
+	rows, err := rawDB(t, path).Query("SELECT track_id, position FROM playlist_tracks WHERE playlist_id = ? ORDER BY position", playlistID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	i := 0
+	for rows.Next() {
+		var trackID, pos int64
+		if err := rows.Scan(&trackID, &pos); err != nil {
+			t.Fatal(err)
+		}
+		if i < len(ids) && (trackID != ids[i] || pos != int64(i)) {
+			t.Errorf("row %d = (track %d, position %d), want (track %d, position %d)", i, trackID, pos, ids[i], i)
+		}
+		i++
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if i != len(ids) {
+		t.Errorf("playlist has %d rows, want %d", i, len(ids))
+	}
+}
+
+func TestAddTracksToPlaylistIsAtomic(t *testing.T) {
+	database, path := openTestDB(t)
+	playlistID, err := database.CreatePlaylist("P")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := mustInsert(t, database, "/music/a.mp3")
+	b := mustInsert(t, database, "/music/b.mp3")
+
+	if err := database.AddTracksToPlaylist(playlistID, []int64{a, b + 100}); err == nil {
+		t.Fatalf("batch with a missing track succeeded")
+	}
+	var n int
+	if err := rawDB(t, path).QueryRow("SELECT COUNT(*) FROM playlist_tracks").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("failed batch left %d rows, want 0", n)
+	}
+	if err := database.AddTracksToPlaylist(playlistID, []int64{a, b, a}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := database.GetPlaylistTracks(playlistID, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != a || got[1].ID != b {
+		t.Errorf("playlist = %+v, want [%d %d]", got, a, b)
+	}
+}
+
+// TestRowsErrCheckedAfterEveryLoop fails when a function in this package
+// iterates rows.Next() without also calling Err on the same rows value, so a
+// mid-iteration failure is never returned as a partial success.
+func TestRowsErrCheckedAfterEveryLoop(t *testing.T) {
+	fset := token.NewFileSet()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			var body *ast.BlockStmt
+			switch fn := n.(type) {
+			case *ast.FuncDecl:
+				body = fn.Body
+			case *ast.FuncLit:
+				body = fn.Body
+			default:
+				return true
+			}
+			if body == nil {
+				return true
+			}
+			loops := map[string]token.Pos{}
+			errs := map[string]bool{}
+			ast.Inspect(body, func(n ast.Node) bool {
+				if _, ok := n.(*ast.FuncLit); ok && n != body {
+					return false // nested functions are checked on their own
+				}
+				switch s := n.(type) {
+				case *ast.ForStmt:
+					if v, ok := methodCallOn(s.Cond, "Next"); ok {
+						loops[v] = s.Pos()
+					}
+				case *ast.CallExpr:
+					if v, ok := methodCallOn(s, "Err"); ok {
+						errs[v] = true
+					}
+				}
+				return true
+			})
+			for v, pos := range loops {
+				checked++
+				if !errs[v] {
+					t.Errorf("%s: loop over %s.Next() without %s.Err()", fset.Position(pos), v, v)
+				}
+			}
+			return true
+		})
+	}
+	if checked == 0 {
+		t.Fatal("found no row loops; the check is not looking at the right files")
+	}
+}
+
+func methodCallOn(e ast.Expr, method string) (string, bool) {
+	call, ok := e.(*ast.CallExpr)
+	if !ok {
+		return "", false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != method {
+		return "", false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return "", false
+	}
+	return id.Name, true
+}
+
+func assertNoForeignKeyViolations(t *testing.T, conn *sql.DB) {
+	t.Helper()
+	rows, err := conn.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		n++
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("PRAGMA foreign_key_check returned %d rows, want 0", n)
+	}
+}
+
+func TestMain(m *testing.M) {
+	if path := os.Getenv(crashChildEnv); path != "" {
+		os.Exit(runCrashChild(path))
+	}
+	os.Exit(m.Run())
+}

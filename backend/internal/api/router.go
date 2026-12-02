@@ -12,6 +12,7 @@ import (
 
 // Store is the data access the HTTP layer needs. *db.DB implements it.
 // Lookups of a single row return sql.ErrNoRows when the row does not exist.
+// CreatePlaylist returns db.ErrPlaylistExists when the name is taken.
 type Store interface {
 	GetTracks(limit, offset int) ([]models.Track, error)
 	GetRandomTracks(limit int) ([]models.Track, error)

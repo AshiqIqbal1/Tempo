@@ -1,0 +1,263 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// A migration moves the schema from version-1 to version. PRAGMA
+// user_version records the last migration applied; a database created before
+// migrations existed is version 0. To change the schema, append a migration.
+// Never edit one that has shipped.
+type migration struct {
+	version int
+	name    string
+	up      func(ctx context.Context, tx *sql.Tx) error
+}
+
+var migrations = []migration{
+	{1, "foreign keys on playlist entries, orphan entries removed", migrateV1},
+}
+
+func latestVersion() int { return migrations[len(migrations)-1].version }
+
+// migrate brings the database at path up to the last of ms. Before the first
+// pending migration it copies the database to <path>.pre-v<N>.bak, unless the
+// database is still empty. Each migration runs in its own transaction, so a
+// failure (a full disk, say) leaves the database at the previous version.
+// conn must be the only connection writing to the database.
+func migrate(ctx context.Context, conn *sql.Conn, path string, ms []migration) error {
+	current, err := userVersion(ctx, conn)
+	if err != nil {
+		return fmt.Errorf("reading schema version of %s: %w", path, err)
+	}
+	latest := ms[len(ms)-1].version
+	if current > latest {
+		return fmt.Errorf("database %s has schema version %d, but this server supports versions up to %d; run a newer Tempo release or restore a backup", path, current, latest)
+	}
+	var pending []migration
+	for _, m := range ms {
+		if m.version > current {
+			pending = append(pending, m)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+
+	empty, err := isEmpty(ctx, conn)
+	if err != nil {
+		return fmt.Errorf("inspecting %s: %w", path, err)
+	}
+	if !empty {
+		dest := fmt.Sprintf("%s.pre-v%d.bak", path, pending[0].version)
+		if err := backup(ctx, conn, dest); err != nil {
+			return fmt.Errorf("writing backup %s before migration %d: %w (the database was not changed)", dest, pending[0].version, err)
+		}
+		log.Printf("database: backed up %s to %s", path, dest)
+	}
+
+	for _, m := range pending {
+		if err := apply(ctx, conn, m); err != nil {
+			return fmt.Errorf("migration %d (%s) of %s failed: %w (the database was left at version %d)", m.version, m.name, path, err, current)
+		}
+		current = m.version
+		log.Printf("database: applied migration %d (%s)", m.version, m.name)
+	}
+	return nil
+}
+
+func userVersion(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (int, error) {
+	var v int
+	err := q.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v)
+	return v, err
+}
+
+func isEmpty(ctx context.Context, conn *sql.Conn) (bool, error) {
+	var n int
+	err := conn.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+	).Scan(&n)
+	return n == 0, err
+}
+
+// backup writes a consistent copy of the database to dest. It writes to a
+// temporary file first and renames it into place only once the copy is
+// complete and synced, so dest is never a partial file.
+func backup(ctx context.Context, conn *sql.Conn, dest string) error {
+	tmp := dest + ".tmp"
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	err := func() error {
+		if _, err := conn.ExecContext(ctx, "VACUUM INTO ?", tmp); err != nil {
+			return err
+		}
+		// VACUUM INTO does not sync its output.
+		f, err := os.Open(tmp)
+		if err != nil {
+			return err
+		}
+		if err := f.Sync(); err != nil {
+			f.Close()
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+		return os.Rename(tmp, dest)
+	}()
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	// Best effort: persist the rename. Some filesystems cannot sync a directory.
+	if d, err := os.Open(filepath.Dir(dest)); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
+	return nil
+}
+
+func apply(ctx context.Context, conn *sql.Conn, m migration) (err error) {
+	// Rebuilding a table needs foreign keys off (the pragma is ignored inside
+	// a transaction); they are checked explicitly before the commit.
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+		return err
+	}
+	defer func() {
+		if _, ferr := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON"); ferr != nil && err == nil {
+			err = ferr
+		}
+	}()
+
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Another process may have applied it while this one waited for the lock.
+	if v, err := userVersion(ctx, tx); err != nil || v >= m.version {
+		return err
+	}
+	if err := m.up(ctx, tx); err != nil {
+		return err
+	}
+	if err := foreignKeyCheck(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", m.version)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func foreignKeyCheck(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return err
+	}
+	violations, err := collect(rows, func(rows *sql.Rows) (string, error) {
+		var table, parent string
+		var rowid sql.NullInt64
+		var fkid int
+		err := rows.Scan(&table, &rowid, &parent, &fkid)
+		return fmt.Sprintf("%s row %d references a missing %s row", table, rowid.Int64, parent), err
+	})
+	if err != nil {
+		return err
+	}
+	if len(violations) > 0 {
+		return fmt.Errorf("foreign key check found %d violations, first: %s", len(violations), violations[0])
+	}
+	return nil
+}
+
+func execAll(ctx context.Context, tx *sql.Tx, stmts ...string) error {
+	for _, s := range stmts {
+		if _, err := tx.ExecContext(ctx, s); err != nil {
+			return fmt.Errorf("%w: %s", err, strings.Join(strings.Fields(s), " "))
+		}
+	}
+	return nil
+}
+
+// migrateV1 adopts the schema that releases before migrations created (and
+// creates it on a fresh database), then rebuilds playlist_tracks with foreign
+// keys. Rows whose playlist or track does not exist are dropped: the stale
+// LastInsertId bug wrote entries under playlist ids that were really track
+// ids, and the API accepted ids that did not exist.
+func migrateV1(ctx context.Context, tx *sql.Tx) error {
+	err := execAll(ctx, tx,
+		`CREATE TABLE IF NOT EXISTS tracks (
+			id       INTEGER PRIMARY KEY AUTOINCREMENT,
+			title    TEXT NOT NULL,
+			artist   TEXT NOT NULL,
+			album    TEXT NOT NULL,
+			path     TEXT NOT NULL UNIQUE,
+			year     INTEGER NOT NULL DEFAULT 0,
+			duration REAL NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE IF NOT EXISTS art (
+			track_id  INTEGER PRIMARY KEY,
+			data      BLOB,
+			thumbnail BLOB
+		)`,
+		`CREATE TABLE IF NOT EXISTS playlists (
+			id   INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT NOT NULL UNIQUE
+		)`,
+		`CREATE TABLE IF NOT EXISTS playlist_tracks (
+			playlist_id INTEGER NOT NULL,
+			track_id    INTEGER NOT NULL,
+			position    INTEGER NOT NULL,
+			PRIMARY KEY (playlist_id, track_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_tracks_title ON tracks(title COLLATE NOCASE)`,
+		`CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist COLLATE NOCASE)`,
+		`CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album COLLATE NOCASE)`,
+	)
+	if err != nil {
+		return err
+	}
+
+	var before int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM playlist_tracks").Scan(&before); err != nil {
+		return err
+	}
+	err = execAll(ctx, tx,
+		`CREATE TABLE playlist_tracks_v1 (
+			playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+			track_id    INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+			position    INTEGER NOT NULL,
+			PRIMARY KEY (playlist_id, track_id)
+		)`,
+		`INSERT INTO playlist_tracks_v1 (playlist_id, track_id, position)
+			SELECT playlist_id, track_id, position FROM playlist_tracks
+			WHERE playlist_id IN (SELECT id FROM playlists)
+			  AND track_id IN (SELECT id FROM tracks)`,
+		`DROP TABLE playlist_tracks`,
+		`ALTER TABLE playlist_tracks_v1 RENAME TO playlist_tracks`,
+	)
+	if err != nil {
+		return err
+	}
+	var after int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM playlist_tracks").Scan(&after); err != nil {
+		return err
+	}
+	if removed := before - after; removed > 0 {
+		log.Printf("database: migration 1 drops %d playlist entries whose playlist or track does not exist", removed)
+	}
+	return nil
+}

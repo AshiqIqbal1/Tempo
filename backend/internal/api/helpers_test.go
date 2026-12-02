@@ -117,7 +117,7 @@ func newEnv(t *testing.T, opts ...envOption) *testEnv {
 	if err := os.Mkdir(musicDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	store, err := db.New("file:" + filepath.Join(dir, "tempo.db") + "?_pragma=synchronous(off)")
+	store, err := db.New(filepath.Join(dir, "tempo.db"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
@@ -162,7 +162,7 @@ func (e *testEnv) addTrack(tr models.Track) int64 {
 	if tr.Album == "" {
 		tr.Album = "Album"
 	}
-	id, err := e.store.InsertTrack(tr)
+	id, _, err := e.store.InsertTrack(tr)
 	if err != nil || id == 0 {
 		e.t.Fatalf("insert track %+v: id=%d err=%v", tr, id, err)
 	}

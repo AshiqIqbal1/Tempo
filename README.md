@@ -213,6 +213,14 @@ If your router has AP isolation (most do by default), your phone can't reach the
 
 The app includes `network_security_config.xml` for cleartext HTTP on Android.
 
+## Data and backups
+
+The server keeps its database at `DB_PATH` (`/data/tempo.db` in Docker). SQLite runs in WAL mode, so the data directory must be on a local disk, not on NFS or SMB. The server logs a warning at startup when it is on a network filesystem.
+
+When a new release changes the database schema, the server first copies the database to `tempo.db.pre-v<N>.bak` in the same directory, then upgrades it. If the copy or the upgrade fails (a full disk, for example), the server exits with an error and the database is left as it was.
+
+To go back to the previous release: stop the server, replace `tempo.db` with the backup, delete `tempo.db-wal` and `tempo.db-shm` if they exist, then start the previous release.
+
 ## License
 
 MIT
