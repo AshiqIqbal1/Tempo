@@ -5,7 +5,7 @@
 #   1. no key.properties            -> build fails with a clear message
 #   2. key.properties, missing file -> build fails naming the keystore path
 #   3. key.properties incomplete    -> build fails naming the missing keys
-#   4. TEMPO_ALLOW_DEBUG_SIGNING=true, no key.properties -> builds, debug signer
+#   4. TEMPO_ALLOW_DEBUG_SIGNING=true, no key.properties -> builds, debug signer, warns
 #   5. valid key.properties         -> builds, signed with the test keystore
 #
 # Uses a throwaway keystore in a temp directory. Any existing
@@ -13,6 +13,7 @@
 # test-signed app-release.apk is deleted so it cannot be installed by mistake.
 # Usage: frontend/tool/test_release_signing.sh   (needs flutter, keytool, apksigner)
 set -uo pipefail
+unset TEMPO_ALLOW_DEBUG_SIGNING
 
 FRONTEND="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 KEYPROPS="$FRONTEND/android/key.properties"
@@ -69,8 +70,9 @@ expect_failure "3. incomplete key.properties fails clearly" "keyAlias"
 # 4. Explicit CI opt-in, no key.properties
 rm -f "$KEYPROPS" "$APK"
 out="$(TEMPO_ALLOW_DEBUG_SIGNING=true build)"; rc=$?
-if [ $rc -eq 0 ] && [ -e "$APK" ] && "$APKSIGNER" verify --print-certs "$APK" | grep -q 'CN=Android Debug'; then
-  pass "4. opt-in builds with the debug key"
+if [ $rc -eq 0 ] && [ -e "$APK" ] && "$APKSIGNER" verify --print-certs "$APK" | grep -q 'CN=Android Debug' \
+  && grep -qF 'signed with the DEBUG key' <<<"$out"; then
+  pass "4. opt-in builds with the debug key and warns"
 else fail "4. opt-in build (rc=$rc)"; echo "$out" | tail -15; fi
 
 # 5. Valid key.properties

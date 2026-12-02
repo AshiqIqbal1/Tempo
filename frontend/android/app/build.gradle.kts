@@ -84,7 +84,7 @@ gradle.taskGraph.whenReady {
         throw GradleException(keyProblem)
     }
     if (releaseRequested && keyProps == null) {
-        logger.warn("WARNING: release APK is signed with the DEBUG key (TEMPO_ALLOW_DEBUG_SIGNING). Do not distribute it.")
+        logger.quiet("WARNING: release APK is signed with the DEBUG key (TEMPO_ALLOW_DEBUG_SIGNING). Do not distribute it.")
     }
 }
 
