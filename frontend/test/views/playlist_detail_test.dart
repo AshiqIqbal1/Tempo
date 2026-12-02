@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/src/models/playlist.dart';
 import 'package:frontend/src/views/playlist_detail.dart';
@@ -45,6 +46,16 @@ Future<FakeHandler> open(WidgetTester tester, int count) async {
 }
 
 void main() {
+  clientTestWidgets(
+    'a playlist the server fails to return stops loading',
+    (tester) async {
+      await open(tester, 3);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('No tracks in this playlist'), findsOneWidget);
+    },
+    handler: (_) async => http.Response('server error', 500),
+  );
+
   group('Play All', () {
     for (final count in [1, 20, 21, 45, 450]) {
       final server = FakePlaylistServer(count);

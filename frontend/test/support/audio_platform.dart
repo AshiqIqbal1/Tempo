@@ -70,8 +70,7 @@ class FakePlatformPlayer extends AudioPlayerPlatform {
   var _loading = false;
 
   @override
-  Stream<PlaybackEventMessage> get playbackEventMessageStream =>
-      _events.stream;
+  Stream<PlaybackEventMessage> get playbackEventMessageStream => _events.stream;
 
   void _emit() {
     if (_events.isClosed) return;
@@ -91,11 +90,7 @@ class FakePlatformPlayer extends AudioPlayerPlatform {
     );
   }
 
-  PlatformException _sendError(
-    int code,
-    String message, {
-    bool toIdle = true,
-  }) {
+  PlatformException _sendError(int code, String message, {bool toIdle = true}) {
     _errorCode = code;
     _errorMessage = message;
     if (toIdle) _state = ProcessingStateMessage.idle;
@@ -149,7 +144,9 @@ class FakePlatformPlayer extends AudioPlayerPlatform {
 
   @override
   Future<SeekResponse> seek(SeekRequest request) async {
-    _open(request.index ?? _index ?? 0);
+    _index = request.index ?? _index ?? 0;
+    _emit();
+    _open(_index!);
     return SeekResponse();
   }
 

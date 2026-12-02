@@ -35,13 +35,15 @@ class QueueEntry {
 
 enum ErrorAction { skip, stop }
 
-/// What to do after a track fails: move on while other tracks may still work,
-/// otherwise stop so a dead queue does not spin through every track.
-ErrorAction errorActionFor({
-  required int failures,
-  required int queueLength,
-  required bool hasNext,
-}) => hasNext && failures < queueLength ? ErrorAction.skip : ErrorAction.stop;
+const _maxConsecutiveFailures = 3;
+
+/// What to do after a track fails: move on to the next track, but stop after
+/// [_maxConsecutiveFailures] failures in a row so an unreachable server does
+/// not spin through the whole queue.
+ErrorAction errorActionFor({required int failures, required bool hasNext}) =>
+    hasNext && failures < _maxConsecutiveFailures
+    ? ErrorAction.skip
+    : ErrorAction.stop;
 
 class TempoAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
@@ -223,7 +225,6 @@ class TempoAudioHandler extends BaseAudioHandler
     final next = _player.nextIndex;
     final action = errorActionFor(
       failures: _consecutiveFailures,
-      queueLength: _tracks.length,
       hasNext: next != null && next != index,
     );
     if (action == ErrorAction.skip) {

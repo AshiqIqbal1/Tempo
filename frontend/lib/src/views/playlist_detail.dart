@@ -58,17 +58,16 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
     try {
       final response = await http.get(Uri.parse(
           '${TrackModel.baseUrl}/playlists/${widget.playlist.id}/tracks?limit=$_pageSize&offset=0'));
-      if (response.statusCode == 200) {
-        final List<dynamic> json = jsonDecode(response.body);
-        final tracks = json.map((e) => TrackModel.fromJson(e)).toList();
-        if (!mounted) return;
-        setState(() {
-          _tracks.addAll(tracks);
-          _offset = tracks.length;
-          _hasMore = tracks.length == _pageSize;
-          _loading = false;
-        });
-      }
+      if (response.statusCode != 200) throw Exception('status ${response.statusCode}');
+      final List<dynamic> json = jsonDecode(response.body);
+      final tracks = json.map((e) => TrackModel.fromJson(e)).toList();
+      if (!mounted) return;
+      setState(() {
+        _tracks.addAll(tracks);
+        _offset = tracks.length;
+        _hasMore = tracks.length == _pageSize;
+        _loading = false;
+      });
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
