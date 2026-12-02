@@ -1,12 +1,10 @@
 package db
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -407,83 +405,83 @@ func TestAddTracksToPlaylistIsAtomic(t *testing.T) {
 	}
 }
 
-// TestRowsErrCheckedAfterEveryLoop fails when a function in this package
-// iterates rows.Next() without also calling Err on the same rows value, so a
-// mid-iteration failure is never returned as a partial success.
-func TestRowsErrCheckedAfterEveryLoop(t *testing.T) {
-	fset := token.NewFileSet()
-	files, err := filepath.Glob("*.go")
+// corruptLastLeaf overwrites the right-most leaf page of table, so a scan
+// fails with SQLITE_CORRUPT after it has already returned the earlier rows.
+func corruptLastLeaf(t *testing.T, path, table string) {
+	t.Helper()
+	conn, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	checked := 0
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			var body *ast.BlockStmt
-			switch fn := n.(type) {
-			case *ast.FuncDecl:
-				body = fn.Body
-			case *ast.FuncLit:
-				body = fn.Body
-			default:
-				return true
-			}
-			if body == nil {
-				return true
-			}
-			loops := map[string]token.Pos{}
-			errs := map[string]bool{}
-			ast.Inspect(body, func(n ast.Node) bool {
-				if _, ok := n.(*ast.FuncLit); ok && n != body {
-					return false // nested functions are checked on their own
-				}
-				switch s := n.(type) {
-				case *ast.ForStmt:
-					if v, ok := methodCallOn(s.Cond, "Next"); ok {
-						loops[v] = s.Pos()
-					}
-				case *ast.CallExpr:
-					if v, ok := methodCallOn(s, "Err"); ok {
-						errs[v] = true
-					}
-				}
-				return true
-			})
-			for v, pos := range loops {
-				checked++
-				if !errs[v] {
-					t.Errorf("%s: loop over %s.Next() without %s.Err()", fset.Position(pos), v, v)
-				}
-			}
-			return true
-		})
+	var pgno, pageSize int64
+	err = conn.QueryRow("SELECT pageno FROM dbstat WHERE name = ? AND pagetype = 'leaf' ORDER BY path DESC LIMIT 1", table).Scan(&pgno)
+	if err == nil {
+		err = conn.QueryRow("PRAGMA page_size").Scan(&pageSize)
 	}
-	if checked == 0 {
-		t.Fatal("found no row loops; the check is not looking at the right files")
+	conn.Close()
+	if err != nil {
+		t.Fatalf("locating last leaf of %s: %v", table, err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteAt(bytes.Repeat([]byte{0xFF}, int(pageSize)), (pgno-1)*pageSize); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func methodCallOn(e ast.Expr, method string) (string, bool) {
-	call, ok := e.(*ast.CallExpr)
-	if !ok {
-		return "", false
+// TestListReadsReportErrorsMidIteration checks that a failure partway through
+// a result set is returned as an error. database/sql reports it only through
+// rows.Err(), so a loop that skips that check returns the rows read so far as
+// if the list were complete.
+func TestListReadsReportErrorsMidIteration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tempo.db")
+	database, err := New(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != method {
-		return "", false
+	playlistID, err := database.CreatePlaylist("All")
+	if err != nil {
+		t.Fatal(err)
 	}
-	id, ok := sel.X.(*ast.Ident)
-	if !ok {
-		return "", false
+	var ids []int64
+	for i := 0; i < 2000; i++ {
+		ids = append(ids, mustInsert(t, database, fmt.Sprintf("/music/Artist/Album/%04d - Track %d.mp3", i, i)))
 	}
-	return id.Name, true
+	if err := database.AddTracksToPlaylist(playlistID, ids); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Close(); err != nil { // checkpoints the WAL into the file
+		t.Fatal(err)
+	}
+	corruptLastLeaf(t, path, "tracks")
+	corruptLastLeaf(t, path, "idx_tracks_artist") // GetArtists reads only this index
+	corruptLastLeaf(t, path, "playlist_tracks")
+	corruptLastLeaf(t, path, "sqlite_autoindex_playlist_tracks_1") // GetPlaylists counts through this index
+
+	database, err = New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	reads := map[string]func() (int, error){
+		"GetTracks":         func() (int, error) { r, err := database.GetTracks(5000, 0); return len(r), err },
+		"GetRandomTracks":   func() (int, error) { r, err := database.GetRandomTracks(5000); return len(r), err },
+		"SearchTracks":      func() (int, error) { r, err := database.SearchTracks("Track", 5000); return len(r), err },
+		"GetArtists":        func() (int, error) { r, err := database.GetArtists(); return len(r), err },
+		"GetAlbums":         func() (int, error) { r, err := database.GetAlbums(); return len(r), err },
+		"GetTracksByArtist": func() (int, error) { r, err := database.GetTracksByArtist("Artist"); return len(r), err },
+		"GetTracksByAlbum":  func() (int, error) { r, err := database.GetTracksByAlbum("Album", "Artist"); return len(r), err },
+		"GetPlaylists":      func() (int, error) { r, err := database.GetPlaylists(); return len(r), err },
+		"GetPlaylistTracks": func() (int, error) { r, err := database.GetPlaylistTracks(playlistID, 5000, 0); return len(r), err },
+	}
+	for name, read := range reads {
+		if n, err := read(); err == nil {
+			t.Errorf("%s returned %d rows and no error from a table that fails mid-scan", name, n)
+		}
+	}
 }
 
 func assertNoForeignKeyViolations(t *testing.T, conn *sql.DB) {
