@@ -9,7 +9,8 @@
 #   5. valid key.properties         -> builds, signed with the test keystore
 #
 # Uses a throwaway keystore in a temp directory. Any existing
-# android/key.properties is moved aside and restored on exit.
+# android/key.properties is moved aside and restored on exit, and the
+# test-signed app-release.apk is deleted so it cannot be installed by mistake.
 # Usage: frontend/tool/test_release_signing.sh   (needs flutter, keytool, apksigner)
 set -uo pipefail
 
@@ -25,7 +26,7 @@ APKSIGNER="$(command -v apksigner || ls "$ANDROID_SDK"/build-tools/*/apksigner 2
 
 if [ -e "$KEYPROPS" ]; then mv "$KEYPROPS" "$TMP/key.properties.orig"; fi
 cleanup() {
-  rm -f "$KEYPROPS"
+  rm -f "$KEYPROPS" "$APK"
   if [ -e "$TMP/key.properties.orig" ]; then mv "$TMP/key.properties.orig" "$KEYPROPS"; fi
   rm -rf "$TMP"
 }

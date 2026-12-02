@@ -73,7 +73,7 @@ adb install build/app/outputs/flutter-apk/app-release.apk
 
 ### Release builds
 
-Release APKs are signed with your own key, so an update built on any machine installs over the previous one without uninstalling. Create a keystore once and keep it safe (back it up; if you lose it you cannot publish updates under the same signature):
+Release APKs are signed with your own key, so an update built on any machine installs over the previous one without uninstalling. Earlier Tempo builds were signed with a per-machine debug key, so replacing one of those installs with your first release-key build needs a one-time uninstall (this clears the app's data, such as the equalizer settings). Create a keystore once and keep it safe (back it up; if you lose it you cannot publish updates under the same signature):
 
 ```bash
 keytool -genkeypair -v -keystore ~/tempo-release.jks -storetype JKS \
@@ -99,7 +99,7 @@ For CI or a throwaway build without your key, opt in explicitly:
 TEMPO_ALLOW_DEBUG_SIGNING=true flutter build apk --release
 ```
 
-(or `-Ptempo.allowDebugSigning=true` through Gradle). The APK is then signed with the machine-specific debug key and must not be distributed. The opt-in only applies when `key.properties` is absent; a broken `key.properties` always fails.
+The APK is then signed with the machine-specific debug key and must not be distributed. The opt-in only applies when `key.properties` is absent; a broken `key.properties` always fails.
 
 `frontend/tool/test_release_signing.sh` exercises all of these cases with a throwaway keystore.
 
