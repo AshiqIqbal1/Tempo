@@ -41,7 +41,7 @@ dc() {
 
 cleanup() {
   dc down -v --remove-orphans >/dev/null 2>&1
-  docker rm -f "${PROJECT}-old" "${PROJECT}-run" >/dev/null 2>&1
+  docker rm -f -v "${PROJECT}-old" "${PROJECT}-run" >/dev/null 2>&1
   docker volume rm -f "${PROJECT}_tempo-data" "${PROJECT}-rootvol" "${PROJECT}-music" >/dev/null 2>&1
   rm -rf "$WORK"
 }
@@ -212,8 +212,9 @@ t_compose_scan_and_stream() {
 
 t_compose_runs_nonroot_and_healthy() {
   local cid i status
+  fixture && compose_up "$WORK/music" || { echo "compose up failed"; return 1; }
   cid="$(dc ps -q tempo)"
-  [ -n "$cid" ] || { echo "tempo container not running (run the scan test first)"; return 1; }
+  [ -n "$cid" ] || { echo "tempo container not running"; return 1; }
   [ "$(docker exec "$cid" id -u)" != 0 ] || return 1
   for i in $(seq 1 40); do
     status="$(docker inspect "$cid" --format '{{.State.Health.Status}}')"
@@ -230,7 +231,7 @@ t_readonly_music_any_uid() {
   docker volume create "${PROJECT}-music" >/dev/null
   docker run --rm --user 0 -v "${PROJECT}-music:/m" -v "$WORK/music:/src:ro" --entrypoint sh "$IMG" \
     -c 'cp -r /src/. /m/ && chown -R 4242:4242 /m && find /m -type d -exec chmod 755 {} + && find /m -type f -exec chmod 644 {} +' || return 1
-  docker rm -f "${PROJECT}-run" >/dev/null 2>&1
+  docker rm -f -v "${PROJECT}-run" >/dev/null 2>&1
   docker run -d --name "${PROJECT}-run" -p "$((TEST_PORT + 1)):8081" -v "${PROJECT}-music:/music:ro" "$IMG" >/dev/null || return 1
   wait_for "http://127.0.0.1:$((TEST_PORT + 1))/playlists" || return 1
   local i n=0
@@ -239,7 +240,7 @@ t_readonly_music_any_uid() {
     [ "$n" = 3 ] && break
     sleep 0.5
   done
-  docker rm -f "${PROJECT}-run" >/dev/null 2>&1
+  docker rm -f -v "${PROJECT}-run" >/dev/null 2>&1
   [ "$n" = 3 ]
 }
 
