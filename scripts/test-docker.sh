@@ -4,8 +4,8 @@
 #   scripts/test-docker.sh            run every test
 #   scripts/test-docker.sh size       run tests whose name contains "size"
 #
-# Builds the image from the working tree, so it also serves as the check for
-# "rebuild Docker image and verify scan works". Uses its own compose project,
+# Builds the image from the working tree; CONTRIBUTING.md asks for a run on every
+# backend or Docker change. Uses its own compose project,
 # volumes, image tag (IMG, default unique per run) and host ports (TEST_PORT to
 # TEST_PORT+2, default derived from the PID) through a generated compose override
 # file, and ignores any .env, so it does not touch a running Tempo install or
