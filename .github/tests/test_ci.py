@@ -92,6 +92,17 @@ class App(unittest.TestCase):
         self.assertTrue(steps[0]["with"].get("cache"))
 
 
+class Toolchain(unittest.TestCase):
+    def test_flutter_version_pinned_in_flutter_jobs(self):
+        for name in ("app", "apk"):
+            steps = [s for s in load()["jobs"][name]["steps"] if "flutter-action" in s.get("uses", "")]
+            self.assertRegex(str(steps[0]["with"].get("flutter-version")), r"^\d+\.\d+\.\d+$", name)
+
+    def test_java_pinned(self):
+        steps = [s for s in load()["jobs"]["apk"]["steps"] if "setup-java" in s.get("uses", "")]
+        self.assertRegex(str(steps[0]["with"]["java-version"]), r"^\d+$")
+
+
 class Image(unittest.TestCase):
     def test_docker_build_and_150mb_gate(self):
         text = run_text(load()["jobs"]["image"])
