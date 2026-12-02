@@ -1,315 +1,152 @@
 package api
 
 import (
-	"encoding/json"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"mime"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
-	"sync"
-
-	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
-	"github.com/AshiqIqbal1/Tempo/backend/internal/scanner"
+	"strings"
+	"time"
 )
 
-var scanMu sync.Mutex
-var scanning bool
-
-func (h handler) ListTracks(w http.ResponseWriter, r *http.Request) {
-	limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
-	if err != nil || limit <= 0 {
-		limit = 20
-	}
-
-	offset, err := strconv.Atoi(r.URL.Query().Get("offset"))
-	if err != nil || offset < 0 {
-		offset = 0
-	}
-
-	tracks, err := h.db.GetTracks(limit, offset)
-	if err != nil {
-		http.Error(w, "failed to fetch tracks", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(tracks)
+// audioTypes maps audio file extensions to their media types. It is explicit
+// because the system MIME database varies by platform (m4b is missing from
+// most, and macOS reports flac as audio/x-flac).
+var audioTypes = map[string]string{
+	".mp3":  "audio/mpeg",
+	".flac": "audio/flac",
+	".m4a":  "audio/mp4",
+	".m4b":  "audio/mp4",
+	".mp4":  "audio/mp4",
+	".aac":  "audio/aac",
+	".ogg":  "audio/ogg",
+	".oga":  "audio/ogg",
+	".opus": "audio/ogg",
+	".wav":  "audio/wav",
 }
 
-func (h handler) TriggerScan(w http.ResponseWriter, r *http.Request) {
-	scanMu.Lock()
-	if scanning {
-		scanMu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]string{"status": "already scanning"})
-		return
+func audioContentType(path string) string {
+	ext := strings.ToLower(filepath.Ext(path))
+	if t, ok := audioTypes[ext]; ok {
+		return t
 	}
-	scanning = true
-	scanMu.Unlock()
-
-	go func() {
-		defer func() {
-			scanMu.Lock()
-			scanning = false
-			scanMu.Unlock()
-		}()
-		scanner.Scan(h.musicDir, h.db)
-	}()
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "scan started"})
+	if t := mime.TypeByExtension(ext); t != "" {
+		return t
+	}
+	return "application/octet-stream"
 }
 
-func (h handler) ListArtists(w http.ResponseWriter, r *http.Request) {
-	artists, err := h.db.GetArtists()
+var errOutsideMusicDir = errors.New("file is outside MUSIC_DIR")
+
+func (a *Router) streamTrack(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, "id", "Track")
 	if err != nil {
-		http.Error(w, "failed", http.StatusInternalServerError)
-		return
+		return err
 	}
-	if artists == nil {
-		artists = []models.ArtistGroup{}
+	track, err := a.store.GetTrack(id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return notFound("Track not found.")
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(artists)
+	if err != nil {
+		return internalError(err)
+	}
+
+	f, err := a.openAudio(track.Path)
+	switch {
+	case errors.Is(err, errOutsideMusicDir):
+		a.logger.Warn("refused to stream a file outside MUSIC_DIR",
+			"request_id", infoFrom(r).id, "track_id", id, "path", track.Path)
+		return notFound("The audio file for this track is not available.")
+	case errors.Is(err, fs.ErrNotExist):
+		return notFound("The audio file for this track is not available.")
+	case err != nil:
+		return internalError(err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return internalError(err)
+	}
+	if !info.Mode().IsRegular() {
+		return notFound("The audio file for this track is not available.")
+	}
+
+	// A player reads a stream at playback pace and may pause for minutes, so
+	// the server-wide read and write timeouts do not apply here. Dead peers
+	// are still detected by TCP keep-alive.
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
+
+	w.Header().Set("Content-Type", audioContentType(f.Name()))
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+	return nil
 }
 
-func (h handler) ListAlbums(w http.ResponseWriter, r *http.Request) {
-	albums, err := h.db.GetAlbums()
+// openAudio opens path only if its real location, after resolving every
+// symlink, is inside the real music folder. The file is opened through
+// os.Root so a symlink swapped in after the check still cannot escape.
+func (a *Router) openAudio(path string) (*os.File, error) {
+	root, err := realPath(a.musicDir)
 	if err != nil {
-		http.Error(w, "failed", http.StatusInternalServerError)
-		return
+		return nil, fmt.Errorf("resolve MUSIC_DIR: %w", err)
 	}
-	if albums == nil {
-		albums = []models.AlbumGroup{}
+	file, err := realPath(path)
+	if err != nil {
+		return nil, err
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(albums)
+	rel, err := filepath.Rel(root, file)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil, errOutsideMusicDir
+	}
+	return os.OpenInRoot(root, rel)
 }
 
-func (h handler) GetArtistTracks(w http.ResponseWriter, r *http.Request) {
-	artist := r.URL.Query().Get("name")
-	if artist == "" {
-		http.Error(w, "missing name", http.StatusBadRequest)
-		return
-	}
-	tracks, err := h.db.GetTracksByArtist(artist)
+func realPath(p string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(p)
 	if err != nil {
-		http.Error(w, "failed", http.StatusInternalServerError)
-		return
+		return "", err
 	}
-	if tracks == nil {
-		tracks = []models.Track{}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(tracks)
+	return filepath.Abs(resolved)
 }
 
-func (h handler) GetAlbumTracks(w http.ResponseWriter, r *http.Request) {
-	album := r.URL.Query().Get("album")
-	artist := r.URL.Query().Get("artist")
-	if album == "" {
-		http.Error(w, "missing album", http.StatusBadRequest)
-		return
-	}
-	tracks, err := h.db.GetTracksByAlbum(album, artist)
-	if err != nil {
-		http.Error(w, "failed", http.StatusInternalServerError)
-		return
-	}
-	if tracks == nil {
-		tracks = []models.Track{}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(tracks)
+func (a *Router) trackArt(w http.ResponseWriter, r *http.Request) error {
+	return serveImage(w, r, a.store.GetArt, "Album art not found for this track.")
 }
 
-func (h handler) SearchTracks(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query().Get("q")
-	if q == "" {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte("[]"))
-		return
-	}
-	limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
-	if err != nil || limit <= 0 {
-		limit = 30
-	}
-	tracks, err := h.db.SearchTracks(q, limit)
-	if err != nil {
-		http.Error(w, "search failed", http.StatusInternalServerError)
-		return
-	}
-	if tracks == nil {
-		tracks = []models.Track{}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(tracks)
+func (a *Router) trackThumbnail(w http.ResponseWriter, r *http.Request) error {
+	return serveImage(w, r, a.store.GetThumbnail, "Thumbnail not found for this track.")
 }
 
-func (h handler) ShuffleTracks(w http.ResponseWriter, r *http.Request) {
-	limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
-	if err != nil || limit <= 0 {
-		limit = 100
-	}
-
-	tracks, err := h.db.GetRandomTracks(limit)
+func serveImage(w http.ResponseWriter, r *http.Request, load func(int64) ([]byte, error), missing string) error {
+	id, err := pathID(r, "id", "Track")
 	if err != nil {
-		http.Error(w, "failed to fetch tracks", http.StatusInternalServerError)
-		return
+		return err
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(tracks)
+	data, err := load(id)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && len(data) == 0) {
+		return notFound(missing)
+	}
+	if err != nil {
+		return internalError(err)
+	}
+	h := w.Header()
+	h.Set("Content-Type", imageContentType(data))
+	h.Set("Cache-Control", "max-age=2592000")
+	h.Set("Content-Length", strconv.Itoa(len(data)))
+	_, _ = w.Write(data)
+	return nil
 }
 
-func (h handler) StreamTrack(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("id")
-	id, err := strconv.ParseInt(idStr, 10, 64)
-	if err != nil {
-		http.Error(w, "invalid id been passed", http.StatusBadRequest)
-		return
+// imageContentType sniffs the stored image so PNG covers are not labeled JPEG.
+func imageContentType(data []byte) string {
+	if t := http.DetectContentType(data); strings.HasPrefix(t, "image/") {
+		return t
 	}
-
-	track, err := h.db.GetTrack(id)
-	if err != nil {
-		http.Error(w, "track not found", http.StatusNotFound)
-		return
-	}
-
-	http.ServeFile(w, r, track.Path)
-}
-
-func (h handler) GetTrackArt(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("id")
-	id, err := strconv.ParseInt(idStr, 10, 64)
-	if err != nil {
-		http.Error(w, "invalid id been passed", http.StatusBadRequest)
-		return
-	}
-
-	data, err := h.db.GetArt(id)
-	if err != nil {
-		http.Error(w, "track art not found", http.StatusNotFound)
-		return
-	}
-
-	w.Header().Set("Cache-Control", "max-age=2592000")
-	w.Header().Set("Content-Type", "image/jpeg")
-	w.Write(data)
-}
-
-func (h handler) ListPlaylists(w http.ResponseWriter, r *http.Request) {
-	playlists, err := h.db.GetPlaylists()
-	if err != nil {
-		http.Error(w, "failed to fetch playlists", http.StatusInternalServerError)
-		return
-	}
-	if playlists == nil {
-		playlists = []models.Playlist{}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(playlists)
-}
-
-func (h handler) CreatePlaylist(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Name string `json:"name"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Name == "" {
-		http.Error(w, "invalid request", http.StatusBadRequest)
-		return
-	}
-	id, err := h.db.CreatePlaylist(body.Name)
-	if err != nil {
-		http.Error(w, "failed to create playlist", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]int64{"id": id})
-}
-
-func (h handler) GetPlaylistTracks(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		http.Error(w, "invalid id", http.StatusBadRequest)
-		return
-	}
-	limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
-	if err != nil || limit <= 0 {
-		limit = 20
-	}
-	offset, err := strconv.Atoi(r.URL.Query().Get("offset"))
-	if err != nil || offset < 0 {
-		offset = 0
-	}
-	tracks, err := h.db.GetPlaylistTracks(id, limit, offset)
-	if err != nil {
-		http.Error(w, "failed to fetch tracks", http.StatusInternalServerError)
-		return
-	}
-	if tracks == nil {
-		tracks = []models.Track{}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(tracks)
-}
-
-func (h handler) AddToPlaylist(w http.ResponseWriter, r *http.Request) {
-	playlistID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		http.Error(w, "invalid playlist id", http.StatusBadRequest)
-		return
-	}
-	var body struct {
-		TrackID int64 `json:"track_id"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, "invalid request", http.StatusBadRequest)
-		return
-	}
-	if err := h.db.AddTrackToPlaylist(playlistID, body.TrackID); err != nil {
-		http.Error(w, "failed to add track", http.StatusInternalServerError)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (h handler) RemoveFromPlaylist(w http.ResponseWriter, r *http.Request) {
-	playlistID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		http.Error(w, "invalid playlist id", http.StatusBadRequest)
-		return
-	}
-	trackID, err := strconv.ParseInt(r.PathValue("trackId"), 10, 64)
-	if err != nil {
-		http.Error(w, "invalid track id", http.StatusBadRequest)
-		return
-	}
-	h.db.RemoveTrackFromPlaylist(playlistID, trackID)
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (h handler) DeletePlaylist(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		http.Error(w, "invalid id", http.StatusBadRequest)
-		return
-	}
-	h.db.DeletePlaylist(id)
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (h handler) GetTrackThumbnail(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("id")
-	id, err := strconv.ParseInt(idStr, 10, 64)
-	if err != nil {
-		http.Error(w, "invalid id", http.StatusBadRequest)
-		return
-	}
-	data, err := h.db.GetThumbnail(id)
-	if err != nil || data == nil {
-		http.Error(w, "thumbnail not found", http.StatusNotFound)
-		return
-	}
-	w.Header().Set("Cache-Control", "max-age=2592000")
-	w.Header().Set("Content-Type", "image/jpeg")
-	w.Write(data)
+	return "image/jpeg"
 }

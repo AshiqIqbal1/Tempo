@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"strings"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 	_ "modernc.org/sqlite"
@@ -117,7 +118,9 @@ func (db *DB) GetTracks(limit int, offset int) ([]models.Track, error) {
 
 		tracks = append(tracks, track)
 	}
-
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return tracks, nil
 }
 
@@ -144,20 +147,22 @@ func (db *DB) GetRandomTracks(limit int) ([]models.Track, error) {
 		}
 		tracks = append(tracks, track)
 	}
-
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return tracks, nil
 }
 
 func (db *DB) SearchTracks(query string, limit int) ([]models.Track, error) {
-	q := "%" + query + "%"
-	prefix := query + "%"
+	q := "%" + escapeLike(query) + "%"
+	prefix := escapeLike(query) + "%"
 	rows, err := db.conn.Query(`
 		SELECT id, title, artist, album, path, year, duration
 		FROM tracks
-		WHERE title LIKE ? OR artist LIKE ? OR album LIKE ?
+		WHERE title LIKE ? ESCAPE '\' OR artist LIKE ? ESCAPE '\' OR album LIKE ? ESCAPE '\'
 		ORDER BY
-			CASE WHEN title LIKE ? THEN 0
-			     WHEN artist LIKE ? THEN 1
+			CASE WHEN title LIKE ? ESCAPE '\' THEN 0
+			     WHEN artist LIKE ? ESCAPE '\' THEN 1
 			     ELSE 2 END,
 			title
 		LIMIT ?
@@ -174,6 +179,9 @@ func (db *DB) SearchTracks(query string, limit int) ([]models.Track, error) {
 			return nil, err
 		}
 		tracks = append(tracks, track)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return tracks, nil
 }
@@ -262,6 +270,9 @@ func (db *DB) GetPlaylists() ([]models.Playlist, error) {
 		}
 		playlists = append(playlists, p)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return playlists, nil
 }
 
@@ -287,6 +298,9 @@ func (db *DB) GetPlaylistTracks(playlistID int64, limit, offset int) ([]models.T
 		}
 		tracks = append(tracks, t)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return tracks, nil
 }
 
@@ -303,10 +317,20 @@ func (db *DB) RemoveTrackFromPlaylist(playlistID, trackID int64) error {
 	return err
 }
 
+// DeletePlaylist removes a playlist and its entries in one transaction.
 func (db *DB) DeletePlaylist(playlistID int64) error {
-	db.conn.Exec("DELETE FROM playlist_tracks WHERE playlist_id = ?", playlistID)
-	_, err := db.conn.Exec("DELETE FROM playlists WHERE id = ?", playlistID)
-	return err
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // no-op after Commit
+	if _, err := tx.Exec("DELETE FROM playlist_tracks WHERE playlist_id = ?", playlistID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM playlists WHERE id = ?", playlistID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (db *DB) GetArtists() ([]models.ArtistGroup, error) {
@@ -334,6 +358,9 @@ func (db *DB) GetArtists() ([]models.ArtistGroup, error) {
 		}
 		artists = append(artists, a)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return artists, nil
 }
 
@@ -356,14 +383,17 @@ func (db *DB) GetAlbums() ([]models.AlbumGroup, error) {
 		}
 		albums = append(albums, a)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return albums, nil
 }
 
 func (db *DB) GetTracksByArtist(artist string) ([]models.Track, error) {
 	rows, err := db.conn.Query(`
 		SELECT id, title, artist, album, path, year, duration
-		FROM tracks WHERE artist = ? OR artist LIKE ? ORDER BY album, title
-	`, artist, artist+"/%")
+		FROM tracks WHERE artist = ? OR artist LIKE ? ESCAPE '\' ORDER BY album, title
+	`, artist, escapeLike(artist)+"/%")
 	if err != nil {
 		return nil, err
 	}
@@ -375,6 +405,9 @@ func (db *DB) GetTracksByArtist(artist string) ([]models.Track, error) {
 			return nil, err
 		}
 		tracks = append(tracks, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return tracks, nil
 }
@@ -396,6 +429,9 @@ func (db *DB) GetTracksByAlbum(album, artist string) ([]models.Track, error) {
 		}
 		tracks = append(tracks, t)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return tracks, nil
 }
 
@@ -412,4 +448,24 @@ func (db *DB) GetPlaylistByName(name string) (*models.Playlist, error) {
 		return nil, err
 	}
 	return &p, nil
+}
+
+// escapeLike escapes LIKE wildcards so user text matches literally; use it
+// with ESCAPE '\'.
+func escapeLike(s string) string {
+	return likeEscaper.Replace(s)
+}
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func (db *DB) PlaylistExists(id int64) (bool, error) {
+	var exists bool
+	err := db.conn.QueryRow("SELECT EXISTS(SELECT 1 FROM playlists WHERE id = ?)", id).Scan(&exists)
+	return exists, err
+}
+
+func (db *DB) TrackExists(id int64) (bool, error) {
+	var exists bool
+	err := db.conn.QueryRow("SELECT EXISTS(SELECT 1 FROM tracks WHERE id = ?)", id).Scan(&exists)
+	return exists, err
 }
