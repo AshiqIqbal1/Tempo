@@ -99,8 +99,6 @@ build_old() {
 
 # ---- tests ---------------------------------------------------------------
 
-t_build() { build_new; }
-
 t_size() {
   local bytes
   bytes="$(docker image inspect "$IMG" --format '{{.Size}}')"
@@ -292,7 +290,7 @@ t_upgrade_needs_init_step() {
 # ---- run -----------------------------------------------------------------
 
 cd "$ROOT" || exit 1
-run build t_build
+if build_new; then pass build; else fail build "image build failed"; exit 1; fi
 run builder_go_matches_gomod t_builder_go_matches_gomod
 run size t_size
 run nonroot_user t_nonroot_user
