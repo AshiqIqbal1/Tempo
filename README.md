@@ -101,6 +101,7 @@ backend/
 ├── cmd/server/main.go        # entry point
 ├── internal/
 │   ├── api/                   # REST handlers
+│   ├── config/                # environment settings
 │   ├── db/                    # SQLite queries
 │   ├── models/                # data types
 │   └── scanner/               # music indexer
