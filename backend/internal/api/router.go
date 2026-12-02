@@ -50,7 +50,9 @@ type Options struct {
 	Context context.Context
 }
 
-type app struct {
+// Router is the API's http.Handler. It also runs library scans, one at a time,
+// for both POST /scan and the scan at startup.
+type Router struct {
 	store    Store
 	musicDir string
 	version  string
@@ -69,8 +71,8 @@ type handlerFunc func(w http.ResponseWriter, r *http.Request) error
 
 // NewRouter returns the API handler with logging, request ids, panic recovery
 // and JSON errors applied to every route.
-func NewRouter(opts Options) http.Handler {
-	a := &app{
+func NewRouter(opts Options) *Router {
+	a := &Router{
 		store:    opts.Store,
 		musicDir: opts.MusicDir,
 		version:  opts.Version,
@@ -110,7 +112,7 @@ func NewRouter(opts Options) http.Handler {
 	return a
 }
 
-func (a *app) handle(pattern string, h handlerFunc) {
+func (a *Router) handle(pattern string, h handlerFunc) {
 	a.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		if err := h(w, r); err != nil {
 			writeError(w, r, err)

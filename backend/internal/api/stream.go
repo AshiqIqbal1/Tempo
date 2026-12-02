@@ -43,7 +43,7 @@ func audioContentType(path string) string {
 
 var errOutsideMusicDir = errors.New("file is outside MUSIC_DIR")
 
-func (a *app) streamTrack(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) streamTrack(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r, "id", "Track")
 	if err != nil {
 		return err
@@ -91,7 +91,7 @@ func (a *app) streamTrack(w http.ResponseWriter, r *http.Request) error {
 // openAudio opens path only if its real location, after resolving every
 // symlink, is inside the real music folder. The file is opened through
 // os.Root so a symlink swapped in after the check still cannot escape.
-func (a *app) openAudio(path string) (*os.File, error) {
+func (a *Router) openAudio(path string) (*os.File, error) {
 	root, err := realPath(a.musicDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve MUSIC_DIR: %w", err)
@@ -115,11 +115,11 @@ func realPath(p string) (string, error) {
 	return filepath.Abs(resolved)
 }
 
-func (a *app) trackArt(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) trackArt(w http.ResponseWriter, r *http.Request) error {
 	return serveImage(w, r, a.store.GetArt, "Album art not found for this track.")
 }
 
-func (a *app) trackThumbnail(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) trackThumbnail(w http.ResponseWriter, r *http.Request) error {
 	return serveImage(w, r, a.store.GetThumbnail, "Thumbnail not found for this track.")
 }
 

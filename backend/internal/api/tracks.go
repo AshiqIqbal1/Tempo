@@ -9,7 +9,7 @@ import (
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 )
 
-func (a *app) listTracks(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) listTracks(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	limit, err := limitParam(q, 20)
 	if err != nil {
@@ -26,7 +26,7 @@ func (a *app) listTracks(w http.ResponseWriter, r *http.Request) error {
 	return a.writeTracks(w, r, tracks)
 }
 
-func (a *app) shuffleTracks(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) shuffleTracks(w http.ResponseWriter, r *http.Request) error {
 	limit, err := limitParam(r.URL.Query(), 100)
 	if err != nil {
 		return err
@@ -38,7 +38,7 @@ func (a *app) shuffleTracks(w http.ResponseWriter, r *http.Request) error {
 	return a.writeTracks(w, r, tracks)
 }
 
-func (a *app) searchTracks(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) searchTracks(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	limit, err := limitParam(q, 30)
 	if err != nil {
@@ -60,7 +60,7 @@ func (a *app) searchTracks(w http.ResponseWriter, r *http.Request) error {
 	return a.writeTracks(w, r, tracks)
 }
 
-func (a *app) listArtists(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) listArtists(w http.ResponseWriter, r *http.Request) error {
 	artists, err := a.store.GetArtists()
 	if err != nil {
 		return internalError(err)
@@ -68,7 +68,7 @@ func (a *app) listArtists(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, r, http.StatusOK, nonNil(artists))
 }
 
-func (a *app) artistTracks(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) artistTracks(w http.ResponseWriter, r *http.Request) error {
 	name := r.URL.Query().Get("name")
 	if name == "" {
 		return badRequest("The name parameter is required.")
@@ -80,7 +80,7 @@ func (a *app) artistTracks(w http.ResponseWriter, r *http.Request) error {
 	return a.writeTracks(w, r, tracks)
 }
 
-func (a *app) listAlbums(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) listAlbums(w http.ResponseWriter, r *http.Request) error {
 	albums, err := a.store.GetAlbums()
 	if err != nil {
 		return internalError(err)
@@ -88,7 +88,7 @@ func (a *app) listAlbums(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, r, http.StatusOK, nonNil(albums))
 }
 
-func (a *app) albumTracks(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) albumTracks(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	album := q.Get("album")
 	if album == "" {
@@ -102,7 +102,7 @@ func (a *app) albumTracks(w http.ResponseWriter, r *http.Request) error {
 }
 
 // writeTracks sends a track list with library-relative paths.
-func (a *app) writeTracks(w http.ResponseWriter, r *http.Request, tracks []models.Track) error {
+func (a *Router) writeTracks(w http.ResponseWriter, r *http.Request, tracks []models.Track) error {
 	for i := range tracks {
 		tracks[i].Path = a.publicPath(tracks[i].Path)
 	}
@@ -112,7 +112,7 @@ func (a *app) writeTracks(w http.ResponseWriter, r *http.Request, tracks []model
 // publicPath returns p relative to the music folder, using forward slashes,
 // so clients never see absolute server paths. A path outside the music folder
 // is reduced to its file name.
-func (a *app) publicPath(p string) string {
+func (a *Router) publicPath(p string) string {
 	if rel, err := filepath.Rel(a.musicDir, p); err == nil && filepath.IsLocal(rel) {
 		return filepath.ToSlash(rel)
 	}

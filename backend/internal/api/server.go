@@ -10,7 +10,9 @@ import (
 )
 
 // ShutdownTimeout is how long in-flight requests get to finish after SIGTERM.
-const ShutdownTimeout = 10 * time.Second
+// It is below Docker's default 10 s stop grace period so the forced close and
+// a clean exit happen before Docker sends SIGKILL.
+const ShutdownTimeout = 8 * time.Second
 
 // NewServer returns an http.Server for h with timeouts that protect against
 // slow or stalled clients. Audio streams lift the read and write deadlines for

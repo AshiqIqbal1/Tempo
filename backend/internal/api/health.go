@@ -10,7 +10,7 @@ type healthBody struct {
 // health reports liveness. It never touches the database or the scan, so it
 // stays fast while a scan holds the database. It is logged at debug level
 // because container health checks call it every few seconds.
-func (a *app) health(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) health(w http.ResponseWriter, r *http.Request) error {
 	infoFrom(r).quiet = true
 	return writeJSON(w, r, http.StatusOK, healthBody{Status: "ok", Version: a.version})
 }

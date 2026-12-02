@@ -64,7 +64,7 @@ The server reads these environment variables and refuses to start, with a messag
 | `TEMPO_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `TEMPO_LOG_FORMAT` | `text` | `text` or `json`. |
 
-On `SIGTERM` (for example `docker stop`) the server stops accepting connections and gives running requests up to 10 seconds to finish.
+On `SIGTERM` (for example `docker stop`) the server stops accepting connections and gives running requests up to 8 seconds to finish.
 
 **Supported formats:** mp3, flac, m4a, m4b, ogg, opus
 

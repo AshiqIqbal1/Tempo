@@ -33,7 +33,7 @@ func infoFrom(r *http.Request) *requestInfo {
 
 // ServeHTTP wraps every request with a request id, panic recovery, JSON errors
 // for unmatched routes and one structured access log line.
-func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (a *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	info := &requestInfo{id: requestID(r.Header.Get("X-Request-Id"))}
 	w.Header().Set("X-Request-Id", info.id)
@@ -73,7 +73,7 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mux.ServeHTTP(rec, r)
 }
 
-func (a *app) logRequest(r *http.Request, route string, rec *responseRecorder, info *requestInfo, d time.Duration) {
+func (a *Router) logRequest(r *http.Request, route string, rec *responseRecorder, info *requestInfo, d time.Duration) {
 	status := rec.status
 	if status == 0 {
 		status = http.StatusOK

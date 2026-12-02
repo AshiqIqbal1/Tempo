@@ -127,7 +127,7 @@ func TestSIGTERMDrainsInFlightRequestsAndRefusesNewConnections(t *testing.T) {
 	}
 }
 
-// Criterion: in-flight requests get at most the shutdown timeout (10 s in production).
+// Criterion: in-flight requests get at most the shutdown timeout (8 s in production).
 func TestShutdownForceClosesAfterTimeout(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	started := make(chan struct{})

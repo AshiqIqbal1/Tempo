@@ -96,7 +96,7 @@ type testEnv struct {
 	logs     *logBuffer
 	logger   *slog.Logger
 	opts     Options
-	handler  http.Handler
+	handler  *Router
 }
 
 type envOption func(*Options)

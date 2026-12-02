@@ -7,7 +7,7 @@ import (
 
 var errPlaylistNotFound = notFound("Playlist not found.")
 
-func (a *app) listPlaylists(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) listPlaylists(w http.ResponseWriter, r *http.Request) error {
 	playlists, err := a.store.GetPlaylists()
 	if err != nil {
 		return internalError(err)
@@ -15,7 +15,7 @@ func (a *app) listPlaylists(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, r, http.StatusOK, nonNil(playlists))
 }
 
-func (a *app) createPlaylist(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) createPlaylist(w http.ResponseWriter, r *http.Request) error {
 	var body struct {
 		Name string `json:"name"`
 	}
@@ -32,7 +32,7 @@ func (a *app) createPlaylist(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, r, http.StatusOK, map[string]int64{"id": id})
 }
 
-func (a *app) playlistTracks(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) playlistTracks(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r, "id", "Playlist")
 	if err != nil {
 		return err
@@ -59,7 +59,7 @@ func (a *app) playlistTracks(w http.ResponseWriter, r *http.Request) error {
 	return a.writeTracks(w, r, tracks)
 }
 
-func (a *app) addToPlaylist(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) addToPlaylist(w http.ResponseWriter, r *http.Request) error {
 	playlistID, err := pathID(r, "id", "Playlist")
 	if err != nil {
 		return err
@@ -90,7 +90,7 @@ func (a *app) addToPlaylist(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (a *app) removeFromPlaylist(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) removeFromPlaylist(w http.ResponseWriter, r *http.Request) error {
 	playlistID, err := pathID(r, "id", "Playlist")
 	if err != nil {
 		return err
@@ -109,7 +109,7 @@ func (a *app) removeFromPlaylist(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (a *app) deletePlaylist(w http.ResponseWriter, r *http.Request) error {
+func (a *Router) deletePlaylist(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r, "id", "Playlist")
 	if err != nil {
 		return err
@@ -125,7 +125,7 @@ func (a *app) deletePlaylist(w http.ResponseWriter, r *http.Request) error {
 }
 
 // requirePlaylist returns a 404 error when the playlist does not exist.
-func (a *app) requirePlaylist(id int64) error {
+func (a *Router) requirePlaylist(id int64) error {
 	exists, err := a.store.PlaylistExists(id)
 	if err != nil {
 		return internalError(err)

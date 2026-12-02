@@ -9,7 +9,6 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/api"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/config"
@@ -52,13 +51,12 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("open database %q: %w", cfg.DBPath, err)
 	}
 
-	scan := func(context.Context) error { return scanner.Scan(cfg.MusicDir, database) }
 	router := api.NewRouter(api.Options{
 		Store:    database,
 		MusicDir: cfg.MusicDir,
 		Version:  version,
 		Logger:   logger,
-		Scan:     scan,
+		Scan:     func(context.Context) error { return scanner.Scan(cfg.MusicDir, database) },
 		Context:  ctx,
 	})
 
@@ -70,15 +68,9 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		"music_dir", cfg.MusicDir, "db_path", cfg.DBPath)
 
 	// Scan in the background so the API is available immediately.
-	go func() {
-		start := time.Now()
-		logger.Info("scan started", "trigger", "startup")
-		if err := scan(ctx); err != nil {
-			logger.Error("scan failed", "error", err, "duration_ms", time.Since(start).Milliseconds())
-			return
-		}
-		logger.Info("scan finished", "duration_ms", time.Since(start).Milliseconds())
-	}()
+	if err := router.StartScan("startup"); err != nil {
+		logger.Warn("startup scan skipped", "error", err)
+	}
 
 	return api.Serve(ctx, api.NewServer(cfg.Addr(), router, logger), ln, logger, api.ShutdownTimeout)
 }
