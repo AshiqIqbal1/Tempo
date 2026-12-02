@@ -1,40 +1,92 @@
 package main
 
 import (
-	"log"
-	"net/http"
+	"context"
+	"fmt"
+	"log/slog"
+	"net"
 	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/api"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/config"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/scanner"
 )
 
+// version is reported by GET /health. Release builds set it with
+// -ldflags "-X main.version=<version>".
+var version = "dev"
+
 func main() {
-	dbPath := os.Getenv("DB_PATH")
-	if dbPath == "" {
-		dbPath = "./tempo.db"
-	}
-	database, err := db.New(dbPath)
+	cfg, err := config.Load(os.Getenv)
 	if err != nil {
-		log.Fatalf("Failing to create a new database: %v", err)
-		return
+		fmt.Fprintf(os.Stderr, "tempo: invalid configuration:\n  - %s\n",
+			strings.ReplaceAll(err.Error(), "\n", "\n  - "))
+		os.Exit(2)
 	}
+	logger := newLogger(cfg)
+	slog.SetDefault(logger) // also routes the standard log package through slog
 
-	musicDir := os.Getenv("MUSIC_DIR")
-	router := api.NewRouter(database, musicDir)
+	if err := run(cfg, logger); err != nil {
+		logger.Error("server failed", "error", err)
+		os.Exit(1)
+	}
+}
 
-	// Scan in background so API is available immediately
+func run(cfg config.Config, logger *slog.Logger) error {
+	// The root context is canceled on SIGINT or SIGTERM. A second signal
+	// kills the process immediately.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	go func() {
-		log.Println("Scanning music directory...")
-		err := scanner.Scan(musicDir, database)
-		if err != nil {
-			log.Printf("Scan error: %v", err)
-		}
-		log.Println("Scan complete.")
+		<-ctx.Done()
+		stop()
 	}()
 
-	log.Println("Server is running on port 8081...")
-	log.Fatal(http.ListenAndServe(":8081", router))
+	database, err := db.New(cfg.DBPath)
+	if err != nil {
+		return fmt.Errorf("open database %q: %w", cfg.DBPath, err)
+	}
 
+	scan := func(context.Context) error { return scanner.Scan(cfg.MusicDir, database) }
+	router := api.NewRouter(api.Options{
+		Store:    database,
+		MusicDir: cfg.MusicDir,
+		Version:  version,
+		Logger:   logger,
+		Scan:     scan,
+		Context:  ctx,
+	})
+
+	ln, err := net.Listen("tcp", cfg.Addr())
+	if err != nil {
+		return fmt.Errorf("listen on port %d (set TEMPO_PORT to use another port): %w", cfg.Port, err)
+	}
+	logger.Info("server started", "addr", ln.Addr().String(), "version", version,
+		"music_dir", cfg.MusicDir, "db_path", cfg.DBPath)
+
+	// Scan in the background so the API is available immediately.
+	go func() {
+		start := time.Now()
+		logger.Info("scan started", "trigger", "startup")
+		if err := scan(ctx); err != nil {
+			logger.Error("scan failed", "error", err, "duration_ms", time.Since(start).Milliseconds())
+			return
+		}
+		logger.Info("scan finished", "duration_ms", time.Since(start).Milliseconds())
+	}()
+
+	return api.Serve(ctx, api.NewServer(cfg.Addr(), router, logger), ln, logger, api.ShutdownTimeout)
+}
+
+func newLogger(cfg config.Config) *slog.Logger {
+	opts := &slog.HandlerOptions{Level: cfg.LogLevel}
+	if cfg.LogFormat == "json" {
+		return slog.New(slog.NewJSONHandler(os.Stderr, opts))
+	}
+	return slog.New(slog.NewTextHandler(os.Stderr, opts))
 }

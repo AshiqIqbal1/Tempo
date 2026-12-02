@@ -27,7 +27,7 @@ flutter run
 
 ## Code style
 
-- Go: `go fmt`, `go vet`
+- Go: `go fmt`, `go vet`, `go test -race ./...`
 - Flutter: `flutter analyze`
 
 ## Pull requests

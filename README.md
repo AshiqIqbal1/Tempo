@@ -52,6 +52,20 @@ volumes:
 
 Server starts on `:8081`. Scans in background — API available immediately.
 
+### Configuration
+
+The server reads these environment variables and refuses to start, with a message naming each problem, if one is invalid.
+
+| Variable | Default | What |
+|----------|---------|------|
+| `MUSIC_DIR` | (required) | Folder that holds your music. Only files inside it are streamed. |
+| `DB_PATH` | `./tempo.db` | SQLite database file. Its folder must exist. |
+| `TEMPO_PORT` | `8081` | Port to listen on. |
+| `TEMPO_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
+| `TEMPO_LOG_FORMAT` | `text` | `text` or `json`. |
+
+On `SIGTERM` (for example `docker stop`) the server stops accepting connections and gives running requests up to 10 seconds to finish.
+
 **Supported formats:** mp3, flac, m4a, m4b, ogg, opus
 
 ### Frontend
@@ -104,17 +118,30 @@ frontend/lib/src/
 
 | Method | Endpoint | What |
 |--------|----------|------|
+| GET | `/health` | Liveness check: `{"status":"ok","version":"..."}` |
 | GET | `/tracks?limit=20&offset=0` | Paginated track list |
-| GET | `/tracks/shuffle?limit=50` | Random tracks |
-| GET | `/tracks/search?q=love` | Search |
-| GET | `/tracks/{id}/stream` | Audio stream |
+| GET | `/tracks/shuffle?limit=100` | Random tracks |
+| GET | `/tracks/search?q=love&limit=30` | Search titles, artists and albums |
+| GET | `/tracks/{id}/stream` | Audio stream (supports range requests) |
 | GET | `/tracks/{id}/art` | Full album art |
 | GET | `/tracks/{id}/art/thumbnail` | 256x256 thumbnail |
 | GET | `/artists` | Artist list (5+ tracks) |
+| GET | `/artists/tracks?name=...` | Tracks by an artist |
 | GET | `/albums` | Album list with cover art |
+| GET | `/albums/tracks?album=...&artist=...` | Tracks on an album |
 | GET | `/playlists` | All playlists |
-| POST | `/playlists` | Create playlist |
+| POST | `/playlists` | Create playlist: `{"name":"..."}` |
+| GET | `/playlists/{id}/tracks?limit=20&offset=0` | Tracks in a playlist |
+| POST | `/playlists/{id}/tracks` | Add a track: `{"track_id":1}` |
+| DELETE | `/playlists/{id}/tracks/{trackId}` | Remove a track from a playlist |
+| DELETE | `/playlists/{id}` | Delete a playlist |
 | POST | `/scan` | Trigger rescan |
+
+`limit` is capped at 500. Track `path` values are relative to `MUSIC_DIR`. JSON responses over 1 KB are gzip-compressed when the client sends `Accept-Encoding: gzip`. Errors use one shape, with the status code set to match:
+
+```json
+{"error":{"code":"not_found","message":"Track not found."}}
+```
 
 ## Network
 
