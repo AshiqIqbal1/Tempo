@@ -63,7 +63,7 @@ Set your server IP:
 const _baseUrl = 'http://YOUR_IP:8081';
 ```
 
-Build and install:
+Build and install. A release build needs `frontend/android/key.properties` first (see [Release builds](#release-builds) below), or `TEMPO_ALLOW_DEBUG_SIGNING=true` for a local throwaway build:
 
 ```bash
 cd frontend
