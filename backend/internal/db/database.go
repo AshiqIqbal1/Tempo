@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"sort"
 	"strings"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
@@ -334,33 +335,30 @@ func (db *DB) DeletePlaylist(playlistID int64) error {
 }
 
 func (db *DB) GetArtists() ([]models.ArtistGroup, error) {
-	rows, err := db.conn.Query(`
-		SELECT
-			CASE WHEN INSTR(artist, '/') > 0
-				THEN TRIM(SUBSTR(artist, 1, INSTR(artist, '/') - 1))
-				ELSE artist
-			END as primary_artist,
-			COUNT(*) as track_count
-		FROM tracks
-		GROUP BY primary_artist
-		HAVING track_count >= 5
-		ORDER BY primary_artist
-	`)
+	rows, err := db.conn.Query("SELECT artist, COUNT(*) FROM tracks GROUP BY artist")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var artists []models.ArtistGroup
+	counts := map[string]int{}
 	for rows.Next() {
-		var a models.ArtistGroup
-		if err := rows.Scan(&a.Artist, &a.TrackCount); err != nil {
+		var tag string
+		var n int
+		if err := rows.Scan(&tag, &n); err != nil {
 			return nil, err
 		}
-		artists = append(artists, a)
+		counts[PrimaryArtist(tag)] += n
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	var artists []models.ArtistGroup
+	for name, n := range counts {
+		if n >= 5 {
+			artists = append(artists, models.ArtistGroup{Artist: name, TrackCount: n})
+		}
+	}
+	sort.Slice(artists, func(i, j int) bool { return artists[i].Artist < artists[j].Artist })
 	return artists, nil
 }
 
@@ -390,15 +388,37 @@ func (db *DB) GetAlbums() ([]models.AlbumGroup, error) {
 }
 
 func (db *DB) GetTracksByArtist(artist string) ([]models.Track, error) {
+	tagRows, err := db.conn.Query("SELECT DISTINCT artist FROM tracks")
+	if err != nil {
+		return nil, err
+	}
+	var tags []any
+	for tagRows.Next() {
+		var tag string
+		if err := tagRows.Scan(&tag); err != nil {
+			tagRows.Close()
+			return nil, err
+		}
+		if PrimaryArtist(tag) == artist {
+			tags = append(tags, tag)
+		}
+	}
+	tagRows.Close()
+	if err := tagRows.Err(); err != nil {
+		return nil, err
+	}
+	var tracks []models.Track
+	if len(tags) == 0 {
+		return tracks, nil
+	}
 	rows, err := db.conn.Query(`
 		SELECT id, title, artist, album, path, year, duration
-		FROM tracks WHERE artist = ? OR artist LIKE ? ESCAPE '\' ORDER BY album, title
-	`, artist, escapeLike(artist)+"/%")
+		FROM tracks WHERE artist IN (?`+strings.Repeat(",?", len(tags)-1)+`) ORDER BY album, title
+	`, tags...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var tracks []models.Track
 	for rows.Next() {
 		var t models.Track
 		if err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.Year, &t.Duration); err != nil {
