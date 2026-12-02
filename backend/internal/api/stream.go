@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/AshiqIqbal1/Tempo/backend/internal/transcode"
 )
 
 // audioTypes maps audio file extensions to their media types. It is explicit
@@ -48,6 +50,11 @@ func (a *Router) streamTrack(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	quality := r.URL.Query().Get("quality")
+	preset, err := transcode.ParseQuality(quality)
+	if err != nil {
+		return badRequest(fmt.Sprintf("Unknown quality %q: use original, high, medium or low.", quality))
+	}
 	track, err := a.store.GetTrack(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return notFound("Track not found.")
@@ -56,7 +63,9 @@ func (a *Router) streamTrack(w http.ResponseWriter, r *http.Request) error {
 		return internalError(err)
 	}
 
-	f, err := a.openAudio(track.Path)
+	// The MUSIC_DIR check runs first for every quality, so ffprobe and
+	// ffmpeg only ever see files inside the music folder.
+	f, realFile, err := a.openAudio(track.Path)
 	switch {
 	case errors.Is(err, errOutsideMusicDir):
 		a.logger.Warn("refused to stream a file outside MUSIC_DIR",
@@ -83,28 +92,40 @@ func (a *Router) streamTrack(w http.ResponseWriter, r *http.Request) error {
 	_ = rc.SetReadDeadline(time.Time{})
 	_ = rc.SetWriteDeadline(time.Time{})
 
+	// The transcoder gets the resolved path, not the stored one, so a symlink
+	// re-pointed after the check is not followed. It declines (returns false)
+	// for quality=original, sources not worth transcoding and ffmpeg failures,
+	// and the original file is served instead.
+	if a.transcoder.Serve(w, r, track.ID, realFile, preset) {
+		return nil
+	}
 	w.Header().Set("Content-Type", audioContentType(f.Name()))
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 	return nil
 }
 
 // openAudio opens path only if its real location, after resolving every
-// symlink, is inside the real music folder. The file is opened through
-// os.Root so a symlink swapped in after the check still cannot escape.
-func (a *Router) openAudio(path string) (*os.File, error) {
+// symlink, is inside the real music folder, and also returns that real
+// location. The file is opened through os.Root so a symlink swapped in after
+// the check still cannot escape.
+func (a *Router) openAudio(path string) (*os.File, string, error) {
 	root, err := realPath(a.musicDir)
 	if err != nil {
-		return nil, fmt.Errorf("resolve MUSIC_DIR: %w", err)
+		return nil, "", fmt.Errorf("resolve MUSIC_DIR: %w", err)
 	}
 	file, err := realPath(path)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	rel, err := filepath.Rel(root, file)
 	if err != nil || !filepath.IsLocal(rel) {
-		return nil, errOutsideMusicDir
+		return nil, "", errOutsideMusicDir
 	}
-	return os.OpenInRoot(root, rel)
+	f, err := os.OpenInRoot(root, rel)
+	if err != nil {
+		return nil, "", err
+	}
+	return f, file, nil
 }
 
 func realPath(p string) (string, error) {

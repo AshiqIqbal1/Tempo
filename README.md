@@ -68,9 +68,32 @@ The server reads these environment variables and refuses to start, with a messag
 | `TEMPO_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `TEMPO_LOG_FORMAT` | `text` | `text` or `json`. |
 
-On `SIGTERM` (for example `docker stop`) the server stops accepting connections and gives running requests up to 8 seconds to finish.
+The `TEMPO_TRANSCODE_*` settings are described under [Streaming quality](#streaming-quality) and are checked the same way.
+
+On `SIGTERM` (for example `docker stop`) the server stops accepting connections and gives running requests up to 8 seconds to finish. Running transcodes are stopped at once and their partial files deleted.
 
 **Supported formats:** mp3, flac, m4a, m4b, ogg, opus
+
+### Streaming quality
+
+Add `?quality=` to a stream URL to save mobile data. The server transcodes to Opus in Ogg with ffmpeg (already in the Docker image) and keeps your original files untouched.
+
+| `quality` | Result |
+|---|---|
+| `original` (or no parameter) | The file as it is on disk |
+| `high` | Opus 128 kbps |
+| `medium` | Opus 96 kbps |
+| `low` | Opus 64 kbps |
+
+A lossy file already at or below the requested bitrate (say a 128 kbps MP3 asked for at `high`) is served as is, since re-encoding it would only lose quality. The first play streams while ffmpeg works; after that the result comes from a disk cache, with seeking. If ffmpeg is missing or fails, the original is served.
+
+| Variable | Default | What |
+|---|---|---|
+| `TEMPO_TRANSCODE_CACHE_DIR` | `transcode-cache` next to the database (`/data/transcode-cache` in Docker) | Where transcodes are kept |
+| `TEMPO_TRANSCODE_CACHE_MAX` | `2GB` | Cache size cap; least recently played entries are removed first. Accepts bytes or `K`, `M`, `G`, `T` |
+| `TEMPO_TRANSCODE_CONCURRENCY` | half the CPUs, at least 1 | ffmpeg processes allowed at once; extra requests wait up to 5 s, then get `503` with `Retry-After` |
+
+The cache always leaves 256 MB free on its disk, which it shares with the database by default. Each ffmpeg uses one thread. Measured on an Apple M3 Pro under Docker, a 4-minute track takes about 2 s and a 2-hour audiobook about a minute; slower servers take proportionally longer. Seeking during a first play waits until that transcode finishes.
 
 ### Frontend
 
@@ -108,7 +131,8 @@ backend/
 │   ├── config/                # environment settings
 │   ├── db/                    # SQLite queries
 │   ├── models/                # data types
-│   └── scanner/               # music indexer
+│   ├── scanner/               # music indexer
+│   └── transcode/             # Opus transcoding and its disk cache
 └── Dockerfile
 
 frontend/lib/src/
@@ -127,7 +151,7 @@ frontend/lib/src/
 | GET | `/tracks?limit=20&offset=0` | Paginated track list |
 | GET | `/tracks/shuffle?limit=100` | Random tracks |
 | GET | `/tracks/search?q=love&limit=30` | Search titles, artists and albums |
-| GET | `/tracks/{id}/stream` | Audio stream (supports range requests) |
+| GET | `/tracks/{id}/stream?quality=medium` | Audio stream (supports range requests); `quality` is `original` (default), `high`, `medium` or `low`, see [Streaming quality](#streaming-quality) |
 | GET | `/tracks/{id}/art` | Full album art |
 | GET | `/tracks/{id}/art/thumbnail` | 256x256 thumbnail |
 | GET | `/artists` | Artist list (5+ tracks) |
