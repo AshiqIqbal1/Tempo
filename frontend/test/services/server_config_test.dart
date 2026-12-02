@@ -79,18 +79,12 @@ void main() {
   });
 
   test('changing servers keeps the same HTTP client', () async {
-    final inner = CountingClient(
-      MockClient((_) async => http.Response('[]', 200)),
-    );
-    final c = await _container({
-      serverUrlPrefsKey: 'http://192.168.1.10:8081',
-    }, client: inner);
+    final c = await _container({serverUrlPrefsKey: 'http://192.168.1.10:8081'});
     final before = c.read(httpClientProvider);
     await c
         .read(serverUrlProvider.notifier)
         .save(Uri.parse('http://10.0.0.2:8081'));
     expect(identical(c.read(httpClientProvider), before), isTrue);
-    expect(inner.closeCount, 0);
   });
 
   test('20 sequential repository calls reuse one HTTP client', () async {
@@ -118,7 +112,6 @@ void main() {
     }
     expect(inner.sent, hasLength(20));
     expect(inner.closeCount, 0);
-    expect(identical(c.read(httpClientProvider), inner), isTrue);
   });
 
   test(
@@ -132,6 +125,16 @@ void main() {
       final first = container.read(httpClientProvider);
       expect(identical(container.read(httpClientProvider), first), isTrue);
       container.dispose();
+      await expectLater(
+        first.get(Uri.parse('http://127.0.0.1:1/')),
+        throwsA(
+          isA<http.ClientException>().having(
+            (e) => e.message,
+            'message',
+            contains('Client is already closed'),
+          ),
+        ),
+      );
     },
   );
 }

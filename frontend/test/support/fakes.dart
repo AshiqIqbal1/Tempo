@@ -41,17 +41,10 @@ class FakeAudioHandler extends BaseAudioHandler implements TempoAudioHandler {
 
   final List<List<TrackModel>> loadedQueues = [];
   final List<TrackModel> _queue = [];
-  Uri? _server;
 
   @override
   Future<void> setServer(Uri? baseUrl) async {
     serverChanges.add(baseUrl);
-    final changed = _server != null && _server != baseUrl;
-    _server = baseUrl;
-    if (changed && _queue.isNotEmpty) {
-      _queue.clear();
-      mediaItem.add(null);
-    }
   }
 
   @override

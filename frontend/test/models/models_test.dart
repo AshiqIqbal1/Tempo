@@ -50,10 +50,6 @@ void main() {
       expect(TrackModel.tryParse({'id': null}), isNull);
     });
 
-    test('a numeric id sent as a double is accepted', () {
-      expect(TrackModel.tryParse({'id': 9.0})!.id, 9);
-    });
-
     test('does not need the server path', () {
       expect(TrackModel.tryParse({'id': 1, 'title': 'No path'}), isNotNull);
     });

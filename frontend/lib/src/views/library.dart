@@ -23,9 +23,12 @@ class Library extends ConsumerStatefulWidget {
 }
 
 class _LibraryState extends ConsumerState<Library> {
+  AutoDisposeFutureProvider<List<TrackModel>> get _tracks =>
+      libraryTracksProvider(ref.read(currentServerProvider));
+
   Future<void> _refresh() async {
     try {
-      final _ = await ref.refresh(libraryTracksProvider.future);
+      final _ = await ref.refresh(_tracks.future);
     } catch (e) {
       if (mounted) showErrorSnackBar(context, e);
     }
@@ -91,7 +94,7 @@ class _LibraryState extends ConsumerState<Library> {
             icon: Icons.library_music_outlined,
             message: _emptyLibraryMessage,
             actionLabel: 'Refresh',
-            onAction: () => ref.invalidate(libraryTracksProvider),
+            onAction: () => ref.invalidate(_tracks),
           ),
         ),
       ],
@@ -105,11 +108,11 @@ class _LibraryState extends ConsumerState<Library> {
 
     return Scaffold(
       body: asyncView(
-        ref.watch(libraryTracksProvider),
+        ref.watch(libraryTracksProvider(ref.watch(currentServerProvider))),
         error: (error) => ErrorView(
           title: 'Could not load library',
           error: error,
-          onRetry: () => ref.invalidate(libraryTracksProvider),
+          onRetry: () => ref.invalidate(_tracks),
         ),
         data: (tracks) {
           if (tracks.isEmpty) return _empty();
@@ -516,14 +519,15 @@ class _ArtistBrowser extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final value = ref.watch(artistsProvider);
+    final artistsOnServer = artistsProvider(ref.watch(currentServerProvider));
+    final value = ref.watch(artistsOnServer);
     final artists = value.valueOrNull ?? const <ArtistSummary>[];
     final state = _browseState(
       value,
       errorTitle: 'Could not load artists',
       emptyMessage: 'No artists yet',
       emptyIcon: Icons.person_outline,
-      onRetry: () => ref.invalidate(artistsProvider),
+      onRetry: () => ref.invalidate(artistsOnServer),
     );
 
     return Scaffold(
@@ -607,7 +611,8 @@ class AlbumBrowser extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final value = ref.watch(albumsProvider);
+    final albumsOnServer = albumsProvider(ref.watch(currentServerProvider));
+    final value = ref.watch(albumsOnServer);
     final albums = value.valueOrNull ?? const <AlbumSummary>[];
     final thumbnails = ref.watch(mediaUrlsProvider);
     final state = _browseState(
@@ -615,7 +620,7 @@ class AlbumBrowser extends ConsumerWidget {
       errorTitle: 'Could not load albums',
       emptyMessage: 'No albums yet',
       emptyIcon: Icons.album_outlined,
-      onRetry: () => ref.invalidate(albumsProvider),
+      onRetry: () => ref.invalidate(albumsOnServer),
     );
 
     return Scaffold(

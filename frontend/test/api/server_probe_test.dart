@@ -67,15 +67,32 @@ void main() {
     },
   );
 
-  test('a plain-text health answer is accepted', () async {
+  test('another service answering "Healthy" at /health is rejected', () async {
+    final log = <String>[];
     final probe = _probe({
       '/health': http.Response(
-        'ok',
+        'Healthy',
         200,
         headers: {'content-type': 'text/plain'},
       ),
-    });
-    expect(await probe.check(_url), isA<ServerReachable>());
+    }, log: log);
+    final result = await probe.check(_url);
+    expect(result, isA<ServerNotTempo>());
+    expect(
+      result.describe(_url),
+      'No Tempo server found at http://192.168.1.10:8081',
+    );
+    expect(log, ['/health', '/playlists']);
+  });
+
+  test('a server answering every path with an empty 200 is rejected', () async {
+    final probe = ServerProbe(MockClient((_) async => http.Response('', 200)));
+    expect(await probe.check(_url), isA<ServerNotTempo>());
+  });
+
+  test('a JSON object at /playlists is rejected', () async {
+    final probe = _probe({'/playlists': http.Response('{"items":[]}', 200)});
+    expect(await probe.check(_url), isA<ServerNotTempo>());
   });
 
   test('a web server that is not Tempo is rejected', () async {

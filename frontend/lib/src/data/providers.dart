@@ -17,21 +17,22 @@ final httpClientProvider = Provider<http.Client>((ref) {
   return client;
 });
 
-Uri _requireServer(Ref ref) {
+/// The saved server. Only for screens shown once a server is saved.
+final currentServerProvider = Provider<Uri>((ref) {
   final url = ref.watch(serverUrlProvider);
   if (url == null) throw StateError('No server configured');
   return url;
-}
+});
+
+ApiClient _apiFor(Ref ref, Uri server) =>
+    ApiClient(httpClient: ref.watch(httpClientProvider), baseUrl: server);
 
 final apiClientProvider = Provider<ApiClient>(
-  (ref) => ApiClient(
-    httpClient: ref.watch(httpClientProvider),
-    baseUrl: _requireServer(ref),
-  ),
+  (ref) => _apiFor(ref, ref.watch(currentServerProvider)),
 );
 
 final mediaUrlsProvider = Provider<MediaUrls>(
-  (ref) => MediaUrls(_requireServer(ref)),
+  (ref) => MediaUrls(ref.watch(currentServerProvider)),
 );
 
 final serverProbeProvider = Provider<ServerProbe>(
@@ -46,43 +47,51 @@ final playlistRepositoryProvider = Provider<PlaylistRepository>(
   (ref) => PlaylistRepository(ref.watch(apiClientProvider)),
 );
 
+// The loaded data below is keyed by the server it comes from, so a screen
+// never shows one server's data while another is saved.
+
 /// How many random tracks the Library tab shows.
 const libraryTrackCount = 150;
 
-final libraryTracksProvider = FutureProvider.autoDispose<List<TrackModel>>(
-  (ref) => ref
-      .watch(libraryRepositoryProvider)
-      .shuffledTracks(limit: libraryTrackCount),
-);
+final libraryTracksProvider = FutureProvider.autoDispose
+    .family<List<TrackModel>, Uri>(
+      (ref, server) => LibraryRepository(
+        _apiFor(ref, server),
+      ).shuffledTracks(limit: libraryTrackCount),
+    );
 
 /// Results for one search query. Each query has its own entry, so a screen
 /// watching the current query never sees the answer to an older one.
 final searchResultsProvider = FutureProvider.autoDispose
-    .family<List<TrackModel>, String>(
-      (ref, query) => ref.watch(libraryRepositoryProvider).search(query),
+    .family<List<TrackModel>, ({Uri server, String query})>(
+      (ref, key) =>
+          LibraryRepository(_apiFor(ref, key.server)).search(key.query),
     );
 
-final artistsProvider = FutureProvider.autoDispose<List<ArtistSummary>>(
-  (ref) => ref.watch(libraryRepositoryProvider).artists(),
-);
+final artistsProvider = FutureProvider.autoDispose
+    .family<List<ArtistSummary>, Uri>(
+      (ref, server) => LibraryRepository(_apiFor(ref, server)).artists(),
+    );
 
-final albumsProvider = FutureProvider.autoDispose<List<AlbumSummary>>(
-  (ref) => ref.watch(libraryRepositoryProvider).albums(),
-);
+final albumsProvider = FutureProvider.autoDispose
+    .family<List<AlbumSummary>, Uri>(
+      (ref, server) => LibraryRepository(_apiFor(ref, server)).albums(),
+    );
 
 final artistTracksProvider = FutureProvider.autoDispose
-    .family<List<TrackModel>, String>(
-      (ref, artist) =>
-          ref.watch(libraryRepositoryProvider).artistTracks(artist),
+    .family<List<TrackModel>, ({Uri server, String artist})>(
+      (ref, key) =>
+          LibraryRepository(_apiFor(ref, key.server)).artistTracks(key.artist),
     );
 
 final albumTracksProvider = FutureProvider.autoDispose
-    .family<List<TrackModel>, ({String album, String artist})>(
-      (ref, key) => ref
-          .watch(libraryRepositoryProvider)
-          .albumTracks(key.album, key.artist),
+    .family<List<TrackModel>, ({Uri server, String album, String artist})>(
+      (ref, key) => LibraryRepository(
+        _apiFor(ref, key.server),
+      ).albumTracks(key.album, key.artist),
     );
 
-final playlistsProvider = FutureProvider.autoDispose<List<PlaylistModel>>(
-  (ref) => ref.watch(playlistRepositoryProvider).playlists(),
-);
+final playlistsProvider = FutureProvider.autoDispose
+    .family<List<PlaylistModel>, Uri>(
+      (ref, server) => PlaylistRepository(_apiFor(ref, server)).playlists(),
+    );

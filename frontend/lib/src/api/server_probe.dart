@@ -1,8 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:frontend/src/api/api_client.dart';
 import 'package:frontend/src/api/api_exception.dart';
-import 'package:frontend/src/models/playlist.dart';
 import 'package:http/http.dart' as http;
 
 /// The outcome of checking whether a URL is a Tempo server.
@@ -43,10 +43,11 @@ final class ServerNotTempo extends ServerCheckResult {
 
 /// Checks a candidate server URL before it is saved.
 ///
-/// Asks `GET /health` first. Servers from before the health endpoint answer
-/// 404 there, so any non-2xx falls back to `GET /playlists`, which every
-/// Tempo server answers with a JSON list. The whole check, fallback
-/// included, is capped at [timeout].
+/// Asks `GET /health` first and accepts only Tempo's `{"status": "ok"}`
+/// answer. Anything else (servers from before the health endpoint answer
+/// 404 there) falls back to `GET /playlists`, which every Tempo server
+/// answers with a JSON list, or JSON `null` when it has none. The whole
+/// check, fallback included, is capped at [timeout].
 class ServerProbe {
   ServerProbe(this._http, {this.timeout = defaultTimeout});
 
@@ -68,30 +69,32 @@ class ServerProbe {
 
   Future<ServerCheckResult> _check(ApiClient api) async {
     try {
-      final response = await api.get('/health');
-      // A captive portal or other web server may answer any path with a
-      // page; only a non-HTML answer counts as a health check.
-      if (!_isHtml(response)) return const ServerReachable();
+      if (_json(await api.get('/health')) case {'status': 'ok'}) {
+        return const ServerReachable();
+      }
+    } on FormatException {
+      // Not JSON, so another service; fall back to the check below.
     } on HttpStatusException {
-      // Fall back to the legacy check below.
+      // Fall back to the check below.
     } on ApiException {
       return const ServerUnreachable();
     }
 
     try {
-      await api.getList('/playlists', PlaylistModel.tryParse);
-      return const ServerReachable();
+      final body = _json(await api.get('/playlists'));
+      if (body == null || body is List) return const ServerReachable();
+      return const ServerNotTempo();
+    } on FormatException {
+      return const ServerNotTempo();
     } on HttpStatusException catch (e) {
       return ServerNotTempo(e.statusCode);
-    } on BadResponseException {
-      return const ServerNotTempo();
     } on ApiException {
       return const ServerUnreachable();
     }
   }
 
-  static bool _isHtml(http.Response response) =>
-      (response.headers['content-type'] ?? '').toLowerCase().startsWith(
-        'text/html',
-      );
+  /// The body as JSON. Throws [FormatException] for anything else,
+  /// including an empty body.
+  static Object? _json(http.Response response) =>
+      jsonDecode(utf8.decode(response.bodyBytes));
 }

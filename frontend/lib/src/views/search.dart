@@ -49,13 +49,17 @@ class _SearchViewState extends ConsumerState<SearchView> {
     final handler = ref.read(audioHandlerProvider);
     final thumbnails = ref.watch(mediaUrlsProvider);
     final text = _controller.text.trim();
+    final search = searchResultsProvider((
+      server: ref.watch(currentServerProvider),
+      query: _query,
+    ));
 
     // While typing, the field is ahead of the last query sent: show the
     // spinner rather than results for older text.
     final AsyncValue<List<TrackModel>>? value = text.isEmpty
         ? null
         : text == _query
-        ? ref.watch(searchResultsProvider(_query))
+        ? ref.watch(search)
         : const AsyncLoading();
     final results = value?.valueOrNull ?? const <TrackModel>[];
 
@@ -111,7 +115,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
             child: ErrorView(
               title: 'Search failed',
               error: value.error!,
-              onRetry: () => ref.invalidate(searchResultsProvider(_query)),
+              onRetry: () => ref.invalidate(search),
             ),
           )
         else if (value != null && !value.hasValue)

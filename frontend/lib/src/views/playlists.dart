@@ -13,9 +13,12 @@ class PlaylistsView extends ConsumerStatefulWidget {
 }
 
 class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
+  AutoDisposeFutureProvider<List<PlaylistModel>> get _playlists =>
+      playlistsProvider(ref.read(currentServerProvider));
+
   Future<void> _refresh() async {
     try {
-      final _ = await ref.refresh(playlistsProvider.future);
+      final _ = await ref.refresh(_playlists.future);
     } catch (e) {
       if (mounted) showErrorSnackBar(context, e);
     }
@@ -30,7 +33,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
       }
       return;
     }
-    if (mounted) ref.invalidate(playlistsProvider);
+    if (mounted) ref.invalidate(_playlists);
   }
 
   Future<void> _delete(PlaylistModel playlist) async {
@@ -42,7 +45,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
       }
       return;
     }
-    if (mounted) ref.invalidate(playlistsProvider);
+    if (mounted) ref.invalidate(_playlists);
   }
 
   void _showCreateDialog() {
@@ -79,11 +82,11 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
   @override
   Widget build(BuildContext context) {
     return asyncView(
-      ref.watch(playlistsProvider),
+      ref.watch(playlistsProvider(ref.watch(currentServerProvider))),
       error: (error) => ErrorView(
         title: 'Could not load playlists',
         error: error,
-        onRetry: () => ref.invalidate(playlistsProvider),
+        onRetry: () => ref.invalidate(_playlists),
       ),
       data: _list,
     );
@@ -160,7 +163,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
                         builder: (_) => PlaylistDetailView(playlist: playlist),
                       ),
                     );
-                    if (mounted) ref.invalidate(playlistsProvider);
+                    if (mounted) ref.invalidate(_playlists);
                   },
                   onLongPress: () => _showDeleteDialog(playlist),
                   child: Padding(

@@ -152,18 +152,6 @@ void main() {
       );
     });
 
-    test('an {"items": [...]} envelope is accepted', () async {
-      final api = _client(
-        (_) async => _json({
-          'items': [
-            {'id': 4, 'title': 'D'},
-          ],
-        }),
-      );
-      final tracks = await api.getList('/tracks', TrackModel.tryParse);
-      expect(tracks.single.id, 4);
-    });
-
     test('entries without an id or of the wrong shape are skipped', () async {
       final api = _client(
         (_) async => _json([

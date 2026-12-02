@@ -17,8 +17,12 @@ class AlbumDetailView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final handler = ref.read(audioHandlerProvider);
     final thumbnails = ref.watch(mediaUrlsProvider);
-    final key = (album: album, artist: artist);
-    final value = ref.watch(albumTracksProvider(key));
+    final tracksOnServer = albumTracksProvider((
+      server: ref.watch(currentServerProvider),
+      album: album,
+      artist: artist,
+    ));
+    final value = ref.watch(tracksOnServer);
     final tracks = value.valueOrNull ?? const <TrackModel>[];
 
     return Scaffold(
@@ -56,7 +60,7 @@ class AlbumDetailView extends ConsumerWidget {
                 error: (error) => ErrorView(
                   title: 'Could not load tracks',
                   error: error,
-                  onRetry: () => ref.invalidate(albumTracksProvider(key)),
+                  onRetry: () => ref.invalidate(tracksOnServer),
                 ),
                 data: (_) => const EmptyView(
                   icon: Icons.music_off_outlined,

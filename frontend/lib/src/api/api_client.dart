@@ -51,20 +51,15 @@ class ApiClient {
 
   /// GETs a JSON list and parses each object with [parse].
   ///
-  /// A `null` or empty body is an empty list, as is an `{"items": [...]}`
-  /// envelope. Entries that are not objects, or that [parse] rejects by
-  /// returning null, are skipped.
+  /// A `null` or empty body is an empty list. Entries that are not objects,
+  /// or that [parse] rejects by returning null, are skipped.
   Future<List<T>> getList<T>(
     String path,
     T? Function(Map<String, dynamic> json) parse, {
     Map<String, String>? query,
   }) async {
     final body = await getJson(path, query: query);
-    final Object items = switch (body) {
-      null => const <Object?>[],
-      {'items': final Object? inner} => inner ?? const <Object?>[],
-      _ => body,
-    };
+    final items = body ?? const <Object?>[];
     if (items is! List) throw const BadResponseException();
     return [
       for (final item in items)

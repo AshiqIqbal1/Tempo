@@ -9,11 +9,7 @@ String readString(Map<String, dynamic> json, String key, String fallback) {
 
 int? readInt(Map<String, dynamic> json, String key) {
   final value = json[key];
-  if (value is int) return value;
-  if (value is double && value.isFinite && value == value.roundToDouble()) {
-    return value.toInt();
-  }
-  return null;
+  return value is int ? value : null;
 }
 
 double readDouble(Map<String, dynamic> json, String key, double fallback) {
