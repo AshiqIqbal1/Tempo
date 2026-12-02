@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/fakes.dart';
@@ -42,6 +43,34 @@ void main() {
 
     expect(find.text(_emptyText), findsNothing);
     expect(find.text('First Song'), findsOneWidget);
+  });
+
+  testWidgets('Refresh on the empty state shows progress and any failure', (
+    tester,
+  ) async {
+    final server = FakeServer()..healthyEmpty();
+    await pumpTempo(tester, server: server, savedServerUrl: _saved);
+    await tester.pumpAndSettle();
+
+    server.json(
+      'GET',
+      '/tracks/shuffle',
+      'failed',
+      status: 503,
+      delay: const Duration(seconds: 1),
+    );
+    await tester.tap(find.text('Refresh'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+
+    await tester.pumpAndSettle();
+    expect(find.text(_emptyText), findsOneWidget);
+    expect(
+      find.text('The server returned an error (HTTP 503)'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

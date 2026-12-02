@@ -23,6 +23,8 @@ class Library extends ConsumerStatefulWidget {
 }
 
 class _LibraryState extends ConsumerState<Library> {
+  final _emptyRefresh = GlobalKey<RefreshIndicatorState>();
+
   AutoDisposeFutureProvider<List<TrackModel>> get _tracks =>
       libraryTracksProvider(ref.read(currentServerProvider));
 
@@ -81,6 +83,7 @@ class _LibraryState extends ConsumerState<Library> {
   );
 
   Widget _empty() => RefreshIndicator(
+    key: _emptyRefresh,
     color: Colors.white,
     backgroundColor: const Color(0xFF1A1A1A),
     onRefresh: _refresh,
@@ -94,7 +97,7 @@ class _LibraryState extends ConsumerState<Library> {
             icon: Icons.library_music_outlined,
             message: _emptyLibraryMessage,
             actionLabel: 'Refresh',
-            onAction: () => ref.invalidate(_tracks),
+            onAction: () => _emptyRefresh.currentState?.show(),
           ),
         ),
       ],

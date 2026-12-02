@@ -234,6 +234,30 @@ void main() {
     });
 
     testWidgets(
+      'a playlist list that fails to reload after a create shows a message',
+      (tester) async {
+        final server = await _browse(tester);
+        await _tab(tester, 'Playlists');
+        server.json('GET', '/playlists', 'failed', status: 503);
+        await tester.tap(find.byIcon(Icons.add));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), 'New one');
+        await tester.tap(find.text('Create'));
+        await tester.pumpAndSettle();
+
+        final posts = server
+            .requestsTo('/playlists')
+            .where((r) => r.method == 'POST');
+        expect(posts, hasLength(1));
+        expect(
+          find.text('The server returned an error (HTTP 503)'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'creating a playlist while the server is down shows a message',
       (tester) async {
         final server = await _browse(tester);

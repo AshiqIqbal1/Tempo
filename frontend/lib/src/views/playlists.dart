@@ -33,7 +33,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
       }
       return;
     }
-    if (mounted) ref.invalidate(_playlists);
+    if (mounted) await _refresh();
   }
 
   Future<void> _delete(PlaylistModel playlist) async {
@@ -45,7 +45,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
       }
       return;
     }
-    if (mounted) ref.invalidate(_playlists);
+    if (mounted) await _refresh();
   }
 
   void _showCreateDialog() {
@@ -163,7 +163,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
                         builder: (_) => PlaylistDetailView(playlist: playlist),
                       ),
                     );
-                    if (mounted) ref.invalidate(_playlists);
+                    if (mounted) await _refresh();
                   },
                   onLongPress: () => _showDeleteDialog(playlist),
                   child: Padding(
