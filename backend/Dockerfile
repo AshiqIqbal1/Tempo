@@ -1,5 +1,5 @@
-# Build context is the repository root (see docker-compose.yml):
-#   docker build -f backend/Dockerfile -t tempo .
+# Build context is backend/ (see docker-compose.yml):
+#   docker build -t tempo backend
 #
 # Base images are pinned by digest. To update, resolve the new digest for the tag
 # (docker buildx imagetools inspect golang:<tag>) and replace it below. The Go
@@ -10,9 +10,9 @@ FROM golang:1.26.4-alpine3.22@sha256:727cfc3c40be55cd1bc9a4a059406b28a059857e3be
 ENV GOTOOLCHAIN=local CGO_ENABLED=1
 RUN apk add --no-cache gcc musl-dev taglib-dev zlib-dev
 WORKDIR /src
-COPY backend/go.mod backend/go.sum ./
+COPY go.mod go.sum ./
 RUN go mod download
-COPY backend/ ./
+COPY . ./
 RUN go build -trimpath -ldflags="-s -w" -o /out/tempo ./cmd/server
 
 FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f

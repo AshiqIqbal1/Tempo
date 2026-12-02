@@ -1,8 +1,6 @@
 # Set TEMPO_MUSIC_DIR (see .env.example) before `docker compose up -d --build`.
 x-tempo: &tempo
-  build:
-    context: .
-    dockerfile: backend/Dockerfile
+  build: ./backend
   image: tempo:local
 
 services:

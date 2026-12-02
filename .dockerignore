@@ -1,6 +1,0 @@
-# Only backend/ is needed to build the server image
-*
-!backend/
-backend/Dockerfile
-backend/tempo.db
-backend/**/*_test.go

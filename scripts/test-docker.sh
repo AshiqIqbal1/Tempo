@@ -6,17 +6,18 @@
 #
 # Builds the image from the working tree, so it also serves as the check for
 # "rebuild Docker image and verify scan works". Uses its own compose project,
-# volumes, image tag (IMG) and host port (TEST_PORT, default 38081) through a
-# generated compose override file, and ignores any .env, so it does not touch a
-# running Tempo install.
+# volumes, image tag (IMG, default unique per run) and host ports (TEST_PORT to
+# TEST_PORT+2, default derived from the PID) through a generated compose override
+# file, and ignores any .env, so it does not touch a running Tempo install or
+# another run of this script.
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-IMG="${IMG:-tempo-test:new}"
+PROJECT="tempotest$$"
+IMG="${IMG:-tempo-test:$PROJECT}"
 OLD_IMG="${OLD_IMG:-tempo-test:old}"
 OLD_REF="${OLD_REF:-72b9958}"   # last commit with the single-stage root image
-TEST_PORT="${TEST_PORT:-38081}"
-PROJECT="tempotest$$"
+TEST_PORT="${TEST_PORT:-$((20000 + ($$ % 10000) * 3))}"
 WORK="$(mktemp -d)"
 OVERRIDE="$WORK/compose.test.yml"
 FILTER="${1:-}"
@@ -43,6 +44,7 @@ cleanup() {
   dc down -v --remove-orphans >/dev/null 2>&1
   docker rm -f -v "${PROJECT}-old" "${PROJECT}-run" >/dev/null 2>&1
   docker volume rm -f "${PROJECT}_tempo-data" "${PROJECT}-rootvol" "${PROJECT}-music" >/dev/null 2>&1
+  [ "$IMG" = "tempo-test:$PROJECT" ] && docker image rm "$IMG" >/dev/null 2>&1
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -86,7 +88,7 @@ fixture() {
 }
 
 build_new() {
-  docker build -q -f "$ROOT/backend/Dockerfile" -t "$IMG" "$ROOT" >/dev/null
+  docker build -q -t "$IMG" "$ROOT/backend" >/dev/null
 }
 
 build_old() {
@@ -132,7 +134,7 @@ t_taglib_ffmpeg_present() {
 t_builder_go_matches_gomod() {
   local want got id
   want="go$(awk '$1 == "go" { print $2; exit }' "$ROOT/backend/go.mod")"
-  id="$(docker build -q --target build -f "$ROOT/backend/Dockerfile" "$ROOT")" || return 1
+  id="$(docker build -q --target build "$ROOT/backend")" || return 1
   got="$(docker run --rm "$id" go env GOVERSION)" || return 1
   echo "go.mod: $want, builder: $got"
   [ "$got" = "$want" ]
@@ -146,12 +148,17 @@ t_healthcheck_declared() {
 }
 
 t_dockerignore() {
-  [ -f "$ROOT/.dockerignore" ] || return 1
-  local ctx="$WORK/ctx"
-  mkdir -p "$ctx"
-  printf 'FROM scratch\nCOPY . /\n' | docker build -q -f - --output "type=local,dest=$ctx" "$ROOT" >/dev/null || return 1
-  [ -d "$ctx/backend/cmd" ] || { echo "backend missing from context"; return 1; }
-  [ ! -e "$ctx/frontend" ] && [ ! -e "$ctx/.git" ] && [ ! -e "$ctx/.github" ] && [ ! -e "$ctx/README.md" ]
+  # the backend/ context, plus a local database and a test file, as docker build sees it
+  local src="$WORK/ctx-src" ctx="$WORK/ctx" leaked
+  mkdir -p "$src" "$ctx"
+  cp -R "$ROOT/backend/." "$src/" || return 1
+  touch "$src/tempo.db" "$src/tempo.db-wal" "$src/cmd/server/extra_test.go" || return 1
+  printf 'FROM scratch\nCOPY . /\n' | docker build -q -f - --output "type=local,dest=$ctx" "$src" >/dev/null || return 1
+  [ -f "$ctx/go.mod" ] && [ -f "$ctx/go.sum" ] && [ -d "$ctx/cmd/server" ] && [ -d "$ctx/internal" ] ||
+    { echo "sources missing from context"; return 1; }
+  leaked="$(cd "$ctx" && find . -name '*_test.go' -o -name 'tempo.db*' -o -name Dockerfile)"
+  echo "leaked: ${leaked:-none}"
+  [ -z "$leaked" ]
 }
 
 t_env_example() {

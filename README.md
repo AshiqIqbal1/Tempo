@@ -48,10 +48,10 @@ The music folder is mounted read-only. Optional settings (`TEMPO_UID`, `TEMPO_GI
 
 The image is about 130 MB and runs as a non-root user (UID 10001). If your music files are not world-readable, set `TEMPO_UID` and `TEMPO_GID` to the owner of the folder.
 
-**Upgrading from an older image** (one that ran as root): nothing to do with `docker compose`. A one-shot `tempo-init` service hands the existing `tempo-data` volume to the non-root user on every start. If you run the image with plain `docker run`, do it once yourself:
+**Upgrading from an older image** (one that ran as root): nothing to do with `docker compose`. A one-shot `tempo-init` service hands the existing `tempo-data` volume to the non-root user on every start. If you run the image with plain `docker run`, do it once yourself, with your own image and data volume names:
 
 ```bash
-docker run --rm -u 0 -v tempo-data:/data --entrypoint chown tempo:local -R 10001:10001 /data
+docker run --rm -u 0 -v <data-volume>:/data --entrypoint chown <image> -R 10001:10001 /data
 ```
 
 Server starts on `:8081`. Scans in background — API available immediately.
