@@ -344,21 +344,12 @@ func runCrashChild(path string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	playlistID, err := database.EnsurePlaylist("crash")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
 	art := make([]byte, 128<<10)
 	for i := 0; ; i++ {
-		id, _, err := database.InsertTrack(track(fmt.Sprintf("/music/crash/%06d.mp3", i)))
-		if err == nil {
-			err = database.InsertArt(id, art, art[:4096])
-		}
-		if err == nil {
-			err = database.AddTrackToPlaylist(playlistID, id)
-		}
-		if err != nil {
+		nt := track(fmt.Sprintf("/music/crash/%06d.mp3", i))
+		nt.Art, nt.Thumbnail = art, art[:4096]
+		nt.Playlists = []string{"crash"}
+		if _, _, err := database.InsertTrack(nt); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}

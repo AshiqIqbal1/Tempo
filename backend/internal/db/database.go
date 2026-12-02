@@ -172,23 +172,60 @@ func (db *DB) queryTracks(query string, args ...any) ([]models.Track, error) {
 	return collect(rows, scanTrack)
 }
 
-// InsertTrack stores track unless a track with the same path already exists.
-// It returns the id of the track stored at that path and whether this call
+// NewTrack is a track to store together with its cover art (Art is nil if it
+// has none) and the names of the playlists it joins.
+type NewTrack struct {
+	models.Track
+	Art, Thumbnail []byte
+	Playlists      []string
+}
+
+// HasTrack reports whether a track with this path is stored.
+func (db *DB) HasTrack(path string) (bool, error) {
+	var stored bool
+	err := db.read.QueryRow("SELECT EXISTS (SELECT 1 FROM tracks WHERE path = ?)", path).Scan(&stored)
+	return stored, err
+}
+
+// InsertTrack stores t unless a track with the same path already exists. The
+// track, its art and its entries in t.Playlists (created if missing) are
+// written in one transaction, so a track is never stored without them. It
+// returns the id of the track stored at that path and whether this call
 // created it.
-func (db *DB) InsertTrack(track models.Track) (id int64, created bool, err error) {
+func (db *DB) InsertTrack(t NewTrack) (id int64, created bool, err error) {
 	err = db.inTx(func(tx *sql.Tx) error {
-		switch err := tx.QueryRow("SELECT id FROM tracks WHERE path = ?", track.Path).Scan(&id); {
+		switch err := tx.QueryRow("SELECT id FROM tracks WHERE path = ?", t.Path).Scan(&id); {
 		case err == nil:
 			return nil // already stored
 		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
-		created = true
-		return tx.QueryRow(`
+		if err := tx.QueryRow(`
 			INSERT INTO tracks (title, artist, album, path, year, duration)
 			VALUES (?, ?, ?, ?, ?, ?)
 			RETURNING id
-		`, track.Title, track.Artist, track.Album, track.Path, track.Year, track.Duration).Scan(&id)
+		`, t.Title, t.Artist, t.Album, t.Path, t.Year, t.Duration).Scan(&id); err != nil {
+			return err
+		}
+		if t.Art != nil {
+			if _, err := tx.Exec(`
+				INSERT OR IGNORE INTO art (track_id, data, thumbnail)
+				VALUES (?, ?, ?)
+			`, id, t.Art, t.Thumbnail); err != nil {
+				return err
+			}
+		}
+		for _, name := range t.Playlists {
+			playlistID, err := ensurePlaylist(tx, name)
+			if err != nil {
+				return err
+			}
+			if err := appendToPlaylist(tx, playlistID, id); err != nil {
+				return err
+			}
+		}
+		created = true
+		return nil
 	})
 	if err != nil {
 		return 0, false, err
@@ -243,14 +280,6 @@ func (db *DB) GetTrack(id int64) (*models.Track, error) {
 	return &track, nil
 }
 
-func (db *DB) InsertArt(trackID int64, art []byte, thumbnail []byte) error {
-	_, err := db.write.Exec(`
-		INSERT OR IGNORE INTO art (track_id, data, thumbnail)
-		VALUES (?, ?, ?)
-	`, trackID, art, thumbnail)
-	return err
-}
-
 func (db *DB) GetArt(trackID int64) ([]byte, error) {
 	var data []byte
 	err := db.read.QueryRow("SELECT data FROM art WHERE track_id = ?", trackID).Scan(&data)
@@ -283,23 +312,15 @@ func (db *DB) CreatePlaylist(name string) (int64, error) {
 	return id, nil
 }
 
-// EnsurePlaylist returns the id of the playlist with that name, creating it
+// ensurePlaylist returns the id of the playlist with that name, creating it
 // if it does not exist.
-func (db *DB) EnsurePlaylist(name string) (int64, error) {
+func ensurePlaylist(tx *sql.Tx, name string) (int64, error) {
 	var id int64
-	err := db.inTx(func(tx *sql.Tx) error {
-		switch err := tx.QueryRow("SELECT id FROM playlists WHERE name = ?", name).Scan(&id); {
-		case err == nil:
-			return nil
-		case !errors.Is(err, sql.ErrNoRows):
-			return err
-		}
-		return tx.QueryRow("INSERT INTO playlists (name) VALUES (?) RETURNING id", name).Scan(&id)
-	})
-	if err != nil {
-		return 0, err
+	err := tx.QueryRow("SELECT id FROM playlists WHERE name = ?", name).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = tx.QueryRow("INSERT INTO playlists (name) VALUES (?) RETURNING id", name).Scan(&id)
 	}
-	return id, nil
+	return id, err
 }
 
 func (db *DB) GetPlaylists() ([]models.Playlist, error) {
@@ -332,43 +353,30 @@ func (db *DB) GetPlaylistTracks(playlistID int64, limit, offset int) ([]models.T
 }
 
 // AddTrackToPlaylist appends a track to a playlist. Adding a track that is
-// already in the playlist does nothing. The playlist and track must exist.
+// already in the playlist does nothing. It returns an error wrapping
+// sql.ErrNoRows if the playlist or the track does not exist.
 func (db *DB) AddTrackToPlaylist(playlistID, trackID int64) error {
-	return db.AddTracksToPlaylist(playlistID, []int64{trackID})
+	return db.inTx(func(tx *sql.Tx) error {
+		return appendToPlaylist(tx, playlistID, trackID)
+	})
 }
 
-// AddTracksToPlaylist appends tracks to a playlist in order, in one
-// transaction: either every track is added or none is.
-func (db *DB) AddTracksToPlaylist(playlistID int64, trackIDs []int64) error {
-	return db.inTx(func(tx *sql.Tx) error {
-		var next int64
-		if err := tx.QueryRow(
-			"SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_tracks WHERE playlist_id = ?", playlistID,
-		).Scan(&next); err != nil {
-			return err
-		}
-		stmt, err := tx.Prepare(`
-			INSERT INTO playlist_tracks (playlist_id, track_id, position)
-			VALUES (?, ?, ?)
-			ON CONFLICT (playlist_id, track_id) DO NOTHING
-		`)
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
-		for _, trackID := range trackIDs {
-			res, err := stmt.Exec(playlistID, trackID, next)
-			if err != nil {
-				return fmt.Errorf("adding track %d to playlist %d: %w", trackID, playlistID, err)
-			}
-			n, err := res.RowsAffected()
-			if err != nil {
-				return err
-			}
-			next += n
-		}
-		return nil
-	})
+func appendToPlaylist(tx *sql.Tx, playlistID, trackID int64) error {
+	var next int64
+	if err := tx.QueryRow(
+		"SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_tracks WHERE playlist_id = ?", playlistID,
+	).Scan(&next); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`
+		INSERT INTO playlist_tracks (playlist_id, track_id, position)
+		VALUES (?, ?, ?)
+		ON CONFLICT (playlist_id, track_id) DO NOTHING
+	`, playlistID, trackID, next)
+	if sqliteCode(err) == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY {
+		return fmt.Errorf("adding track %d to playlist %d: %w", trackID, playlistID, sql.ErrNoRows)
+	}
+	return err
 }
 
 func (db *DB) RemoveTrackFromPlaylist(playlistID, trackID int64) error {

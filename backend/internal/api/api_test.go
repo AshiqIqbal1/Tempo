@@ -92,13 +92,10 @@ func startScanLoad(t *testing.T, database *db.DB, stop <-chan struct{}) <-chan e
 			default:
 			}
 			path := fmt.Sprintf("/music/Artist %d/Album %d/%02d - Track %d.mp3", i/20, i/10, i%10+1, i%10+1)
-			id, created, err := database.InsertTrack(models.Track{
+			_, _, err := database.InsertTrack(db.NewTrack{Track: models.Track{
 				Title: fmt.Sprintf("Track %d of album %d", i%10+1, i/10), Artist: fmt.Sprintf("Artist %d", i/20),
 				Album: fmt.Sprintf("Album %d", i/10), Path: path, Year: 1970 + i%56, Duration: 20,
-			})
-			if err == nil && created {
-				err = database.InsertArt(id, art, thumb)
-			}
+			}, Art: art, Thumbnail: thumb})
 			if err != nil {
 				done <- err
 				return
@@ -113,7 +110,7 @@ func TestEndpointsDuringScan(t *testing.T) {
 	database := e.store
 
 	audio := e.addFile("seed.mp3", bytes.Repeat([]byte{0xFF, 0xFB, 0x90, 0x00}, 4096))
-	seed, _, err := database.InsertTrack(models.Track{Title: "Track seed", Artist: "A", Album: "B", Path: audio})
+	seed, _, err := database.InsertTrack(db.NewTrack{Track: models.Track{Title: "Track seed", Artist: "A", Album: "B", Path: audio}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +194,7 @@ func TestAddToPlaylistDuringScan(t *testing.T) {
 	}
 	var ids []int64
 	for i := 0; i < 100; i++ {
-		id, _, err := database.InsertTrack(models.Track{Title: "t", Artist: "a", Album: "b", Path: fmt.Sprintf("/fav/%03d.mp3", i)})
+		id, _, err := database.InsertTrack(db.NewTrack{Track: models.Track{Title: "t", Artist: "a", Album: "b", Path: fmt.Sprintf("/fav/%03d.mp3", i)}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -236,6 +233,62 @@ func TestAddToPlaylistDuringScan(t *testing.T) {
 	for i := range ids {
 		if got[i].ID != ids[i] {
 			t.Errorf("position %d holds track %d, want %d", i, got[i].ID, ids[i])
+		}
+	}
+}
+
+// staleExistsStore reports every playlist as existing, as a check that ran
+// just before the playlist was deleted would.
+type staleExistsStore struct{ Store }
+
+func (staleExistsStore) PlaylistExists(int64) (bool, error) { return true, nil }
+
+// A playlist deleted between the handler's existence check and the insert is
+// still a 404, not a 500.
+func TestAddToPlaylistDeletedDuringRequestIs404(t *testing.T) {
+	e := newEnv(t, withStore(func(d *db.DB) Store { return staleExistsStore{d} }))
+	tid := e.addTrack(models.Track{Title: "Song"})
+	pid := e.addPlaylist("P")
+	if err := e.store.DeletePlaylist(pid); err != nil {
+		t.Fatal(err)
+	}
+	rec := e.do("POST", fmt.Sprintf("/playlists/%d/tracks", pid), strings.NewReader(fmt.Sprintf(`{"track_id":%d}`, tid)))
+	assertError(t, rec, http.StatusNotFound, "not_found")
+}
+
+func getStatus(t *testing.T, url string) int {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+// TestTrackLookupsReport404OnlyForMissingRows checks that a database failure
+// is reported as a server error, not as a missing track.
+func TestTrackLookupsReport404OnlyForMissingRows(t *testing.T) {
+	srv, e := newTestServer(t)
+	database := e.store
+	id, _, err := database.InsertTrack(db.NewTrack{Track: models.Track{Title: "t", Artist: "a", Album: "b", Path: "/music/t.mp3"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{"/tracks/%d/stream", "/tracks/%d/art", "/tracks/%d/art/thumbnail"}
+
+	for _, p := range paths {
+		if got := getStatus(t, srv.URL+fmt.Sprintf(p, id+100)); got != http.StatusNotFound {
+			t.Errorf("GET %s for a missing track: %d, want 404", p, got)
+		}
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range paths {
+		if got := getStatus(t, srv.URL+fmt.Sprintf(p, id)); got != http.StatusInternalServerError {
+			t.Errorf("GET %s with the database unavailable: %d, want 500", p, got)
 		}
 	}
 }

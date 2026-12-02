@@ -162,7 +162,7 @@ func (e *testEnv) addTrack(tr models.Track) int64 {
 	if tr.Album == "" {
 		tr.Album = "Album"
 	}
-	id, _, err := e.store.InsertTrack(tr)
+	id, _, err := e.store.InsertTrack(db.NewTrack{Track: tr})
 	if err != nil || id == 0 {
 		e.t.Fatalf("insert track %+v: id=%d err=%v", tr, id, err)
 	}

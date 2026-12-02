@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"errors"
 	"net/http"
 	"strings"
@@ -92,7 +93,12 @@ func (a *Router) addToPlaylist(w http.ResponseWriter, r *http.Request) error {
 	if !exists {
 		return notFound("Track not found.")
 	}
-	if err := a.store.AddTrackToPlaylist(playlistID, *body.TrackID); err != nil {
+	err = a.store.AddTrackToPlaylist(playlistID, *body.TrackID)
+	if errors.Is(err, sql.ErrNoRows) {
+		// The playlist or track was deleted after the checks above.
+		return notFound("The playlist or the track no longer exists.")
+	}
+	if err != nil {
 		return internalError(err)
 	}
 	w.WriteHeader(http.StatusNoContent)

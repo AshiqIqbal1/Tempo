@@ -47,16 +47,16 @@ func pragmaString(t *testing.T, conn *sql.DB, name string) string {
 	return v
 }
 
-func track(path string) models.Track {
+func track(path string) NewTrack {
 	base := filepath.Base(path)
-	return models.Track{
+	return NewTrack{Track: models.Track{
 		Title:    strings.TrimSuffix(base, filepath.Ext(base)),
 		Artist:   "Artist",
 		Album:    "Album",
 		Path:     path,
 		Year:     2024,
 		Duration: 20,
-	}
+	}}
 }
 
 func mustInsert(t *testing.T, database *DB, path string) int64 {
@@ -163,16 +163,124 @@ func TestCreatePlaylistDuplicateIsConflict(t *testing.T) {
 	}
 }
 
-func TestEnsurePlaylistReturnsExistingID(t *testing.T) {
-	database, _ := openTestDB(t)
-	first, err := database.EnsurePlaylist("2021-2026")
-	if err != nil || first == 0 {
-		t.Fatalf("EnsurePlaylist: id=%d err=%v", first, err)
+func artOf(t *testing.T, conn *sql.DB, trackID int64) (data, thumb []byte) {
+	t.Helper()
+	err := conn.QueryRow("SELECT data, thumbnail FROM art WHERE track_id = ?", trackID).Scan(&data, &thumb)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal(err)
 	}
-	mustInsert(t, database, "/music/a.mp3")
-	second, err := database.EnsurePlaylist("2021-2026")
-	if err != nil || second != first {
-		t.Errorf("EnsurePlaylist again: id=%d err=%v, want %d", second, err, first)
+	return data, thumb
+}
+
+func TestInsertTrackStoresArtAndPlaylists(t *testing.T) {
+	database, path := openTestDB(t)
+	conn := rawDB(t, path)
+	existing, err := database.CreatePlaylist("Audiobooks")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nt := track("/music/a.mp3")
+	nt.Art, nt.Thumbnail = []byte("cover"), []byte("thumb")
+	nt.Playlists = []string{"2021-2026", "Audiobooks"}
+	a, created, err := database.InsertTrack(nt)
+	if err != nil || !created {
+		t.Fatalf("insert /a: id=%d created=%v err=%v", a, created, err)
+	}
+	if data, thumb := artOf(t, conn, a); string(data) != "cover" || string(thumb) != "thumb" {
+		t.Errorf("art of /a = %q, %q, want cover, thumb", data, thumb)
+	}
+	years, err := database.GetPlaylistByName("2021-2026")
+	if err != nil || years.TrackCount != 1 {
+		t.Fatalf("2021-2026 = %+v, err=%v, want a new playlist holding /a", years, err)
+	}
+	books, err := database.GetPlaylistByName("Audiobooks")
+	if err != nil || books.ID != existing || books.TrackCount != 1 {
+		t.Errorf("Audiobooks = %+v, err=%v, want the existing playlist %d holding /a", books, err, existing)
+	}
+
+	b := track("/music/b.mp3")
+	b.Playlists = []string{"2021-2026"}
+	bID, _, err := database.InsertTrack(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := database.GetPlaylistTracks(years.ID, 10, 0)
+	if err != nil || len(got) != 2 || got[0].ID != a || got[1].ID != bID {
+		t.Errorf("2021-2026 tracks = %+v, err=%v, want [%d %d]", got, err, a, bID)
+	}
+	if data, _ := artOf(t, conn, bID); data != nil {
+		t.Errorf("/b has art %q but none was given", data)
+	}
+
+	// Re-inserting an existing path changes nothing.
+	nt.Art = []byte("other")
+	nt.Playlists = []string{"Other"}
+	again, created, err := database.InsertTrack(nt)
+	if err != nil || created || again != a {
+		t.Errorf("re-insert /a: id=%d created=%v err=%v, want %d false nil", again, created, err, a)
+	}
+	if data, _ := artOf(t, conn, a); string(data) != "cover" {
+		t.Errorf("re-insert replaced the art of /a with %q", data)
+	}
+	if _, err := database.GetPlaylistByName("Other"); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("re-insert created playlist Other (err=%v)", err)
+	}
+}
+
+func TestInsertTrackIsAtomic(t *testing.T) {
+	database, path := openTestDB(t)
+	conn := rawDB(t, path)
+	if _, err := conn.Exec(`CREATE TRIGGER fail_entries BEFORE INSERT ON playlist_tracks
+		BEGIN SELECT RAISE(ABORT, 'injected failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+
+	nt := track("/music/a.mp3")
+	nt.Art, nt.Thumbnail = []byte("cover"), []byte("thumb")
+	nt.Playlists = []string{"2021-2026"}
+	if _, _, err := database.InsertTrack(nt); err == nil {
+		t.Fatal("insert succeeded although its playlist entry failed")
+	}
+	for _, q := range []string{"SELECT COUNT(*) FROM tracks", "SELECT COUNT(*) FROM art", "SELECT COUNT(*) FROM playlists"} {
+		var n int
+		if err := conn.QueryRow(q).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("%s = %d after the failed insert, want 0", q, n)
+		}
+	}
+
+	if _, err := conn.Exec("DROP TRIGGER fail_entries"); err != nil {
+		t.Fatal(err)
+	}
+	id, created, err := database.InsertTrack(nt)
+	if err != nil || !created {
+		t.Fatalf("retry: id=%d created=%v err=%v, want the track stored", id, created, err)
+	}
+	if data, _ := artOf(t, conn, id); string(data) != "cover" {
+		t.Errorf("art after retry = %q, want cover", data)
+	}
+	if p, err := database.GetPlaylistByName("2021-2026"); err != nil || p.TrackCount != 1 {
+		t.Errorf("2021-2026 after retry = %+v, err=%v, want 1 track", p, err)
+	}
+}
+
+func TestMissingRowsAreErrNoRows(t *testing.T) {
+	database, _ := openTestDB(t)
+	id := mustInsert(t, database, "/music/a.mp3")
+	if _, err := database.GetTrack(id + 1); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("GetTrack(missing) err = %v, want sql.ErrNoRows", err)
+	}
+	if _, err := database.GetArt(id); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("GetArt(track without art) err = %v, want sql.ErrNoRows", err)
+	}
+	if _, err := database.GetThumbnail(id); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("GetThumbnail(track without art) err = %v, want sql.ErrNoRows", err)
+	}
+	if _, err := database.GetTrack(id); err != nil {
+		t.Errorf("GetTrack(existing) err = %v", err)
 	}
 }
 
@@ -184,11 +292,11 @@ func TestForeignKeysEnforced(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := database.AddTrackToPlaylist(playlistID+100, trackID); err == nil {
-		t.Errorf("adding to a missing playlist succeeded")
+	if err := database.AddTrackToPlaylist(playlistID+100, trackID); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("adding to a missing playlist: err=%v, want sql.ErrNoRows", err)
 	}
-	if err := database.AddTrackToPlaylist(playlistID, trackID+100); err == nil {
-		t.Errorf("adding a missing track succeeded")
+	if err := database.AddTrackToPlaylist(playlistID, trackID+100); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("adding a missing track: err=%v, want sql.ErrNoRows", err)
 	}
 	if err := database.AddTrackToPlaylist(playlistID, trackID); err != nil {
 		t.Fatalf("valid add: %v", err)
@@ -252,16 +360,11 @@ func simulateScan(t *testing.T, database *DB, prefix string, n int, stop <-chan 
 				return
 			default:
 			}
-			id, created, err := database.InsertTrack(track(fmt.Sprintf("%s/%05d - Track %d.mp3", prefix, i, i)))
-			if err != nil {
+			nt := track(fmt.Sprintf("%s/%05d - Track %d.mp3", prefix, i, i))
+			nt.Art, nt.Thumbnail = art, thumb
+			if _, _, err := database.InsertTrack(nt); err != nil {
 				done <- fmt.Errorf("scan insert %d: %w", i, err)
 				return
-			}
-			if created {
-				if err := database.InsertArt(id, art, thumb); err != nil {
-					done <- fmt.Errorf("scan art %d: %w", i, err)
-					return
-				}
 			}
 		}
 	}()
@@ -374,37 +477,6 @@ func TestAddToPlaylistDuringScan(t *testing.T) {
 	}
 }
 
-func TestAddTracksToPlaylistIsAtomic(t *testing.T) {
-	database, path := openTestDB(t)
-	playlistID, err := database.CreatePlaylist("P")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := mustInsert(t, database, "/music/a.mp3")
-	b := mustInsert(t, database, "/music/b.mp3")
-
-	if err := database.AddTracksToPlaylist(playlistID, []int64{a, b + 100}); err == nil {
-		t.Fatalf("batch with a missing track succeeded")
-	}
-	var n int
-	if err := rawDB(t, path).QueryRow("SELECT COUNT(*) FROM playlist_tracks").Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 0 {
-		t.Errorf("failed batch left %d rows, want 0", n)
-	}
-	if err := database.AddTracksToPlaylist(playlistID, []int64{a, b, a}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := database.GetPlaylistTracks(playlistID, 10, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 2 || got[0].ID != a || got[1].ID != b {
-		t.Errorf("playlist = %+v, want [%d %d]", got, a, b)
-	}
-}
-
 // corruptLastLeaf overwrites the right-most leaf page of table, so a scan
 // fails with SQLITE_CORRUPT after it has already returned the earlier rows.
 func corruptLastLeaf(t *testing.T, path, table string) {
@@ -446,12 +518,12 @@ func TestListReadsReportErrorsMidIteration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ids []int64
 	for i := 0; i < 2000; i++ {
-		ids = append(ids, mustInsert(t, database, fmt.Sprintf("/music/Artist/Album/%04d - Track %d.mp3", i, i)))
-	}
-	if err := database.AddTracksToPlaylist(playlistID, ids); err != nil {
-		t.Fatal(err)
+		nt := track(fmt.Sprintf("/music/Artist/Album/%04d - Track %d.mp3", i, i))
+		nt.Playlists = []string{"All"}
+		if _, _, err := database.InsertTrack(nt); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := database.Close(); err != nil { // checkpoints the WAL into the file
 		t.Fatal(err)
