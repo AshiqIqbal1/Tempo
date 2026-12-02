@@ -24,7 +24,7 @@ class FullPlayer extends ConsumerWidget {
       stream: handler.mediaItem,
       builder: (context, snapshot) {
         final item = snapshot.data;
-        final artUrl = item?.artUri?.toString();
+        final artUrl = item?.extras?['artUrl'] as String?;
 
         return ClipRRect(
           borderRadius: BorderRadius.vertical(

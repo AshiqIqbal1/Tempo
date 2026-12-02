@@ -6,13 +6,15 @@ import 'package:frontend/src/models/track.dart';
 import 'package:just_audio/just_audio.dart';
 
 /// Notification and lock-screen item for [t]. Uses the small thumbnail so the
-/// system does not download and decode the full-size cover.
+/// system does not download and decode the full-size cover; the full-size
+/// cover for the in-app player is in `extras['artUrl']`.
 MediaItem mediaItemFor(TrackModel t, {bool withArt = true}) => MediaItem(
   id: t.id.toString(),
   title: t.title,
   artist: t.artist,
   album: t.album,
   artUri: withArt ? Uri.parse(t.thumbnailUrl) : null,
+  extras: withArt ? {'artUrl': t.artUrl} : null,
   duration: t.durationValue,
 );
 
@@ -47,10 +49,12 @@ class TempoAudioHandler extends BaseAudioHandler
     _listenToPlaybackState();
   }
 
+  /// Code just_audio reports when a newer load replaces one in progress.
+  static const _interruptedErrorCode = 10000000;
+
   final EqStore _eqStore;
   final _errors = StreamController<String>.broadcast();
   int _consecutiveFailures = 0;
-  int? _failedIndex;
 
   /// Human readable messages for tracks that could not be played.
   Stream<String> get playbackErrors => _errors.stream;
@@ -104,16 +108,11 @@ class TempoAudioHandler extends BaseAudioHandler
   }
 
   void _listenToPlaybackState() {
-    _player.playbackEventStream.listen(
-      (_) => _broadcastState(),
-      onError: handlePlayerError,
-    );
+    _player.playbackEventStream.listen((_) => _broadcastState());
+    _player.errorStream.listen(_onPlayerError);
     _player.playingStream.listen((_) => _broadcastState());
     _player.processingStateStream.listen((state) {
-      if (state == ProcessingState.ready) {
-        _consecutiveFailures = 0;
-        _failedIndex = null;
-      }
+      if (state == ProcessingState.ready) _consecutiveFailures = 0;
       _broadcastState();
     });
 
@@ -152,7 +151,6 @@ class TempoAudioHandler extends BaseAudioHandler
       ..clear()
       ..addAll(tracks);
     _consecutiveFailures = 0;
-    _failedIndex = null;
 
     // Broadcast immediately so mini player + notification show up
     mediaItem.add(mediaItemFor(tracks[start]));
@@ -175,20 +173,22 @@ class TempoAudioHandler extends BaseAudioHandler
       ),
     );
 
+    final sources = tracks
+        .map((t) => AudioSource.uri(Uri.parse(t.streamUrl)))
+        .toList();
     try {
-      final sources = tracks
-          .map((t) => AudioSource.uri(Uri.parse(t.streamUrl)))
-          .toList();
       await _player.setAudioSources(
         sources,
         initialIndex: start,
         preload: false,
       );
-      unawaited(_player.play().catchError(handlePlayerError));
-      unawaited(_restoreEqualizer());
-    } catch (e) {
-      await handlePlayerError(e);
+    } on PlayerInterruptedException {
+      return;
+    } on PlayerException {
+      return;
     }
+    unawaited(_player.play());
+    unawaited(_restoreEqualizer());
   }
 
   /// Applies the saved equalizer. The device equalizer exists only once audio
@@ -201,31 +201,34 @@ class TempoAudioHandler extends BaseAudioHandler
     }
   }
 
+  void _onPlayerError(PlayerException error) {
+    if (error.code == _interruptedErrorCode) return;
+    unawaited(_handleFailedTrack(error.index ?? _player.currentIndex));
+  }
+
   /// Reports a failed stream to the UI and skips to the next track, or stops
   /// when nothing playable is left.
-  Future<void> handlePlayerError(Object error, [StackTrace? stackTrace]) async {
-    final index = _player.currentIndex;
-    // The player can surface one failure through several channels.
-    if (index != null && index == _failedIndex) return;
-    _failedIndex = index;
+  Future<void> _handleFailedTrack(int? index) async {
     _consecutiveFailures++;
 
-    final track = currentTrack;
+    final track = index != null && index < _tracks.length
+        ? _tracks[index]
+        : null;
     _errors.add(
       track == null
           ? 'Could not play this track. Check your connection to the server.'
           : 'Could not play "${track.title}". Check your connection to the server.',
     );
 
+    final next = _player.nextIndex;
     final action = errorActionFor(
       failures: _consecutiveFailures,
       queueLength: _tracks.length,
-      hasNext: _player.hasNext,
+      hasNext: next != null && next != index,
     );
     if (action == ErrorAction.skip) {
       try {
-        await _player.seekToNext();
-        unawaited(_player.play().catchError(handlePlayerError));
+        await _player.seek(Duration.zero, index: next);
         return;
       } catch (_) {
         // fall through to stop

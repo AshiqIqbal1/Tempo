@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/src/views/album_detail.dart';
 import 'package:frontend/src/views/artist_detail.dart';
@@ -73,4 +76,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(handler.loaded.single.map((t) => t.id), [10, 11]);
   }, handler: server);
+
+  clientTestWidgets('an album the server fails to return stops loading', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(
+        const AlbumDetailView(album: 'Homogénic', artist: 'Björk'),
+        handler: FakeHandler(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('0 tracks'), findsOneWidget);
+  }, handler: (_) async => http.Response('server error', 500));
+
+  final pending = Completer<http.Response>();
+  clientTestWidgets('leaving an album before it loads is safe', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(
+        const AlbumDetailView(album: 'Homogénic', artist: 'Björk'),
+        handler: FakeHandler(),
+      ),
+    );
+    await tester.pumpWidget(const SizedBox());
+    pending.complete(jsonResponse([trackJson(10)]));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  }, handler: (_) => pending.future);
 }

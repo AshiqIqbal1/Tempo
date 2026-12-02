@@ -1,8 +1,19 @@
-import 'package:audio_service/audio_service.dart';
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/src/audio/handler.dart';
+import 'package:frontend/src/models/track.dart';
+import 'package:just_audio/just_audio.dart';
 
+import '../support/audio_platform.dart';
 import '../support/fakes.dart';
+
+/// Lets the player, the fake native plugin and the handler exchange events.
+Future<void> settle() async {
+  for (var i = 0; i < 100; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -23,43 +34,115 @@ void main() {
     });
   });
 
-  test('media items use the thumbnail for artwork', () {
+  test('notification art is the thumbnail, the player keeps the full cover', () {
     final item = mediaItemFor(track(5, title: 'Jóga', artist: 'Björk'));
+    // Server routes: GET /tracks/{id}/art/thumbnail and GET /tracks/{id}/art.
     expect(item.artUri.toString(), endsWith('/tracks/5/art/thumbnail'));
+    expect(item.extras?['artUrl'], endsWith('/tracks/5/art'));
     expect(item.title, 'Jóga');
     expect(item.id, '5');
   });
 
-  test('loadQueue with an empty list does nothing', () async {
-    final handler = TempoAudioHandler();
-    final before = handler.mediaItem.value;
-    await handler.loadQueue([], 0);
-    expect(handler.hasQueue, isFalse);
-    expect(handler.mediaItem.value, before);
-  });
+  group('with the native player', () {
+    late FakeAudioPlatform platform;
+    late TempoAudioHandler handler;
+    late List<String> messages;
+    final queue = [track(1), track(2), track(3)];
 
-  test('loadQueue clamps an out of range start index', () async {
-    // No platform here, so only the guard is exercised.
-    final handler = TempoAudioHandler();
-    await handler.loadQueue([], 5);
-    expect(handler.tracks, isEmpty);
-  });
-
-  group('player errors', () {
-    test('a failing stream reports a clear message and stops', () async {
-      final handler = TempoAudioHandler();
-      final messages = <String>[];
+    setUp(() {
+      platform = FakeAudioPlatform.install();
+      handler = TempoAudioHandler(eqStore: FakeEqStore());
+      messages = [];
       handler.playbackErrors.listen(messages.add);
-      await handler.handlePlayerError(Exception('boom'));
-      await Future<void>.delayed(Duration.zero);
-      expect(messages, hasLength(1));
-      expect(messages.single, contains('Could not play'));
-      expect(
-        handler.playbackState.value.processingState,
-        isNot(AudioProcessingState.loading),
-      );
     });
 
+    test('loadQueue with an empty list does nothing', () async {
+      final before = handler.mediaItem.value;
+      await handler.loadQueue([], 0);
+      expect(handler.hasQueue, isFalse);
+      expect(handler.mediaItem.value, before);
+    });
+
+    test('loadQueue clamps an out of range start index to the last track', () async {
+      final loading = handler.loadQueue(queue, 5);
+      expect(handler.mediaItem.value?.id, '3');
+      await loading;
+      await settle();
+      expect(handler.player.currentIndex, 2);
+      expect(handler.mediaItem.value?.id, '3');
+      expect(messages, isEmpty);
+    });
+
+    test('a track that cannot be opened is reported and skipped', () async {
+      platform.failing.add(queue[0].streamUrl);
+      await handler.loadQueue(queue, 0);
+      await settle();
+      expect(messages, hasLength(1));
+      expect(messages.single, contains('Could not play "Track 1"'));
+      expect(handler.player.currentIndex, 1);
+      expect(handler.mediaItem.value?.id, '2');
+      expect(handler.player.playing, isTrue);
+    });
+
+    test('stops after every track in the queue has failed', () async {
+      platform.failing.addAll(queue.map((t) => t.streamUrl));
+      await handler.loadQueue(queue, 0);
+      await settle();
+      expect(messages, hasLength(3));
+      expect(messages[2], contains('Could not play "Track 3"'));
+      expect(handler.player.playing, isFalse);
+    });
+
+    test('repeat one does not retry a failing track forever', () async {
+      await handler.player.setLoopMode(LoopMode.one);
+      platform.failing.add(queue[0].streamUrl);
+      await handler.loadQueue(queue, 0);
+      await settle();
+      expect(messages, hasLength(1));
+      expect(handler.player.playing, isFalse);
+    });
+
+    test('pressing play on a failed track tries it again', () async {
+      final single = <TrackModel>[queue[0]];
+      platform.failing.add(single[0].streamUrl);
+      await handler.loadQueue(single, 0);
+      await settle();
+      expect(messages, hasLength(1));
+      expect(handler.player.playing, isFalse);
+
+      unawaited(handler.play());
+      await settle();
+      expect(messages, hasLength(2));
+
+      platform.failing.clear();
+      unawaited(handler.play());
+      await settle();
+      expect(messages, hasLength(2));
+      expect(handler.player.processingState, ProcessingState.ready);
+    });
+
+    test('a queue replaced mid-load plays the new choice without an error', () async {
+      await handler.loadQueue(queue, 0);
+      await settle();
+      expect(handler.player.processingState, ProcessingState.ready);
+
+      platform.loadGate = Completer<void>();
+      final replaced = handler.loadQueue([track(4), track(5), track(6)], 0);
+      await settle();
+      final chosen = handler.loadQueue([track(7), track(8), track(9)], 1);
+      await settle();
+      platform.loadGate!.complete();
+      await Future.wait([replaced, chosen]);
+      await settle();
+
+      expect(messages, isEmpty);
+      expect(handler.player.currentIndex, 1);
+      expect(handler.mediaItem.value?.id, '8');
+      expect(handler.player.processingState, ProcessingState.ready);
+    });
+  });
+
+  group('errorActionFor', () {
     test('skips to the next track while some remain', () {
       expect(
         errorActionFor(failures: 1, queueLength: 3, hasNext: true),

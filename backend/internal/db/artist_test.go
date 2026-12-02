@@ -10,21 +10,28 @@ import (
 
 func TestPrimaryArtist(t *testing.T) {
 	cases := map[string]string{
-		"Björk":             "Björk",
-		"Björk / Guest":     "Björk",
-		"Björk/Guest":       "Björk",
-		"A feat. B":         "A",
-		"A Feat. B":         "A",
-		"A ft. B":           "A",
-		"A featuring B":     "A",
-		"  A  /  B  ":       "A",
-		"A / B / C":         "A",
-		"Sigur Rós feat. X": "Sigur Rós",
-		"Beyoncé":           "Beyoncé",
-		"坂本龍一 / Guest":      "坂本龍一",
-		"Feather":           "Feather",
-		"/ Odd":             "/ Odd",
-		"":                  "",
+		"Björk":                 "Björk",
+		"Björk / Guest":         "Björk",
+		"Björk/Guest":           "Björk",
+		"A feat. B":             "A",
+		"A Feat. B":             "A",
+		"A ft. B":               "A",
+		"A featuring B":         "A",
+		"  A  /  B  ":           "A",
+		"A / B / C":             "A",
+		"Sigur Rós feat. X":     "Sigur Rós",
+		"Beyoncé":               "Beyoncé",
+		"坂本龍一 / Guest":          "坂本龍一",
+		"Feather":               "Feather",
+		"/ Odd":                 "/ Odd",
+		"":                      "",
+		"Little Feat":           "Little Feat",
+		"Little Feat & Friends": "Little Feat & Friends",
+		"Little Feat / Guest":   "Little Feat",
+		"Little Feat Guest":     "Little Feat Guest",
+		"Band Ft Knox":          "Band Ft Knox",
+		"A FT. B":               "A",
+		"A Featuring B":         "A",
 	}
 	for in, want := range cases {
 		if got := PrimaryArtist(in); got != want {
@@ -57,7 +64,8 @@ func addTracks(t *testing.T, d *DB, artist string, n int) {
 
 func TestListedArtistOpensItsTracks(t *testing.T) {
 	for _, tags := range [][]string{
-		{"A / B", "A/B", "A feat. B", "A"},
+		{"A / B", "A/B", "A feat. B", "A ft. B", "A featuring B", "A"},
+		{"Little Feat / Guest", "Little Feat"},
 		{"Björk / Guest", "Björk"},
 		{"坂本龍一 / Guest", "坂本龍一"},
 	} {
@@ -81,6 +89,28 @@ func TestListedArtistOpensItsTracks(t *testing.T) {
 		}
 		if len(tracks) != total {
 			t.Errorf("GetTracksByArtist(%q) = %d tracks, want %d", primary, len(tracks), total)
+		}
+	}
+}
+
+func TestBandNamedFeatIsNotSplit(t *testing.T) {
+	d := newTestDB(t)
+	addTracks(t, d, "Little Feat", 5)
+	addTracks(t, d, "Little Feat & Friends", 5)
+	artists, err := d.GetArtists()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artists) != 2 || artists[0].Artist != "Little Feat" || artists[1].Artist != "Little Feat & Friends" {
+		t.Fatalf("GetArtists = %+v, want Little Feat and Little Feat & Friends", artists)
+	}
+	for _, a := range artists {
+		tracks, err := d.GetTracksByArtist(a.Artist)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tracks) != 5 {
+			t.Errorf("GetTracksByArtist(%q) = %d tracks, want 5", a.Artist, len(tracks))
 		}
 	}
 }

@@ -29,6 +29,7 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
   }
 
   Future<void> _fetch() async {
+    var tracks = <TrackModel>[];
     try {
       final response = await http.get(
         Uri.parse(TrackModel.baseUrl).replace(
@@ -38,14 +39,16 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
       );
       if (response.statusCode == 200) {
         final List<dynamic> json = jsonDecode(response.body);
-        setState(() {
-          _tracks = json.map((e) => TrackModel.fromJson(e)).toList();
-          _loading = false;
-        });
+        tracks = json.map((e) => TrackModel.fromJson(e)).toList();
       }
     } catch (_) {
-      setState(() => _loading = false);
+      // Network or parse failure: show the empty album.
     }
+    if (!mounted) return;
+    setState(() {
+      _tracks = tracks;
+      _loading = false;
+    });
   }
 
   @override
