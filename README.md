@@ -44,7 +44,7 @@ cp .env.example .env        # set TEMPO_MUSIC_DIR to your music folder
 docker compose up -d --build
 ```
 
-The music folder is mounted read-only. Optional settings (`TEMPO_PORT`, `TEMPO_UID`, `TEMPO_GID`) are described in `.env.example`.
+The music folder is mounted read-only. Optional settings (`TEMPO_UID`, `TEMPO_GID`) are described in `.env.example`.
 
 The image is about 130 MB and runs as a non-root user (UID 10001). If your music files are not world-readable, set `TEMPO_UID` and `TEMPO_GID` to the owner of the folder.
 

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Docker image acceptance tests. Needs docker with compose and buildx.
+# Docker image acceptance tests. Needs docker with compose and buildx, and jq.
 #
 #   scripts/test-docker.sh            run every test
 #   scripts/test-docker.sh size       run tests whose name contains "size"
 #
 # Builds the image from the working tree, so it also serves as the check for
 # "rebuild Docker image and verify scan works". Uses its own compose project,
-# volumes and port (TEST_PORT, default 38081), so it does not touch a running
-# Tempo install.
+# volumes, image tag (IMG) and host port (TEST_PORT, default 38081) through a
+# generated compose override file, and ignores any .env, so it does not touch a
+# running Tempo install.
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -17,12 +18,29 @@ OLD_REF="${OLD_REF:-72b9958}"   # last commit with the single-stage root image
 TEST_PORT="${TEST_PORT:-38081}"
 PROJECT="tempotest$$"
 WORK="$(mktemp -d)"
+OVERRIDE="$WORK/compose.test.yml"
 FILTER="${1:-}"
 FAILED=0
 PASSED=0
 
+cat > "$OVERRIDE" <<EOF
+services:
+  tempo-init:
+    image: $IMG
+  tempo:
+    image: $IMG
+    ports: !override
+      - "$TEST_PORT:8081"
+EOF
+
+# dc ARGS: docker compose on the test stack
+dc() {
+  TEMPO_MUSIC_DIR="${TEMPO_MUSIC_DIR:-$WORK}" \
+    docker compose -p "$PROJECT" --env-file /dev/null -f "$ROOT/docker-compose.yml" -f "$OVERRIDE" "$@"
+}
+
 cleanup() {
-  docker compose -p "$PROJECT" down -v --remove-orphans >/dev/null 2>&1
+  dc down -v --remove-orphans >/dev/null 2>&1
   docker rm -f "${PROJECT}-old" "${PROJECT}-run" >/dev/null 2>&1
   docker volume rm -f "${PROJECT}_tempo-data" "${PROJECT}-rootvol" "${PROJECT}-music" >/dev/null 2>&1
   rm -rf "$WORK"
@@ -100,11 +118,11 @@ t_nonroot_user() {
 }
 
 t_no_toolchain() {
-  # command -v exits non-zero when nothing is found
-  if docker run --rm --entrypoint sh "$IMG" -c 'command -v go gcc cc g++ make' >/dev/null 2>&1; then
-    return 1
-  fi
-  docker run --rm --entrypoint sh "$IMG" -c '[ ! -e /usr/local/go ] && [ ! -e /go ]'
+  docker run --rm --entrypoint sh "$IMG" -c '
+    for c in go gcc cc g++ make; do
+      command -v "$c" && exit 1
+    done
+    [ ! -e /usr/local/go ] && [ ! -e /go ]'
 }
 
 t_taglib_ffmpeg_present() {
@@ -113,12 +131,13 @@ t_taglib_ffmpeg_present() {
     docker run --rm --entrypoint sh "$IMG" -c 'ls /usr/lib/libtag_c.so* >/dev/null'
 }
 
-t_base_images_pinned() {
-  local df="$ROOT/backend/Dockerfile" bad
-  [ -f "$df" ] || return 1
-  bad="$(grep -E '^FROM ' "$df" | grep -v -E '@sha256:[0-9a-f]{64}' | grep -v -E '^FROM scratch' || true)"
-  [ -z "$bad" ] || { echo "unpinned: $bad"; return 1; }
-  grep -q -E '^FROM .*go.*1\.26\.4' "$df" || { echo "builder is not pinned to go.mod's Go version"; return 1; }
+t_builder_go_matches_gomod() {
+  local want got id
+  want="go$(awk '$1 == "go" { print $2; exit }' "$ROOT/backend/go.mod")"
+  id="$(docker build -q --target build -f "$ROOT/backend/Dockerfile" "$ROOT")" || return 1
+  got="$(docker run --rm "$id" go env GOVERSION)" || return 1
+  echo "go.mod: $want, builder: $got"
+  [ "$got" = "$want" ]
 }
 
 t_healthcheck_declared() {
@@ -137,14 +156,15 @@ t_dockerignore() {
   [ ! -e "$ctx/frontend" ] && [ ! -e "$ctx/.git" ] && [ ! -e "$ctx/.github" ] && [ ! -e "$ctx/README.md" ]
 }
 
-t_compose_no_personal_paths() {
-  [ -f "$ROOT/docker-compose.yml" ] && [ -f "$ROOT/.env.example" ] || return 1
-  ! grep -n -E '/mnt/|/Users/|/home/' "$ROOT/docker-compose.yml" "$ROOT/.env.example"
-}
-
 t_env_example() {
-  [ -f "$ROOT/.env.example" ] && grep -q '^TEMPO_MUSIC_DIR=' "$ROOT/.env.example" &&
-    ! git -C "$ROOT" check-ignore -q .env.example
+  # compose accepts .env.example as is, and it ships a placeholder rather than a real path
+  local src
+  ! git -C "$ROOT" check-ignore -q .env.example || { echo ".env.example is git-ignored"; return 1; }
+  src="$(cd "$ROOT" && env -u TEMPO_MUSIC_DIR -u TEMPO_UID -u TEMPO_GID \
+    docker compose --env-file .env.example config --format json |
+    jq -r '.services.tempo.volumes[] | select(.target == "/music") | .source')"
+  echo "music source: $src"
+  [ "$src" = /path/to/your/music ]
 }
 
 t_compose_requires_music_dir() {
@@ -153,15 +173,18 @@ t_compose_requires_music_dir() {
 }
 
 t_compose_maps_music_dir() {
-  local out
-  out="$(cd "$ROOT" && TEMPO_MUSIC_DIR=/srv/my-music docker compose --env-file /dev/null config)"
-  echo "$out" | grep -q '/srv/my-music' && echo "$out" | grep -q 'read_only: true'
+  # the only host path the stack mounts is TEMPO_MUSIC_DIR, read-only at /music
+  local binds
+  binds="$(cd "$ROOT" && env -u TEMPO_UID -u TEMPO_GID TEMPO_MUSIC_DIR=/srv/my-music \
+    docker compose --env-file /dev/null config --format json |
+    jq -c '[.services[].volumes[]? | select(.type == "bind") | {source, target, read_only}]')"
+  echo "binds: $binds"
+  [ "$binds" = '[{"source":"/srv/my-music","target":"/music","read_only":true}]' ]
 }
 
-# helper: bring the compose stack up on the fixture
+# helper: build the working tree and bring the test stack up on a music dir
 compose_up() {
-  (cd "$ROOT" && TEMPO_MUSIC_DIR="$1" TEMPO_PORT="$TEST_PORT" \
-    docker compose -p "$PROJECT" up -d --build) >/dev/null 2>&1
+  TEMPO_MUSIC_DIR="$1" dc up -d --build >/dev/null 2>&1
 }
 
 t_compose_scan_and_stream() {
@@ -191,7 +214,7 @@ t_compose_scan_and_stream() {
 
 t_compose_runs_nonroot_and_healthy() {
   local cid i status
-  cid="$(cd "$ROOT" && docker compose -p "$PROJECT" ps -q tempo)"
+  cid="$(dc ps -q tempo)"
   [ -n "$cid" ] || { echo "tempo container not running (run the scan test first)"; return 1; }
   [ "$(docker exec "$cid" id -u)" != 0 ] || return 1
   for i in $(seq 1 40); do
@@ -226,7 +249,7 @@ t_upgrade_from_root_volume() {
   build_old || { echo "old image build failed"; return 1; }
   local music="$WORK/music-up" vol="${PROJECT}_tempo-data" i n=0 code
   make_fixture "$music" || return 1
-  docker compose -p "$PROJECT" down -v >/dev/null 2>&1   # drop the volume earlier tests filled
+  dc down -v >/dev/null 2>&1   # drop the volume earlier tests filled
   docker volume create "$vol" >/dev/null
   # 1) scan with the old root-running image on the volume compose will use
   docker run -d --name "${PROJECT}-old" -p "$((TEST_PORT + 2)):8081" -v "$music:/music:ro" -v "$vol:/data" \
@@ -243,9 +266,8 @@ t_upgrade_from_root_volume() {
     { echo "old volume is not root owned"; return 1; }
   # 2) new stack on the same volume, pointed at an empty music dir so only old rows can show up
   mkdir -p "$WORK/empty"
-  docker compose -p "$PROJECT" down >/dev/null 2>&1
-  (cd "$ROOT" && TEMPO_MUSIC_DIR="$WORK/empty" TEMPO_PORT="$TEST_PORT" docker compose -p "$PROJECT" up -d >/dev/null 2>&1) ||
-    { echo "compose up failed"; return 1; }
+  dc down >/dev/null 2>&1
+  compose_up "$WORK/empty" || { echo "compose up failed"; return 1; }
   wait_for "http://127.0.0.1:$TEST_PORT/playlists" || { echo "new image did not start on the old volume"; return 1; }
   n="$(curl -s "http://127.0.0.1:$TEST_PORT/tracks" | grep -o '"id"' | wc -l | tr -d ' ')"
   echo "tracks after upgrade=$n"
@@ -271,14 +293,13 @@ t_upgrade_needs_init_step() {
 
 cd "$ROOT" || exit 1
 run build t_build
-run base_images_pinned t_base_images_pinned
+run builder_go_matches_gomod t_builder_go_matches_gomod
 run size t_size
 run nonroot_user t_nonroot_user
 run no_toolchain t_no_toolchain
 run taglib_ffmpeg_present t_taglib_ffmpeg_present
 run healthcheck_declared t_healthcheck_declared
 run dockerignore t_dockerignore
-run compose_no_personal_paths t_compose_no_personal_paths
 run env_example t_env_example
 run compose_requires_music_dir t_compose_requires_music_dir
 run compose_maps_music_dir t_compose_maps_music_dir

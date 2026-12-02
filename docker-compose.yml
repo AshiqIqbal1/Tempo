@@ -20,7 +20,7 @@ services:
     <<: *tempo
     user: "${TEMPO_UID:-10001}:${TEMPO_GID:-10001}"
     ports:
-      - "${TEMPO_PORT:-8081}:8081"
+      - "8081:8081"
     volumes:
       - type: bind
         source: ${TEMPO_MUSIC_DIR:?Set TEMPO_MUSIC_DIR to your music folder, see .env.example}
