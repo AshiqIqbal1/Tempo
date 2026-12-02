@@ -15,16 +15,21 @@ class PlaylistDetailView extends ConsumerStatefulWidget {
   const PlaylistDetailView({super.key, required this.playlist});
 
   @override
-  ConsumerState<PlaylistDetailView> createState() => _PlaylistDetailViewState();
+  ConsumerState<PlaylistDetailView> createState() =>
+      _PlaylistDetailViewState();
 }
 
 class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
   static const _pageSize = 20;
+  static const _allPageSize = 500;
+  bool _failedLoad = false;
   final List<TrackModel> _tracks = [];
   int _offset = 0;
   bool _hasMore = true;
   bool _loading = true;
   bool _isLoadingMore = false;
+  bool _playing = false;
+  late int _count = widget.playlist.trackCount;
   final ScrollController _scrollController = ScrollController();
 
   @override
@@ -51,14 +56,12 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
 
   Future<void> _fetchTracks() async {
     try {
-      final response = await http.get(
-        Uri.parse(
-          '${TrackModel.baseUrl}/playlists/${widget.playlist.id}/tracks?limit=$_pageSize&offset=0',
-        ),
-      );
+      final response = await http.get(Uri.parse(
+          '${TrackModel.baseUrl}/playlists/${widget.playlist.id}/tracks?limit=$_pageSize&offset=0'));
       if (response.statusCode == 200) {
         final List<dynamic> json = jsonDecode(response.body);
         final tracks = json.map((e) => TrackModel.fromJson(e)).toList();
+        if (!mounted) return;
         setState(() {
           _tracks.addAll(tracks);
           _offset = tracks.length;
@@ -67,30 +70,93 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
         });
       }
     } catch (_) {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
-  Future<void> _loadMore() async {
-    setState(() => _isLoadingMore = true);
+  /// Fetches every page that is not loaded yet, so a queue holds the whole
+  /// playlist rather than only what has been scrolled into view.
+  Future<bool> _loadAll() async {
+    while (_hasMore) {
+      if (_isLoadingMore) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        if (!mounted) return false;
+        continue;
+      }
+      await _loadMore(limit: _allPageSize);
+      if (!mounted) return false;
+      if (_failedLoad) return false;
+    }
+    return true;
+  }
+
+  /// Queues the whole playlist starting at [index]. Repeated taps while a
+  /// previous one is still loading are ignored.
+  Future<void> _play(int index) async {
+    if (_playing || _tracks.isEmpty) return;
+    final handler = ref.read(audioHandlerProvider);
+    setState(() => _playing = true);
     try {
-      final response = await http.get(
-        Uri.parse(
-          '${TrackModel.baseUrl}/playlists/${widget.playlist.id}/tracks?limit=$_pageSize&offset=$_offset',
-        ),
-      );
-      if (response.statusCode == 200) {
-        final List<dynamic> json = jsonDecode(response.body);
-        final newTracks = json.map((e) => TrackModel.fromJson(e)).toList();
-        setState(() {
-          _tracks.addAll(newTracks);
-          _offset += newTracks.length;
-          _hasMore = newTracks.length == _pageSize;
-          _isLoadingMore = false;
-        });
+      if (!await _loadAll() || !mounted) {
+        if (mounted) _showError('Could not load the whole playlist');
+        return;
+      }
+      await handler.loadQueue(List.of(_tracks), index);
+    } finally {
+      if (mounted) setState(() => _playing = false);
+    }
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Removes [track] from the playlist on the server, then from the list.
+  /// Returns false (and shows an error) if the server refuses.
+  Future<bool> _remove(TrackModel track) async {
+    try {
+      final response = await http.delete(Uri.parse(
+          '${TrackModel.baseUrl}/playlists/${widget.playlist.id}/tracks/${track.id}'));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception('status ${response.statusCode}');
       }
     } catch (_) {
-      setState(() => _isLoadingMore = false);
+      if (mounted) _showError('Could not remove track');
+      return false;
+    }
+    if (!mounted) return true;
+    setState(() {
+      final removed = _tracks.indexWhere((t) => t.id == track.id);
+      if (removed >= 0) {
+        _tracks.removeAt(removed);
+        if (_offset > 0) _offset--;
+      }
+      if (_count > 0) _count--;
+    });
+    return true;
+  }
+
+  Future<void> _loadMore({int limit = _pageSize}) async {
+    _failedLoad = false;
+    setState(() => _isLoadingMore = true);
+    try {
+      final response = await http.get(Uri.parse(
+          '${TrackModel.baseUrl}/playlists/${widget.playlist.id}/tracks?limit=$limit&offset=$_offset'));
+      if (response.statusCode != 200) throw Exception('status ${response.statusCode}');
+      final List<dynamic> json = jsonDecode(response.body);
+      final newTracks = json.map((e) => TrackModel.fromJson(e)).toList();
+      if (!mounted) return;
+      setState(() {
+        _tracks.addAll(newTracks);
+        _offset += newTracks.length;
+        _hasMore = newTracks.length == limit;
+        _isLoadingMore = false;
+      });
+    } catch (_) {
+      _failedLoad = true;
+      if (mounted) setState(() => _isLoadingMore = false);
     }
   }
 
@@ -131,10 +197,9 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
           else if (_tracks.isEmpty)
             SliverFillRemaining(
               child: Center(
-                child: Text(
-                  'No tracks in this playlist',
-                  style: TextStyle(color: Colors.white.withValues(alpha: 0.4)),
-                ),
+                child: Text('No tracks in this playlist',
+                    style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.4))),
               ),
             )
           else ...[
@@ -144,7 +209,7 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
                 child: Row(
                   children: [
                     Text(
-                      '${widget.playlist.trackCount} tracks',
+                      '$_count tracks',
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.4),
                         fontSize: 13,
@@ -153,11 +218,12 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
                     ),
                     const Spacer(),
                     TextButton.icon(
-                      onPressed: () => handler.loadQueue(_tracks, 0),
+                      onPressed: _playing ? null : () => _play(0),
                       icon: const Icon(Icons.play_arrow, size: 18),
                       label: const Text('Play All'),
                       style: TextButton.styleFrom(
-                        foregroundColor: Colors.white.withValues(alpha: 0.7),
+                        foregroundColor:
+                            Colors.white.withValues(alpha: 0.7),
                       ),
                     ),
                   ],
@@ -165,21 +231,35 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
               ),
             ),
             SliverList(
-              delegate: SliverChildBuilderDelegate((context, index) {
-                if (index >= _tracks.length) {
-                  return const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
-                    child: Center(child: CircularProgressIndicator()),
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  if (index >= _tracks.length) {
+                    return const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 24),
+                      child: Center(child: CircularProgressIndicator()),
+                    );
+                  }
+                  final track = _tracks[index];
+                  return Dismissible(
+                    key: ValueKey('playlist_${track.id}'),
+                    direction: DismissDirection.endToStart,
+                    background: Container(
+                      alignment: Alignment.centerRight,
+                      padding: const EdgeInsets.only(right: 20),
+                      color: Colors.red.withValues(alpha: 0.3),
+                      child: const Icon(Icons.delete, color: Colors.white),
+                    ),
+                    confirmDismiss: (_) => _remove(track),
+                    child: _PlaylistTrackTile(
+                      track: track,
+                      index: index,
+                      handler: handler,
+                      onTap: () => _play(index),
+                    ),
                   );
-                }
-                final track = _tracks[index];
-                return _PlaylistTrackTile(
-                  track: track,
-                  index: index,
-                  handler: handler,
-                  onTap: () => handler.loadQueue(_tracks, index),
-                );
-              }, childCount: _tracks.length + (_hasMore ? 1 : 0)),
+                },
+                childCount: _tracks.length + (_hasMore ? 1 : 0),
+              ),
             ),
           ],
           const SliverToBoxAdapter(child: SizedBox(height: 96)),
@@ -211,22 +291,21 @@ class _PlaylistTrackTile extends StatelessWidget {
         return InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            padding:
+                const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Row(
               children: [
                 SizedBox(
                   width: 32,
                   child: isPlaying
-                      ? const Icon(
-                          Icons.equalizer_rounded,
-                          color: Colors.greenAccent,
-                          size: 18,
-                        )
+                      ? const Icon(Icons.equalizer_rounded,
+                          color: Colors.greenAccent, size: 18)
                       : Text(
                           '${index + 1}',
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.25),
+                            color:
+                                Colors.white.withValues(alpha: 0.25),
                             fontSize: 13,
                           ),
                         ),
@@ -244,11 +323,8 @@ class _PlaylistTrackTile extends StatelessWidget {
                       memCacheHeight: 256,
                       errorWidget: (_, _, _) => Container(
                         color: Colors.white.withValues(alpha: 0.05),
-                        child: const Icon(
-                          Icons.music_note,
-                          color: Colors.white24,
-                          size: 24,
-                        ),
+                        child: const Icon(Icons.music_note,
+                            color: Colors.white24, size: 24),
                       ),
                     ),
                   ),
@@ -262,7 +338,9 @@ class _PlaylistTrackTile extends StatelessWidget {
                         track.title,
                         maxLines: 1,
                         style: TextStyle(
-                          color: isPlaying ? Colors.greenAccent : Colors.white,
+                          color: isPlaying
+                              ? Colors.greenAccent
+                              : Colors.white,
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
                           overflow: TextOverflow.ellipsis,

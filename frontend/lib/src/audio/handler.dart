@@ -1,12 +1,59 @@
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
+import 'package:frontend/src/audio/eq_store.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:just_audio/just_audio.dart';
 
+/// Notification and lock-screen item for [t]. Uses the small thumbnail so the
+/// system does not download and decode the full-size cover.
+MediaItem mediaItemFor(TrackModel t, {bool withArt = true}) => MediaItem(
+  id: t.id.toString(),
+  title: t.title,
+  artist: t.artist,
+  album: t.album,
+  artUri: withArt ? Uri.parse(t.thumbnailUrl) : null,
+  duration: t.durationValue,
+);
+
+/// Queue positions that play after [currentIndex], given the player's play
+/// order ([effectiveIndices], which follows the shuffle order).
+List<int> upcomingIndices(List<int> effectiveIndices, int? currentIndex) {
+  if (currentIndex == null) return const [];
+  final pos = effectiveIndices.indexOf(currentIndex);
+  if (pos < 0) return const [];
+  return effectiveIndices.sublist(pos + 1);
+}
+
+class QueueEntry {
+  final int index;
+  final TrackModel track;
+  const QueueEntry(this.index, this.track);
+}
+
+enum ErrorAction { skip, stop }
+
+/// What to do after a track fails: move on while other tracks may still work,
+/// otherwise stop so a dead queue does not spin through every track.
+ErrorAction errorActionFor({
+  required int failures,
+  required int queueLength,
+  required bool hasNext,
+}) => hasNext && failures < queueLength ? ErrorAction.skip : ErrorAction.stop;
+
 class TempoAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
-  TempoAudioHandler() {
+  TempoAudioHandler({EqStore? eqStore}) : _eqStore = eqStore ?? EqStore() {
     _listenToPlaybackState();
   }
+
+  final EqStore _eqStore;
+  final _errors = StreamController<String>.broadcast();
+  int _consecutiveFailures = 0;
+  int? _failedIndex;
+
+  /// Human readable messages for tracks that could not be played.
+  Stream<String> get playbackErrors => _errors.stream;
 
   final _equalizer = AndroidEqualizer();
   AndroidEqualizer get equalizer => _equalizer;
@@ -57,38 +104,26 @@ class TempoAudioHandler extends BaseAudioHandler
   }
 
   void _listenToPlaybackState() {
-    _player.playbackEventStream.listen((_) => _broadcastState());
+    _player.playbackEventStream.listen(
+      (_) => _broadcastState(),
+      onError: handlePlayerError,
+    );
     _player.playingStream.listen((_) => _broadcastState());
-    _player.processingStateStream.listen((_) => _broadcastState());
+    _player.processingStateStream.listen((state) {
+      if (state == ProcessingState.ready) {
+        _consecutiveFailures = 0;
+        _failedIndex = null;
+      }
+      _broadcastState();
+    });
 
     _player.currentIndexStream.listen((index) {
       if (index == null || index >= _tracks.length) return;
-      final track = _tracks[index];
-      mediaItem.add(
-        MediaItem(
-          id: track.id.toString(),
-          title: track.title,
-          artist: track.artist,
-          album: track.album,
-          artUri: Uri.parse(track.artUrl),
-          duration: track.durationValue,
-        ),
-      );
+      mediaItem.add(mediaItemFor(_tracks[index]));
     });
 
     _player.sequenceStateStream.listen((_) {
-      queue.add(
-        _tracks
-            .map(
-              (t) => MediaItem(
-                id: t.id.toString(),
-                title: t.title,
-                artist: t.artist,
-                album: t.album,
-              ),
-            )
-            .toList(),
-      );
+      queue.add(_tracks.map((t) => mediaItemFor(t, withArt: false)).toList());
     });
   }
 
@@ -111,22 +146,16 @@ class TempoAudioHandler extends BaseAudioHandler
   Future<void> skipToPrevious() => _player.seekToPrevious();
 
   Future<void> loadQueue(List<TrackModel> tracks, int initialIndex) async {
+    if (tracks.isEmpty) return;
+    final start = initialIndex.clamp(0, tracks.length - 1);
     _tracks
       ..clear()
       ..addAll(tracks);
+    _consecutiveFailures = 0;
+    _failedIndex = null;
 
     // Broadcast immediately so mini player + notification show up
-    final track = tracks[initialIndex];
-    mediaItem.add(
-      MediaItem(
-        id: track.id.toString(),
-        title: track.title,
-        artist: track.artist,
-        album: track.album,
-        artUri: Uri.parse(track.artUrl),
-        duration: track.durationValue,
-      ),
-    );
+    mediaItem.add(mediaItemFor(tracks[start]));
 
     playbackState.add(
       PlaybackState(
@@ -146,15 +175,64 @@ class TempoAudioHandler extends BaseAudioHandler
       ),
     );
 
-    final sources = tracks
-        .map((t) => AudioSource.uri(Uri.parse(t.streamUrl)))
-        .toList();
-    await _player.setAudioSources(
-      sources,
-      initialIndex: initialIndex,
-      preload: false,
+    try {
+      final sources = tracks
+          .map((t) => AudioSource.uri(Uri.parse(t.streamUrl)))
+          .toList();
+      await _player.setAudioSources(
+        sources,
+        initialIndex: start,
+        preload: false,
+      );
+      unawaited(_player.play().catchError(handlePlayerError));
+      unawaited(_restoreEqualizer());
+    } catch (e) {
+      await handlePlayerError(e);
+    }
+  }
+
+  /// Applies the saved equalizer. The device equalizer exists only once audio
+  /// is loading, so this runs after playback starts, not when the EQ sheet opens.
+  Future<void> _restoreEqualizer() async {
+    try {
+      await restoreEqualizer(_eqStore, AndroidEqTarget(_equalizer));
+    } catch (_) {
+      // Unsupported platform or no audio session: playback is unaffected.
+    }
+  }
+
+  /// Reports a failed stream to the UI and skips to the next track, or stops
+  /// when nothing playable is left.
+  Future<void> handlePlayerError(Object error, [StackTrace? stackTrace]) async {
+    final index = _player.currentIndex;
+    // The player can surface one failure through several channels.
+    if (index != null && index == _failedIndex) return;
+    _failedIndex = index;
+    _consecutiveFailures++;
+
+    final track = currentTrack;
+    _errors.add(
+      track == null
+          ? 'Could not play this track. Check your connection to the server.'
+          : 'Could not play "${track.title}". Check your connection to the server.',
     );
-    _player.play();
+
+    final action = errorActionFor(
+      failures: _consecutiveFailures,
+      queueLength: _tracks.length,
+      hasNext: _player.hasNext,
+    );
+    if (action == ErrorAction.skip) {
+      try {
+        await _player.seekToNext();
+        unawaited(_player.play().catchError(handlePlayerError));
+        return;
+      } catch (_) {
+        // fall through to stop
+      }
+    }
+    _consecutiveFailures = 0;
+    await _player.stop();
   }
 
   Future<void> appendToQueue(List<TrackModel> newTracks) async {
@@ -183,10 +261,17 @@ class TempoAudioHandler extends BaseAudioHandler
     return _tracks[idx];
   }
 
-  List<TrackModel> get upcomingTracks {
-    final idx = _player.currentIndex;
-    if (idx == null || idx >= _tracks.length - 1) return [];
-    return _tracks.sublist(idx + 1);
+  /// Upcoming tracks in the order they will actually play (shuffle aware),
+  /// with their position in the underlying queue.
+  List<QueueEntry> get upcomingEntries {
+    final indices = upcomingIndices(
+      _player.effectiveIndices,
+      _player.currentIndex,
+    );
+    return [
+      for (final i in indices)
+        if (i < _tracks.length) QueueEntry(i, _tracks[i]),
+    ];
   }
 
   void skipToIndex(int index) {

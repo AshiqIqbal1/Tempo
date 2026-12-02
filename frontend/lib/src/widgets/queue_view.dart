@@ -10,6 +10,7 @@ class QueueSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final handler = ref.read(audioHandlerProvider);
+    final upcoming = handler.upcomingEntries;
 
     return Container(
       height: MediaQuery.of(context).size.height * 0.7,
@@ -34,22 +35,16 @@ class QueueSheet extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
             child: Row(
               children: [
-                const Text(
-                  'Queue',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
+                const Text('Queue',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700)),
                 const Spacer(),
-                Text(
-                  '${handler.upcomingTracks.length} upcoming',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.4),
-                    fontSize: 13,
-                  ),
-                ),
+                Text('${upcoming.length} upcoming',
+                    style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.4),
+                        fontSize: 13)),
               ],
             ),
           ),
@@ -66,23 +61,20 @@ class QueueSheet extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: Text(
-                'Next up',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.5),
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+              child: Text('Next up',
+                  style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.5),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600)),
             ),
           ),
           // Upcoming
           Expanded(
             child: ListView.builder(
-              itemCount: handler.upcomingTracks.length,
+              itemCount: upcoming.length,
               itemBuilder: (context, index) {
-                final track = handler.upcomingTracks[index];
-                final queueIndex = (handler.currentIndex ?? 0) + 1 + index;
+                final track = upcoming[index].track;
+                final queueIndex = upcoming[index].index;
                 return _QueueTile(
                   track: track,
                   isPlaying: false,
@@ -125,11 +117,8 @@ class _QueueTile extends StatelessWidget {
             if (isPlaying)
               const Padding(
                 padding: EdgeInsets.only(right: 8),
-                child: Icon(
-                  Icons.equalizer,
-                  color: Colors.greenAccent,
-                  size: 18,
-                ),
+                child:
+                    Icon(Icons.equalizer, color: Colors.greenAccent, size: 18),
               ),
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
@@ -143,11 +132,8 @@ class _QueueTile extends StatelessWidget {
                   memCacheHeight: 88,
                   errorWidget: (_, _, _) => Container(
                     color: Colors.white.withValues(alpha: 0.05),
-                    child: const Icon(
-                      Icons.music_note,
-                      color: Colors.white24,
-                      size: 18,
-                    ),
+                    child: const Icon(Icons.music_note,
+                        color: Colors.white24, size: 18),
                   ),
                 ),
               ),
@@ -157,34 +143,28 @@ class _QueueTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    track.title,
-                    maxLines: 1,
-                    style: TextStyle(
-                      color: isPlaying ? Colors.greenAccent : Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  Text(
-                    track.artist,
-                    maxLines: 1,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.4),
-                      fontSize: 12,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
+                  Text(track.title,
+                      maxLines: 1,
+                      style: TextStyle(
+                        color:
+                            isPlaying ? Colors.greenAccent : Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        overflow: TextOverflow.ellipsis,
+                      )),
+                  Text(track.artist,
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.4),
+                        fontSize: 12,
+                        overflow: TextOverflow.ellipsis,
+                      )),
                 ],
               ),
             ),
             if (!isPlaying)
-              Icon(
-                Icons.drag_handle,
-                color: Colors.white.withValues(alpha: 0.2),
-                size: 20,
-              ),
+              Icon(Icons.drag_handle,
+                  color: Colors.white.withValues(alpha: 0.2), size: 20),
           ],
         ),
       ),
