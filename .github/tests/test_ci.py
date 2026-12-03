@@ -122,6 +122,14 @@ class Apk(unittest.TestCase):
         self.assertEqual(len(up), 1)
         self.assertIn("apk", up[0]["with"]["path"])
 
+    def test_release_build_uses_debug_signing_opt_in_not_a_keystore(self):
+        job = load()["jobs"]["apk"]
+        step = [s for s in job["steps"] if "flutter build apk" in s.get("run", "")][0]
+        self.assertIn("--release", step["run"])
+        self.assertNotIn("--debug", step["run"])
+        self.assertEqual(step["env"]["TEMPO_ALLOW_DEBUG_SIGNING"], "true")
+        self.assertNotIn("secrets.", yaml.dump(job))
+
     def test_gradle_cache_and_disk_space(self):
         job = load()["jobs"]["apk"]
         text = yaml.dump(job)

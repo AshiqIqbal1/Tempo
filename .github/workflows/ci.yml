@@ -103,10 +103,13 @@ jobs:
       - name: Dependencies
         working-directory: frontend
         run: flutter pub get
-      # Debug build: needs no release signing key, so fork pull requests work.
+      # Release build signed with the debug key via the documented opt-in, so
+      # no release key or secret is needed and fork pull requests work.
       - name: Build APKs
         working-directory: frontend
-        run: flutter build apk --debug --split-per-abi
+        env:
+          TEMPO_ALLOW_DEBUG_SIGNING: "true"
+        run: flutter build apk --release --split-per-abi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tempo-apks
