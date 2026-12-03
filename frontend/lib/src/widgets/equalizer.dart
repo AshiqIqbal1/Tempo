@@ -54,11 +54,15 @@ class _EqualizerSheetState extends ConsumerState<EqualizerSheet> {
     }
   }
 
-  Future<void> _saveState() => ref.read(eqStoreProvider).save(EqSettings(
-        enabled: _enabled,
-        preset: _activePreset,
-        gains: List.of(_gains),
-      ));
+  Future<void> _saveState() => ref
+      .read(eqStoreProvider)
+      .save(
+        EqSettings(
+          enabled: _enabled,
+          preset: _activePreset,
+          gains: List.of(_gains),
+        ),
+      );
 
   void _selectPreset(String name) {
     final gains = eqPresets[name];

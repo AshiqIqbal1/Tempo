@@ -54,11 +54,11 @@ class _LibraryState extends ConsumerState<Library> {
     });
   }
 
-
   Future<void> _loadMix(dynamic handler, int count) async {
     try {
       final response = await http.get(
-          Uri.parse('${TrackModel.baseUrl}/tracks/shuffle?limit=$count'));
+        Uri.parse('${TrackModel.baseUrl}/tracks/shuffle?limit=$count'),
+      );
       if (response.statusCode == 200) {
         final List<dynamic> json = jsonDecode(response.body);
         final tracks = json.map((e) => TrackModel.fromJson(e)).toList();
@@ -83,13 +83,19 @@ class _LibraryState extends ConsumerState<Library> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.wifi_off_rounded,
-                      color: Colors.white24, size: 56),
+                  const Icon(
+                    Icons.wifi_off_rounded,
+                    color: Colors.white24,
+                    size: 56,
+                  ),
                   const SizedBox(height: 16),
-                  Text('Could not load library',
-                      style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.5),
-                          fontSize: 16)),
+                  Text(
+                    'Could not load library',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.5),
+                      fontSize: 16,
+                    ),
+                  ),
                   const SizedBox(height: 16),
                   FilledButton.tonal(
                     onPressed: () => setState(() {
@@ -127,8 +133,7 @@ class _LibraryState extends ConsumerState<Library> {
                   pinned: true,
                   expandedHeight: 100,
                   flexibleSpace: FlexibleSpaceBar(
-                    titlePadding:
-                        const EdgeInsets.only(left: 20, bottom: 16),
+                    titlePadding: const EdgeInsets.only(left: 20, bottom: 16),
                     title: const Text(
                       'Library',
                       style: TextStyle(
@@ -137,8 +142,7 @@ class _LibraryState extends ConsumerState<Library> {
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    background:
-                        const ColoredBox(color: Color(0xFF0A0A0A)),
+                    background: const ColoredBox(color: Color(0xFF0A0A0A)),
                   ),
                 ),
                 // Today's Mixes
@@ -148,12 +152,14 @@ class _LibraryState extends ConsumerState<Library> {
                     children: [
                       const Padding(
                         padding: EdgeInsets.fromLTRB(20, 8, 20, 12),
-                        child: Text('Today\'s Mixes',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                            )),
+                        child: Text(
+                          'Today\'s Mixes',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ),
                       SizedBox(
                         height: 130,
@@ -203,7 +209,8 @@ class _LibraryState extends ConsumerState<Library> {
                             onTap: () => Navigator.push(
                               context,
                               MaterialPageRoute(
-                                  builder: (_) => const _ArtistBrowser()),
+                                builder: (_) => const _ArtistBrowser(),
+                              ),
                             ),
                             child: Container(
                               padding: const EdgeInsets.all(16),
@@ -213,16 +220,20 @@ class _LibraryState extends ConsumerState<Library> {
                               ),
                               child: Row(
                                 children: [
-                                  Icon(Icons.person,
-                                      color:
-                                          Colors.white.withValues(alpha: 0.6),
-                                      size: 22),
+                                  Icon(
+                                    Icons.person,
+                                    color: Colors.white.withValues(alpha: 0.6),
+                                    size: 22,
+                                  ),
                                   const SizedBox(width: 10),
-                                  const Text('Artists',
-                                      style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600)),
+                                  const Text(
+                                    'Artists',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -234,7 +245,8 @@ class _LibraryState extends ConsumerState<Library> {
                             onTap: () => Navigator.push(
                               context,
                               MaterialPageRoute(
-                                  builder: (_) => const AlbumBrowser()),
+                                builder: (_) => const AlbumBrowser(),
+                              ),
                             ),
                             child: Container(
                               padding: const EdgeInsets.all(16),
@@ -244,16 +256,20 @@ class _LibraryState extends ConsumerState<Library> {
                               ),
                               child: Row(
                                 children: [
-                                  Icon(Icons.album,
-                                      color:
-                                          Colors.white.withValues(alpha: 0.6),
-                                      size: 22),
+                                  Icon(
+                                    Icons.album,
+                                    color: Colors.white.withValues(alpha: 0.6),
+                                    size: 22,
+                                  ),
                                   const SizedBox(width: 10),
-                                  const Text('Albums',
-                                      style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600)),
+                                  const Text(
+                                    'Albums',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -281,11 +297,15 @@ class _LibraryState extends ConsumerState<Library> {
                           TextButton.icon(
                             onPressed: () async {
                               try {
-                                final response = await http.get(Uri.parse(
-                                    '${TrackModel.baseUrl}/tracks/shuffle?limit=500'));
+                                final response = await http.get(
+                                  Uri.parse(
+                                    '${TrackModel.baseUrl}/tracks/shuffle?limit=500',
+                                  ),
+                                );
                                 if (response.statusCode == 200) {
-                                  final List<dynamic> json =
-                                      jsonDecode(response.body);
+                                  final List<dynamic> json = jsonDecode(
+                                    response.body,
+                                  );
                                   final shuffled = json
                                       .map((e) => TrackModel.fromJson(e))
                                       .toList();
@@ -301,8 +321,9 @@ class _LibraryState extends ConsumerState<Library> {
                             icon: const Icon(Icons.shuffle, size: 18),
                             label: const Text('Shuffle'),
                             style: TextButton.styleFrom(
-                              foregroundColor:
-                                  Colors.white.withValues(alpha: 0.7),
+                              foregroundColor: Colors.white.withValues(
+                                alpha: 0.7,
+                              ),
                             ),
                           ),
                       ],
@@ -310,33 +331,32 @@ class _LibraryState extends ConsumerState<Library> {
                   ),
                 ),
                 SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      if (index >= _tracks.length) {
-                        return const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 24),
-                          child:
-                              Center(child: CircularProgressIndicator()),
-                        );
-                      }
-                      final track = _tracks[index];
-                      return _TrackTile(
-                        track: track,
-                        index: index,
-                        handler: handler,
-                        onTap: () {
-                          const window = 25;
-                          final start =
-                              (index - window).clamp(0, _tracks.length);
-                          final end = (index + window + 1)
-                              .clamp(0, _tracks.length);
-                          handler.loadQueue(
-                              _tracks.sublist(start, end), index - start);
-                        },
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    if (index >= _tracks.length) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 24),
+                        child: Center(child: CircularProgressIndicator()),
                       );
-                    },
-                    childCount: _tracks.length,
-                  ),
+                    }
+                    final track = _tracks[index];
+                    return _TrackTile(
+                      track: track,
+                      index: index,
+                      handler: handler,
+                      onTap: () {
+                        const window = 25;
+                        final start = (index - window).clamp(0, _tracks.length);
+                        final end = (index + window + 1).clamp(
+                          0,
+                          _tracks.length,
+                        );
+                        handler.loadQueue(
+                          _tracks.sublist(start, end),
+                          index - start,
+                        );
+                      },
+                    );
+                  }, childCount: _tracks.length),
                 ),
                 const SliverToBoxAdapter(child: SizedBox(height: 96)),
               ],
@@ -372,15 +392,17 @@ class _TrackTile extends StatelessWidget {
           splashColor: Colors.white.withValues(alpha: 0.05),
           highlightColor: Colors.white.withValues(alpha: 0.03),
           child: Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Row(
               children: [
                 SizedBox(
                   width: 32,
                   child: isPlaying
-                      ? const Icon(Icons.equalizer_rounded,
-                          color: Colors.greenAccent, size: 18)
+                      ? const Icon(
+                          Icons.equalizer_rounded,
+                          color: Colors.greenAccent,
+                          size: 18,
+                        )
                       : Text(
                           '${index + 1}',
                           textAlign: TextAlign.center,
@@ -403,11 +425,15 @@ class _TrackTile extends StatelessWidget {
                       memCacheWidth: 256,
                       memCacheHeight: 256,
                       placeholder: (_, _) => Container(
-                          color: Colors.white.withValues(alpha: 0.05)),
+                        color: Colors.white.withValues(alpha: 0.05),
+                      ),
                       errorWidget: (_, _, _) => Container(
                         color: Colors.white.withValues(alpha: 0.05),
-                        child: const Icon(Icons.music_note,
-                            color: Colors.white24, size: 24),
+                        child: const Icon(
+                          Icons.music_note,
+                          color: Colors.white24,
+                          size: 24,
+                        ),
                       ),
                     ),
                   ),
@@ -421,9 +447,7 @@ class _TrackTile extends StatelessWidget {
                         track.title,
                         maxLines: 1,
                         style: TextStyle(
-                          color: isPlaying
-                              ? Colors.greenAccent
-                              : Colors.white,
+                          color: isPlaying ? Colors.greenAccent : Colors.white,
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
                           overflow: TextOverflow.ellipsis,
@@ -483,10 +507,7 @@ class _MixCard extends StatelessWidget {
             ],
           ),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: color.withValues(alpha: 0.2),
-            width: 1,
-          ),
+          border: Border.all(color: color.withValues(alpha: 0.2), width: 1),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -536,8 +557,9 @@ class _ArtistBrowserState extends State<_ArtistBrowser> {
 
   Future<void> _fetch() async {
     try {
-      final response =
-          await http.get(Uri.parse('${TrackModel.baseUrl}/artists'));
+      final response = await http.get(
+        Uri.parse('${TrackModel.baseUrl}/artists'),
+      );
       if (response.statusCode == 200) {
         final List<dynamic> json = jsonDecode(response.body);
         setState(() {
@@ -566,50 +588,63 @@ class _ArtistBrowserState extends State<_ArtistBrowser> {
             ),
             flexibleSpace: FlexibleSpaceBar(
               titlePadding: const EdgeInsets.only(left: 56, bottom: 16),
-              title: const Text('Artists',
-                  style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800)),
+              title: const Text(
+                'Artists',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
               background: const ColoredBox(color: Color(0xFF0A0A0A)),
             ),
           ),
           if (_loading)
             const SliverFillRemaining(
-                child: Center(child: CircularProgressIndicator()))
+              child: Center(child: CircularProgressIndicator()),
+            )
           else
             SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, index) {
-                  final a = _artists[index];
-                  return ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: Colors.white.withValues(alpha: 0.08),
-                      child: const Icon(Icons.person,
-                          color: Colors.white54, size: 20),
+              delegate: SliverChildBuilderDelegate((context, index) {
+                final a = _artists[index];
+                return ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: Colors.white.withValues(alpha: 0.08),
+                    child: const Icon(
+                      Icons.person,
+                      color: Colors.white54,
+                      size: 20,
                     ),
-                    title: Text(a['artist'] as String,
-                        style: const TextStyle(
-                            color: Colors.white, fontWeight: FontWeight.w600)),
-                    subtitle: Text('${a['track_count']} tracks',
-                        style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.4),
-                            fontSize: 12)),
-                    trailing: Icon(Icons.chevron_right,
-                        color: Colors.white.withValues(alpha: 0.3)),
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => ArtistDetailView(
-                          artist: a['artist'] as String,
-                          trackCount: a['track_count'] as int,
-                        ),
+                  ),
+                  title: Text(
+                    a['artist'] as String,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    '${a['track_count']} tracks',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.4),
+                      fontSize: 12,
+                    ),
+                  ),
+                  trailing: Icon(
+                    Icons.chevron_right,
+                    color: Colors.white.withValues(alpha: 0.3),
+                  ),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => ArtistDetailView(
+                        artist: a['artist'] as String,
+                        trackCount: a['track_count'] as int,
                       ),
                     ),
-                  );
-                },
-                childCount: _artists.length,
-              ),
+                  ),
+                );
+              }, childCount: _artists.length),
             ),
         ],
       ),
@@ -635,8 +670,9 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
 
   Future<void> _fetch() async {
     try {
-      final response =
-          await http.get(Uri.parse('${TrackModel.baseUrl}/albums'));
+      final response = await http.get(
+        Uri.parse('${TrackModel.baseUrl}/albums'),
+      );
       if (response.statusCode == 200) {
         final List<dynamic> json = jsonDecode(response.body);
         setState(() {
@@ -665,17 +701,21 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
             ),
             flexibleSpace: FlexibleSpaceBar(
               titlePadding: const EdgeInsets.only(left: 56, bottom: 16),
-              title: const Text('Albums',
-                  style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800)),
+              title: const Text(
+                'Albums',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
               background: const ColoredBox(color: Color(0xFF0A0A0A)),
             ),
           ),
           if (_loading)
             const SliverFillRemaining(
-                child: Center(child: CircularProgressIndicator()))
+              child: Center(child: CircularProgressIndicator()),
+            )
           else
             SliverPadding(
               padding: const EdgeInsets.all(16),
@@ -686,70 +726,74 @@ class _AlbumBrowserState extends State<AlbumBrowser> {
                   crossAxisSpacing: 12,
                   mainAxisSpacing: 12,
                 ),
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final a = _albums[index];
-                    return GestureDetector(
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => AlbumDetailView(
-                            album: a['album'] as String,
-                            artist: a['artist'] as String,
-                          ),
+                delegate: SliverChildBuilderDelegate((context, index) {
+                  final a = _albums[index];
+                  return GestureDetector(
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => AlbumDetailView(
+                          album: a['album'] as String,
+                          artist: a['artist'] as String,
                         ),
                       ),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.06),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        padding: const EdgeInsets.all(12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: CachedNetworkImage(
-                                  imageUrl:
-                                      '${TrackModel.baseUrl}/tracks/${a['first_track_id']}/art/thumbnail',
-                                  fit: BoxFit.cover,
-                                  memCacheWidth: 256,
-                                  memCacheHeight: 256,
-                                  errorWidget: (_, _, _) => Container(
-                                    color: Colors.white
-                                        .withValues(alpha: 0.05),
-                                    child: const Center(
-                                      child: Icon(Icons.album,
-                                          color: Colors.white24, size: 40),
+                    ),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.06),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: CachedNetworkImage(
+                                imageUrl:
+                                    '${TrackModel.baseUrl}/tracks/${a['first_track_id']}/art/thumbnail',
+                                fit: BoxFit.cover,
+                                memCacheWidth: 256,
+                                memCacheHeight: 256,
+                                errorWidget: (_, _, _) => Container(
+                                  color: Colors.white.withValues(alpha: 0.05),
+                                  child: const Center(
+                                    child: Icon(
+                                      Icons.album,
+                                      color: Colors.white24,
+                                      size: 40,
                                     ),
                                   ),
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 8),
-                            Text(a['album'] as String,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600)),
-                            Text(a['artist'] as String,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    color:
-                                        Colors.white.withValues(alpha: 0.4),
-                                    fontSize: 11)),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            a['album'] as String,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            a['artist'] as String,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.4),
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
                       ),
-                    );
-                  },
-                  childCount: _albums.length,
-                ),
+                    ),
+                  );
+                }, childCount: _albums.length),
               ),
             ),
         ],
