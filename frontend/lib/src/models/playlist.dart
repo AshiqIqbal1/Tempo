@@ -10,8 +10,8 @@ class PlaylistModel {
   });
 
   factory PlaylistModel.fromJson(Map<String, dynamic> json) => PlaylistModel(
-        id: json['id'] as int,
-        name: json['name'] as String,
-        trackCount: json['track_count'] as int,
-      );
+    id: json['id'] as int,
+    name: json['name'] as String,
+    trackCount: json['track_count'] as int,
+  );
 }

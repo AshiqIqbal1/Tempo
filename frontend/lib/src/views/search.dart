@@ -44,8 +44,11 @@ class _SearchViewState extends ConsumerState<SearchView> {
   Future<void> _search(String query) async {
     setState(() => _searching = true);
     try {
-      final response = await http.get(Uri.parse(
-          '${TrackModel.baseUrl}/tracks/search?q=${Uri.encodeComponent(query)}&limit=30'));
+      final response = await http.get(
+        Uri.parse(
+          '${TrackModel.baseUrl}/tracks/search?q=${Uri.encodeComponent(query)}&limit=30',
+        ),
+      );
       if (response.statusCode == 200) {
         final List<dynamic> json = jsonDecode(response.body);
         setState(() {
@@ -76,13 +79,19 @@ class _SearchViewState extends ConsumerState<SearchView> {
               decoration: InputDecoration(
                 hintText: 'Search tracks, artists, albums...',
                 hintStyle: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.3), fontSize: 16),
-                prefixIcon: Icon(Icons.search,
-                    color: Colors.white.withValues(alpha: 0.4)),
+                  color: Colors.white.withValues(alpha: 0.3),
+                  fontSize: 16,
+                ),
+                prefixIcon: Icon(
+                  Icons.search,
+                  color: Colors.white.withValues(alpha: 0.4),
+                ),
                 suffixIcon: _controller.text.isNotEmpty
                     ? IconButton(
-                        icon: Icon(Icons.clear,
-                            color: Colors.white.withValues(alpha: 0.4)),
+                        icon: Icon(
+                          Icons.clear,
+                          color: Colors.white.withValues(alpha: 0.4),
+                        ),
                         onPressed: () {
                           _controller.clear();
                           _onQueryChanged('');
@@ -108,9 +117,13 @@ class _SearchViewState extends ConsumerState<SearchView> {
         else if (_results.isEmpty && _controller.text.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 48),
-            child: Text('No results',
-                style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.4), fontSize: 16)),
+            child: Text(
+              'No results',
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.4),
+                fontSize: 16,
+              ),
+            ),
           )
         else if (_results.isEmpty)
           Expanded(
@@ -118,13 +131,19 @@ class _SearchViewState extends ConsumerState<SearchView> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.search,
-                      size: 64, color: Colors.white.withValues(alpha: 0.15)),
+                  Icon(
+                    Icons.search,
+                    size: 64,
+                    color: Colors.white.withValues(alpha: 0.15),
+                  ),
                   const SizedBox(height: 16),
-                  Text('Search your library',
-                      style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.3),
-                          fontSize: 16)),
+                  Text(
+                    'Search your library',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.3),
+                      fontSize: 16,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -186,8 +205,11 @@ class _SearchTile extends StatelessWidget {
                   memCacheHeight: 192,
                   errorWidget: (_, _, _) => Container(
                     color: Colors.white.withValues(alpha: 0.05),
-                    child: const Icon(Icons.music_note,
-                        color: Colors.white24, size: 20),
+                    child: const Icon(
+                      Icons.music_note,
+                      color: Colors.white24,
+                      size: 20,
+                    ),
                   ),
                 ),
               ),

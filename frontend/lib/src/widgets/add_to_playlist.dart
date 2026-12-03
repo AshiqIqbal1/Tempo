@@ -5,9 +5,11 @@ import 'package:frontend/src/models/playlist.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:http/http.dart' as http;
 
-Future<void> showAddToPlaylistDialog(BuildContext context, TrackModel track) async {
-  final response =
-      await http.get(Uri.parse('${TrackModel.baseUrl}/playlists'));
+Future<void> showAddToPlaylistDialog(
+  BuildContext context,
+  TrackModel track,
+) async {
+  final response = await http.get(Uri.parse('${TrackModel.baseUrl}/playlists'));
   if (response.statusCode != 200) return;
 
   final List<dynamic> json = jsonDecode(response.body);
@@ -35,44 +37,51 @@ Future<void> showAddToPlaylistDialog(BuildContext context, TrackModel track) asy
             ),
           ),
           const SizedBox(height: 16),
-          Text('Add to playlist',
-              style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700)),
+          Text(
+            'Add to playlist',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
           const SizedBox(height: 4),
-          Text(track.title,
-              maxLines: 1,
-              style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.5),
-                  fontSize: 13,
-                  overflow: TextOverflow.ellipsis)),
+          Text(
+            track.title,
+            maxLines: 1,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.5),
+              fontSize: 13,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
           const SizedBox(height: 16),
-          ...playlists.map((p) => ListTile(
-                leading: const Icon(Icons.queue_music, color: Colors.white54),
-                title: Text(p.name,
-                    style: const TextStyle(color: Colors.white)),
-                subtitle: Text('${p.trackCount} tracks',
-                    style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.4),
-                        fontSize: 12)),
-                onTap: () async {
-                  await http.post(
-                    Uri.parse(
-                        '${TrackModel.baseUrl}/playlists/${p.id}/tracks'),
-                    headers: {'Content-Type': 'application/json'},
-                    body: jsonEncode({'track_id': track.id}),
-                  );
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                          content:
-                              Text('Added to ${p.name}')),
-                    );
-                  }
-                },
-              )),
+          ...playlists.map(
+            (p) => ListTile(
+              leading: const Icon(Icons.queue_music, color: Colors.white54),
+              title: Text(p.name, style: const TextStyle(color: Colors.white)),
+              subtitle: Text(
+                '${p.trackCount} tracks',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.4),
+                  fontSize: 12,
+                ),
+              ),
+              onTap: () async {
+                await http.post(
+                  Uri.parse('${TrackModel.baseUrl}/playlists/${p.id}/tracks'),
+                  headers: {'Content-Type': 'application/json'},
+                  body: jsonEncode({'track_id': track.id}),
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(SnackBar(content: Text('Added to ${p.name}')));
+                }
+              },
+            ),
+          ),
         ],
       ),
     ),

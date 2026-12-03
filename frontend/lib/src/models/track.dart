@@ -19,15 +19,16 @@ class TrackModel {
   });
 
   factory TrackModel.fromJson(Map<String, dynamic> json) => TrackModel(
-        id: json['id'] as int,
-        title: json['title'] as String,
-        artist: json['artist'] as String,
-        album: json['album'] as String,
-        path: json['path'] as String,
-        duration: (json['duration'] as num?)?.toDouble() ?? 0,
-      );
+    id: json['id'] as int,
+    title: json['title'] as String,
+    artist: json['artist'] as String,
+    album: json['album'] as String,
+    path: json['path'] as String,
+    duration: (json['duration'] as num?)?.toDouble() ?? 0,
+  );
 
-  Duration get durationValue => Duration(milliseconds: (duration * 1000).toInt());
+  Duration get durationValue =>
+      Duration(milliseconds: (duration * 1000).toInt());
 
   String get streamUrl => '$_baseUrl/tracks/$id/stream';
   String get artUrl => '$_baseUrl/tracks/$id/art';

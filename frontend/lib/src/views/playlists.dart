@@ -26,13 +26,13 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
 
   Future<void> _fetchPlaylists() async {
     try {
-      final response =
-          await http.get(Uri.parse('${TrackModel.baseUrl}/playlists'));
+      final response = await http.get(
+        Uri.parse('${TrackModel.baseUrl}/playlists'),
+      );
       if (response.statusCode == 200) {
         final List<dynamic> json = jsonDecode(response.body);
         setState(() {
-          _playlists =
-              json.map((e) => PlaylistModel.fromJson(e)).toList();
+          _playlists = json.map((e) => PlaylistModel.fromJson(e)).toList();
           _loading = false;
         });
       }
@@ -120,12 +120,18 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.queue_music,
-                        color: Colors.white.withValues(alpha: 0.2), size: 64),
+                    Icon(
+                      Icons.queue_music,
+                      color: Colors.white.withValues(alpha: 0.2),
+                      size: 64,
+                    ),
                     const SizedBox(height: 16),
-                    Text('No playlists yet',
-                        style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.4))),
+                    Text(
+                      'No playlists yet',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.4),
+                      ),
+                    ),
                     const SizedBox(height: 16),
                     FilledButton.tonal(
                       onPressed: _showCreateDialog,
@@ -137,70 +143,72 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
             )
           else
             SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, index) {
-                  final playlist = _playlists[index];
-                  return InkWell(
-                    onTap: () async {
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              PlaylistDetailView(playlist: playlist),
-                        ),
-                      );
-                      _fetchPlaylists();
-                    },
-                    onLongPress: () => _showDeleteDialog(playlist),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 20, vertical: 12),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 56,
-                            height: 56,
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: const Icon(Icons.queue_music,
-                                color: Colors.white54, size: 28),
-                          ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  playlist.name,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '${playlist.trackCount} tracks',
-                                  style: TextStyle(
-                                    color:
-                                        Colors.white.withValues(alpha: 0.5),
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Icon(Icons.chevron_right,
-                              color: Colors.white.withValues(alpha: 0.3)),
-                        ],
+              delegate: SliverChildBuilderDelegate((context, index) {
+                final playlist = _playlists[index];
+                return InkWell(
+                  onTap: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => PlaylistDetailView(playlist: playlist),
                       ),
+                    );
+                    _fetchPlaylists();
+                  },
+                  onLongPress: () => _showDeleteDialog(playlist),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 12,
                     ),
-                  );
-                },
-                childCount: _playlists.length,
-              ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Icon(
+                            Icons.queue_music,
+                            color: Colors.white54,
+                            size: 28,
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                playlist.name,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${playlist.trackCount} tracks',
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.5),
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right,
+                          color: Colors.white.withValues(alpha: 0.3),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }, childCount: _playlists.length),
             ),
           const SliverToBoxAdapter(child: SizedBox(height: 96)),
         ],
@@ -225,7 +233,8 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
             onPressed: () async {
               Navigator.pop(ctx);
               await http.delete(
-                  Uri.parse('${TrackModel.baseUrl}/playlists/${playlist.id}'));
+                Uri.parse('${TrackModel.baseUrl}/playlists/${playlist.id}'),
+              );
               _fetchPlaylists();
             },
             child: const Text('Delete'),

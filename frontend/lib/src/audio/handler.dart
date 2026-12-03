@@ -12,9 +12,7 @@ class TempoAudioHandler extends BaseAudioHandler
   AndroidEqualizer get equalizer => _equalizer;
 
   late final _player = AudioPlayer(
-    audioPipeline: AudioPipeline(
-      androidAudioEffects: [_equalizer],
-    ),
+    audioPipeline: AudioPipeline(androidAudioEffects: [_equalizer]),
   );
   AudioPlayer get player => _player;
 
@@ -24,36 +22,38 @@ class TempoAudioHandler extends BaseAudioHandler
   bool get hasQueue => _tracks.isNotEmpty;
 
   void _broadcastState() {
-    playbackState.add(PlaybackState(
-      controls: [
-        MediaControl.skipToPrevious,
-        if (_player.playing) MediaControl.pause else MediaControl.play,
-        MediaControl.skipToNext,
-      ],
-      systemActions: const {
-        MediaAction.seek,
-        MediaAction.seekForward,
-        MediaAction.seekBackward,
-      },
-      playing: _player.playing,
-      processingState: {
-        ProcessingState.idle: AudioProcessingState.idle,
-        ProcessingState.loading: AudioProcessingState.loading,
-        ProcessingState.buffering: AudioProcessingState.buffering,
-        ProcessingState.ready: AudioProcessingState.ready,
-        ProcessingState.completed: AudioProcessingState.completed,
-      }[_player.processingState]!,
-      updatePosition: _player.position,
-      bufferedPosition: _player.bufferedPosition,
-      shuffleMode: _player.shuffleModeEnabled
-          ? AudioServiceShuffleMode.all
-          : AudioServiceShuffleMode.none,
-      repeatMode: {
-        LoopMode.off: AudioServiceRepeatMode.none,
-        LoopMode.one: AudioServiceRepeatMode.one,
-        LoopMode.all: AudioServiceRepeatMode.all,
-      }[_player.loopMode]!,
-    ));
+    playbackState.add(
+      PlaybackState(
+        controls: [
+          MediaControl.skipToPrevious,
+          if (_player.playing) MediaControl.pause else MediaControl.play,
+          MediaControl.skipToNext,
+        ],
+        systemActions: const {
+          MediaAction.seek,
+          MediaAction.seekForward,
+          MediaAction.seekBackward,
+        },
+        playing: _player.playing,
+        processingState: {
+          ProcessingState.idle: AudioProcessingState.idle,
+          ProcessingState.loading: AudioProcessingState.loading,
+          ProcessingState.buffering: AudioProcessingState.buffering,
+          ProcessingState.ready: AudioProcessingState.ready,
+          ProcessingState.completed: AudioProcessingState.completed,
+        }[_player.processingState]!,
+        updatePosition: _player.position,
+        bufferedPosition: _player.bufferedPosition,
+        shuffleMode: _player.shuffleModeEnabled
+            ? AudioServiceShuffleMode.all
+            : AudioServiceShuffleMode.none,
+        repeatMode: {
+          LoopMode.off: AudioServiceRepeatMode.none,
+          LoopMode.one: AudioServiceRepeatMode.one,
+          LoopMode.all: AudioServiceRepeatMode.all,
+        }[_player.loopMode]!,
+      ),
+    );
   }
 
   void _listenToPlaybackState() {
@@ -64,25 +64,31 @@ class TempoAudioHandler extends BaseAudioHandler
     _player.currentIndexStream.listen((index) {
       if (index == null || index >= _tracks.length) return;
       final track = _tracks[index];
-      mediaItem.add(MediaItem(
-        id: track.id.toString(),
-        title: track.title,
-        artist: track.artist,
-        album: track.album,
-        artUri: Uri.parse(track.artUrl),
-        duration: track.durationValue,
-      ));
+      mediaItem.add(
+        MediaItem(
+          id: track.id.toString(),
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          artUri: Uri.parse(track.artUrl),
+          duration: track.durationValue,
+        ),
+      );
     });
 
     _player.sequenceStateStream.listen((_) {
-      queue.add(_tracks
-          .map((t) => MediaItem(
+      queue.add(
+        _tracks
+            .map(
+              (t) => MediaItem(
                 id: t.id.toString(),
                 title: t.title,
                 artist: t.artist,
                 album: t.album,
-              ))
-          .toList());
+              ),
+            )
+            .toList(),
+      );
     });
   }
 
@@ -111,42 +117,51 @@ class TempoAudioHandler extends BaseAudioHandler
 
     // Broadcast immediately so mini player + notification show up
     final track = tracks[initialIndex];
-    mediaItem.add(MediaItem(
-      id: track.id.toString(),
-      title: track.title,
-      artist: track.artist,
-      album: track.album,
-      artUri: Uri.parse(track.artUrl),
-      duration: track.durationValue,
-    ));
+    mediaItem.add(
+      MediaItem(
+        id: track.id.toString(),
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        artUri: Uri.parse(track.artUrl),
+        duration: track.durationValue,
+      ),
+    );
 
-    playbackState.add(PlaybackState(
-      controls: [
-        MediaControl.skipToPrevious,
-        MediaControl.play,
-        MediaControl.skipToNext,
-      ],
-      systemActions: const {
-        MediaAction.seek,
-        MediaAction.seekForward,
-        MediaAction.seekBackward,
-      },
-      playing: true,
-      processingState: AudioProcessingState.loading,
-      updatePosition: Duration.zero,
-    ));
+    playbackState.add(
+      PlaybackState(
+        controls: [
+          MediaControl.skipToPrevious,
+          MediaControl.play,
+          MediaControl.skipToNext,
+        ],
+        systemActions: const {
+          MediaAction.seek,
+          MediaAction.seekForward,
+          MediaAction.seekBackward,
+        },
+        playing: true,
+        processingState: AudioProcessingState.loading,
+        updatePosition: Duration.zero,
+      ),
+    );
 
-    final sources =
-        tracks.map((t) => AudioSource.uri(Uri.parse(t.streamUrl))).toList();
-    await _player.setAudioSources(sources,
-        initialIndex: initialIndex, preload: false);
+    final sources = tracks
+        .map((t) => AudioSource.uri(Uri.parse(t.streamUrl)))
+        .toList();
+    await _player.setAudioSources(
+      sources,
+      initialIndex: initialIndex,
+      preload: false,
+    );
     _player.play();
   }
 
   Future<void> appendToQueue(List<TrackModel> newTracks) async {
     _tracks.addAll(newTracks);
-    final sources =
-        newTracks.map((t) => AudioSource.uri(Uri.parse(t.streamUrl))).toList();
+    final sources = newTracks
+        .map((t) => AudioSource.uri(Uri.parse(t.streamUrl)))
+        .toList();
     _player.addAudioSources(sources);
   }
 

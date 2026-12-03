@@ -33,14 +33,21 @@ class SettingsView extends StatelessWidget {
             children: [
               ListTile(
                 leading: const Icon(Icons.equalizer, color: Colors.white70),
-                title: const Text('Equalizer',
-                    style: TextStyle(color: Colors.white)),
-                subtitle: Text('Adjust sound frequencies',
-                    style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.5),
-                        fontSize: 12)),
-                trailing: Icon(Icons.chevron_right,
-                    color: Colors.white.withValues(alpha: 0.3)),
+                title: const Text(
+                  'Equalizer',
+                  style: TextStyle(color: Colors.white),
+                ),
+                subtitle: Text(
+                  'Adjust sound frequencies',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.5),
+                    fontSize: 12,
+                  ),
+                ),
+                trailing: Icon(
+                  Icons.chevron_right,
+                  color: Colors.white.withValues(alpha: 0.3),
+                ),
                 onTap: () => showModalBottomSheet(
                   context: context,
                   backgroundColor: Colors.transparent,
@@ -70,14 +77,16 @@ class _ScanTileState extends State<_ScanTile> {
       await http.post(Uri.parse('${TrackModel.baseUrl}/scan'));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Scan started — pull to refresh library')),
+          const SnackBar(
+            content: Text('Scan started — pull to refresh library'),
+          ),
         );
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not reach server')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Could not reach server')));
       }
     }
     setState(() => _scanning = false);
@@ -90,15 +99,24 @@ class _ScanTileState extends State<_ScanTile> {
           ? const SizedBox(
               width: 24,
               height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2))
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
           : const Icon(Icons.refresh, color: Colors.white70),
-      title: const Text('Rescan Library',
-          style: TextStyle(color: Colors.white)),
-      subtitle: Text('Scan for new music files',
-          style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.5), fontSize: 12)),
-      trailing: Icon(Icons.chevron_right,
-          color: Colors.white.withValues(alpha: 0.3)),
+      title: const Text(
+        'Rescan Library',
+        style: TextStyle(color: Colors.white),
+      ),
+      subtitle: Text(
+        'Scan for new music files',
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: 0.5),
+          fontSize: 12,
+        ),
+      ),
+      trailing: Icon(
+        Icons.chevron_right,
+        color: Colors.white.withValues(alpha: 0.3),
+      ),
       onTap: _scanning ? null : _triggerScan,
     );
   }

@@ -15,8 +15,7 @@ class PlaylistDetailView extends ConsumerStatefulWidget {
   const PlaylistDetailView({super.key, required this.playlist});
 
   @override
-  ConsumerState<PlaylistDetailView> createState() =>
-      _PlaylistDetailViewState();
+  ConsumerState<PlaylistDetailView> createState() => _PlaylistDetailViewState();
 }
 
 class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
@@ -52,8 +51,11 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
 
   Future<void> _fetchTracks() async {
     try {
-      final response = await http.get(Uri.parse(
-          '${TrackModel.baseUrl}/playlists/${widget.playlist.id}/tracks?limit=$_pageSize&offset=0'));
+      final response = await http.get(
+        Uri.parse(
+          '${TrackModel.baseUrl}/playlists/${widget.playlist.id}/tracks?limit=$_pageSize&offset=0',
+        ),
+      );
       if (response.statusCode == 200) {
         final List<dynamic> json = jsonDecode(response.body);
         final tracks = json.map((e) => TrackModel.fromJson(e)).toList();
@@ -72,8 +74,11 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
   Future<void> _loadMore() async {
     setState(() => _isLoadingMore = true);
     try {
-      final response = await http.get(Uri.parse(
-          '${TrackModel.baseUrl}/playlists/${widget.playlist.id}/tracks?limit=$_pageSize&offset=$_offset'));
+      final response = await http.get(
+        Uri.parse(
+          '${TrackModel.baseUrl}/playlists/${widget.playlist.id}/tracks?limit=$_pageSize&offset=$_offset',
+        ),
+      );
       if (response.statusCode == 200) {
         final List<dynamic> json = jsonDecode(response.body);
         final newTracks = json.map((e) => TrackModel.fromJson(e)).toList();
@@ -126,9 +131,10 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
           else if (_tracks.isEmpty)
             SliverFillRemaining(
               child: Center(
-                child: Text('No tracks in this playlist',
-                    style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.4))),
+                child: Text(
+                  'No tracks in this playlist',
+                  style: TextStyle(color: Colors.white.withValues(alpha: 0.4)),
+                ),
               ),
             )
           else ...[
@@ -151,8 +157,7 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
                       icon: const Icon(Icons.play_arrow, size: 18),
                       label: const Text('Play All'),
                       style: TextButton.styleFrom(
-                        foregroundColor:
-                            Colors.white.withValues(alpha: 0.7),
+                        foregroundColor: Colors.white.withValues(alpha: 0.7),
                       ),
                     ),
                   ],
@@ -160,24 +165,21 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
               ),
             ),
             SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, index) {
-                  if (index >= _tracks.length) {
-                    return const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 24),
-                      child: Center(child: CircularProgressIndicator()),
-                    );
-                  }
-                  final track = _tracks[index];
-                  return _PlaylistTrackTile(
-                    track: track,
-                    index: index,
-                    handler: handler,
-                    onTap: () => handler.loadQueue(_tracks, index),
+              delegate: SliverChildBuilderDelegate((context, index) {
+                if (index >= _tracks.length) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 24),
+                    child: Center(child: CircularProgressIndicator()),
                   );
-                },
-                childCount: _tracks.length + (_hasMore ? 1 : 0),
-              ),
+                }
+                final track = _tracks[index];
+                return _PlaylistTrackTile(
+                  track: track,
+                  index: index,
+                  handler: handler,
+                  onTap: () => handler.loadQueue(_tracks, index),
+                );
+              }, childCount: _tracks.length + (_hasMore ? 1 : 0)),
             ),
           ],
           const SliverToBoxAdapter(child: SizedBox(height: 96)),
@@ -209,21 +211,22 @@ class _PlaylistTrackTile extends StatelessWidget {
         return InkWell(
           onTap: onTap,
           child: Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Row(
               children: [
                 SizedBox(
                   width: 32,
                   child: isPlaying
-                      ? const Icon(Icons.equalizer_rounded,
-                          color: Colors.greenAccent, size: 18)
+                      ? const Icon(
+                          Icons.equalizer_rounded,
+                          color: Colors.greenAccent,
+                          size: 18,
+                        )
                       : Text(
                           '${index + 1}',
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            color:
-                                Colors.white.withValues(alpha: 0.25),
+                            color: Colors.white.withValues(alpha: 0.25),
                             fontSize: 13,
                           ),
                         ),
@@ -241,8 +244,11 @@ class _PlaylistTrackTile extends StatelessWidget {
                       memCacheHeight: 256,
                       errorWidget: (_, _, _) => Container(
                         color: Colors.white.withValues(alpha: 0.05),
-                        child: const Icon(Icons.music_note,
-                            color: Colors.white24, size: 24),
+                        child: const Icon(
+                          Icons.music_note,
+                          color: Colors.white24,
+                          size: 24,
+                        ),
                       ),
                     ),
                   ),
@@ -256,9 +262,7 @@ class _PlaylistTrackTile extends StatelessWidget {
                         track.title,
                         maxLines: 1,
                         style: TextStyle(
-                          color: isPlaying
-                              ? Colors.greenAccent
-                              : Colors.white,
+                          color: isPlaying ? Colors.greenAccent : Colors.white,
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
                           overflow: TextOverflow.ellipsis,
