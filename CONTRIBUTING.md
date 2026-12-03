@@ -35,4 +35,4 @@ flutter run
 1. Fork and branch from `dev`
 2. Keep changes focused — one feature or fix per PR
 3. Test on a real device if touching audio/playback
-4. Backend changes: rebuild Docker image and verify scan works
+4. Backend or Docker changes: run `scripts/test-docker.sh` (builds the image, scans a fixture library, checks size, non-root user, health and the upgrade path)

@@ -1,0 +1,7 @@
+# Only the Go sources are needed to build the server image
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+**/*_test.go

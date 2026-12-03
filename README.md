@@ -40,14 +40,18 @@ If your phone and server aren't on the same network (or your WiFi has AP isolati
 ### Backend
 
 ```bash
-# edit docker-compose.yml — set your music path
+cp .env.example .env        # set TEMPO_MUSIC_DIR to your music folder
 docker compose up -d --build
 ```
 
-```yaml
-# docker-compose.yml
-volumes:
-  - /your/music/folder:/music:ro
+The music folder is mounted read-only. Optional settings (`TEMPO_UID`, `TEMPO_GID`) are described in `.env.example`.
+
+The image is about 130 MB and runs as a non-root user (UID 10001). If your music files are not world-readable, set `TEMPO_UID` and `TEMPO_GID` to the owner of the folder.
+
+**Upgrading from an older image** (one that ran as root): nothing to do with `docker compose`. A one-shot `tempo-init` service hands the existing `tempo-data` volume to the non-root user on every start. If you run the image with plain `docker run`, do it once yourself, with your own image and data volume names:
+
+```bash
+docker run --rm -u 0 -v <data-volume>:/data --entrypoint chown <image> -R 10001:10001 /data
 ```
 
 Server starts on `:8081`. Scans in background — API available immediately.

@@ -1,14 +1,33 @@
+# Set TEMPO_MUSIC_DIR (see .env.example) before `docker compose up -d --build`.
+x-tempo: &tempo
+  build: ./backend
+  image: tempo:local
+
 services:
+  # One-shot: gives the data volume to the non-root server user. This is what lets a
+  # volume created by an older (root) image keep working. It is a no-op afterwards.
+  tempo-init:
+    <<: *tempo
+    user: "0:0"
+    entrypoint: ["chown", "-R", "${TEMPO_UID:-10001}:${TEMPO_GID:-10001}", "/data"]
+    volumes:
+      - tempo-data:/data
+    restart: "no"
+
   tempo:
-    build: ./backend
+    <<: *tempo
+    user: "${TEMPO_UID:-10001}:${TEMPO_GID:-10001}"
     ports:
       - "8081:8081"
     volumes:
-      - /mnt/data/music/Tempo:/music:ro
+      - type: bind
+        source: ${TEMPO_MUSIC_DIR:?Set TEMPO_MUSIC_DIR to your music folder, see .env.example}
+        target: /music
+        read_only: true
       - tempo-data:/data
-    environment:
-      - MUSIC_DIR=/music
-      - DB_PATH=/data/tempo.db
+    depends_on:
+      tempo-init:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:
