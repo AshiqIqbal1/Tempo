@@ -25,12 +25,14 @@ void main() {
     expect(tracked('pubspec.lock'), isTrue);
   });
 
-  test('stray duplicate images and the text-file thumb.jpg are not tracked',
-      () {
-    for (final path in ['art.jpg', 'test.jpg', 'thumb.jpg']) {
-      expect(tracked(path), isFalse, reason: '$path should be removed');
-    }
-  });
+  test(
+    'stray duplicate images and the text-file thumb.jpg are not tracked',
+    () {
+      for (final path in ['art.jpg', 'test.jpg', 'thumb.jpg']) {
+        expect(tracked(path), isFalse, reason: '$path should be removed');
+      }
+    },
+  );
 
   test('the launcher icon source assets/icon.png is tracked', () {
     expect(tracked('assets/icon.png'), isTrue);
