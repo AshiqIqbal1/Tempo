@@ -1,9 +1,11 @@
 package transcode
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -23,15 +25,28 @@ type sourceInfo struct {
 
 const probeTimeout = 15 * time.Second
 
-// probe runs ffprobe on the source. Results are cached per path, size and
-// modification time, so repeat plays skip the subprocess. A lossy stream that
-// declares no bitrate (Opus and often Vorbis in Ogg) is measured from its
-// audio packets alone, because the file size also counts cover art and tags.
+// sampleSeconds bounds how much audio is read to measure a bitrate.
+const sampleSeconds = 120
+
+// probe runs ffprobe on the source. Results, failures included, are cached per
+// path, size and modification time, so repeat plays skip the subprocess. A
+// lossy stream that declares no bitrate (Opus and often Vorbis in Ogg) is
+// measured from the audio packets of its first sampleSeconds, because the
+// file size also counts cover art and tags.
 func (m *Manager) probe(ctx context.Context, path string, st os.FileInfo) (sourceInfo, error) {
 	pk := probeKey{path: path, size: st.Size(), mtime: st.ModTime().UnixNano()}
-	if info, ok := m.probes.get(pk); ok {
-		return info, nil
+	if r, ok := m.probes.get(pk); ok {
+		return r.info, r.err
 	}
+	info, err := m.runProbe(ctx, path)
+	if ctx.Err() == nil {
+		info.Size = st.Size()
+		m.probes.put(pk, probeResult{info, err})
+	}
+	return info, err
+}
+
+func (m *Manager) runProbe(ctx context.Context, path string) (sourceInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, m.cfg.FFprobePath,
@@ -47,37 +62,55 @@ func (m *Manager) probe(ctx context.Context, path string, st os.FileInfo) (sourc
 	if err != nil {
 		return sourceInfo{}, err
 	}
-	if info.Bitrate <= 0 && info.Duration > 0 && info.Codec != "" && !isLossless(info.Codec) {
-		n, err := m.audioBytes(ctx, path)
+	if info.Bitrate <= 0 && info.Codec != "" && !isLossless(info.Codec) {
+		info.Bitrate, err = m.audioBitrate(ctx, path)
 		if err != nil {
 			return sourceInfo{}, err
 		}
-		info.Bitrate = int64(float64(n) * 8 / info.Duration)
 	}
-	info.Size = st.Size()
-	m.probes.put(pk, info)
 	return info, nil
 }
 
-// audioBytes sums the packet sizes of the first audio stream.
-func (m *Manager) audioBytes(ctx context.Context, path string) (int64, error) {
+// audioBitrate measures the first audio stream from the sizes and durations
+// of its packets in the first sampleSeconds. It returns 0 when the packets
+// carry no durations.
+func (m *Manager) audioBitrate(ctx context.Context, path string) (int64, error) {
 	cmd := exec.CommandContext(ctx, m.cfg.FFprobePath,
 		"-v", "error", "-select_streams", "a:0",
-		"-show_entries", "packet=size", "-of", "csv=p=0", "file:"+path)
+		"-read_intervals", "%+"+strconv.Itoa(sampleSeconds),
+		"-show_entries", "packet=size,duration_time", "-of", "default=nw=1", "file:"+path)
 	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
+	var stderr tailBuffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return 0, fmt.Errorf("ffprobe packets: %w%s", err, stderrOf(err))
+		return 0, err
 	}
-	var total int64
-	for _, f := range strings.Fields(string(out)) {
-		n, err := strconv.ParseInt(f, 10, 64)
-		if err != nil {
-			return 0, fmt.Errorf("parsing ffprobe packet size %q: %w", f, err)
+	if err := cmd.Start(); err != nil {
+		return 0, fmt.Errorf("ffprobe packets: %w", err)
+	}
+	var bytes int64
+	var seconds float64
+	sc := bufio.NewScanner(stdout)
+	for sc.Scan() {
+		k, v, _ := strings.Cut(sc.Text(), "=")
+		switch k {
+		case "size":
+			n, _ := strconv.ParseInt(v, 10, 64)
+			bytes += n
+		case "duration_time":
+			d, _ := strconv.ParseFloat(v, 64)
+			seconds += d
 		}
-		total += n
 	}
-	return total, nil
+	_, _ = io.Copy(io.Discard, stdout)
+	if err := cmd.Wait(); err != nil {
+		return 0, fmt.Errorf("ffprobe packets: %w: %s", err, stderr.String())
+	}
+	if seconds <= 0 {
+		return 0, nil
+	}
+	return int64(float64(bytes) * 8 / seconds), nil
 }
 
 func parseProbe(out []byte) (sourceInfo, error) {
@@ -118,29 +151,34 @@ type probeKey struct {
 	mtime int64
 }
 
+type probeResult struct {
+	info sourceInfo
+	err  error
+}
+
 // probeCache is a small bounded map; it is reset when full, which keeps the
 // memory use flat on large libraries at the cost of an occasional re-probe.
 type probeCache struct {
 	mu sync.Mutex
-	m  map[probeKey]sourceInfo
+	m  map[probeKey]probeResult
 }
 
 const maxProbes = 4096
 
-func (c *probeCache) get(k probeKey) (sourceInfo, bool) {
+func (c *probeCache) get(k probeKey) (probeResult, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	info, ok := c.m[k]
-	return info, ok
+	r, ok := c.m[k]
+	return r, ok
 }
 
-func (c *probeCache) put(k probeKey, info sourceInfo) {
+func (c *probeCache) put(k probeKey, r probeResult) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.m == nil || len(c.m) >= maxProbes {
-		c.m = make(map[probeKey]sourceInfo)
+		c.m = make(map[probeKey]probeResult)
 	}
-	c.m[k] = info
+	c.m[k] = r
 }
 
 // tail returns the last n bytes of b.

@@ -220,7 +220,7 @@ func TestCoverArtDoesNotInflateLossyBitrate(t *testing.T) {
 	lib := &library{}
 	spec := defaultFakeSpec()
 	spec.Probe = `{"streams":[{"codec_name":"opus","channels":2}],"format":{"duration":"240.0","bit_rate":"110000"}}`
-	spec.Packets = strings.Repeat("240\n", 12000)
+	spec.Packets = []fakePackets{{Count: 12000, Seconds: 0.02, Size: 240}}
 	src, original := writeSource(t, t.TempDir(), "song.opus", spec)
 	lib.add(3, src)
 	srv := newTestServer(t, m, lib)
@@ -235,6 +235,74 @@ func TestCoverArtDoesNotInflateLossyBitrate(t *testing.T) {
 	resp, _ = mustFetch(t, streamURL(srv, 3, "low"), nil)
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Transcode-Cache") != "MISS" {
 		t.Fatalf("low: status %d cache %q", resp.StatusCode, resp.Header.Get("X-Transcode-Cache"))
+	}
+}
+
+// Edge case: the bitrate of a long file is measured from its first two
+// minutes only, so a 20-hour audiobook is not scanned in full before playback.
+// This file is exactly 96 kbps (240 bytes per 20 ms) for its first 120 s and
+// 320 kbps for the rest, so a full scan would measure about 319 kbps and
+// transcode it at medium, while the bounded sample serves the original.
+func TestLossyBitrateIsMeasuredFromABoundedSample(t *testing.T) {
+	m := newTestManager(t, nil)
+	lib := &library{}
+	spec := defaultFakeSpec()
+	spec.Probe = `{"streams":[{"codec_name":"opus","channels":2}],"format":{"duration":"72000.0"}}`
+	spec.Packets = []fakePackets{
+		{Count: 6000, Seconds: 0.02, Size: 240},
+		{Count: 3594000, Seconds: 0.02, Size: 800},
+	}
+	src, original := writeSource(t, t.TempDir(), "audiobook.opus", spec)
+	lib.add(1, src)
+	srv := newTestServer(t, m, lib)
+
+	resp, body := mustFetch(t, streamURL(srv, 1, "medium"), nil)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(body, original) || resp.Header.Get("X-Transcode-Cache") != "" {
+		t.Fatalf("medium: status %d cache %q original %v", resp.StatusCode, resp.Header.Get("X-Transcode-Cache"), bytes.Equal(body, original))
+	}
+	if n := runCount(src); n != 0 {
+		t.Fatalf("ffmpeg ran %d times", n)
+	}
+}
+
+// Edge case: when measuring a lossy file fails, the original is served and
+// the failure is remembered for that version of the file, so later plays do
+// not run ffprobe again.
+func TestFailedBitrateProbeIsCached(t *testing.T) {
+	m := newTestManager(t, nil)
+	lib := &library{}
+	spec := defaultFakeSpec()
+	spec.Probe = `{"streams":[{"codec_name":"vorbis","channels":2}],"format":{"duration":"240.0"}}`
+	spec.ProbeFail = true
+	src, original := writeSource(t, t.TempDir(), "song.ogg", spec)
+	lib.add(1, src)
+	srv := newTestServer(t, m, lib)
+
+	for i := range 3 {
+		resp, body := mustFetch(t, streamURL(srv, 1, "medium"), nil)
+		if resp.StatusCode != http.StatusOK || !bytes.Equal(body, original) {
+			t.Fatalf("play %d: status %d, original %v", i, resp.StatusCode, bytes.Equal(body, original))
+		}
+	}
+	probes := func() int {
+		raw, _ := os.ReadFile(src + ".probes")
+		return len(strings.Split(strings.TrimSpace(string(raw)), "\n"))
+	}
+	if n := probes(); n != 2 {
+		t.Fatalf("ffprobe ran %d times over three plays, want 2 (stream info and packets, once)", n)
+	}
+	if n := runCount(src); n != 0 {
+		t.Fatalf("ffmpeg ran %d times", n)
+	}
+
+	// A new version of the file is probed again.
+	future := time.Now().Add(time.Hour)
+	if err := os.Chtimes(src, future, future); err != nil {
+		t.Fatal(err)
+	}
+	mustFetch(t, streamURL(srv, 1, "medium"), nil)
+	if n := probes(); n != 4 {
+		t.Fatalf("ffprobe ran %d times after the file changed, want 4", n)
 	}
 }
 

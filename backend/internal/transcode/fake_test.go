@@ -1,6 +1,7 @@
 package transcode
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -37,8 +38,10 @@ func TestMain(m *testing.M) {
 type fakeSpec struct {
 	// Probe is the raw ffprobe JSON to print. Empty means a 10 s stereo FLAC.
 	Probe string `json:"probe,omitempty"`
-	// Packets is what ffprobe prints when asked for audio packet sizes.
-	Packets string `json:"packets,omitempty"`
+	// Packets are the audio packets ffprobe lists, in order. ProbeFail makes
+	// that listing fail.
+	Packets   []fakePackets `json:"packets,omitempty"`
+	ProbeFail bool          `json:"probe_fail,omitempty"`
 	// Bytes is the total transcoded output size.
 	Bytes int `json:"bytes"`
 	// Chunk is the write size; DelayMS sleeps between chunks.
@@ -49,6 +52,13 @@ type fakeSpec struct {
 	// Gate makes the fake wait, after GateAfter bytes, until this file exists.
 	Gate      string `json:"gate,omitempty"`
 	GateAfter int    `json:"gate_after"`
+}
+
+// fakePackets is a run of Count audio packets of the same size and duration.
+type fakePackets struct {
+	Count   int     `json:"count"`
+	Seconds float64 `json:"seconds"`
+	Size    int     `json:"size"`
 }
 
 func defaultFakeSpec() fakeSpec {
@@ -98,9 +108,11 @@ func fakeMain(args []string) int {
 			return 2
 		}
 	}
-	if probe && containsArg(args, "packet=size") {
-		fmt.Print(spec.Packets)
-		return 0
+	if probe {
+		appendLine(path+".probes", strings.Join(args, " "))
+	}
+	if probe && containsArg(args, "packet=size,duration_time") {
+		return fakePacketProbe(args, spec)
 	}
 	if probe {
 		if spec.Probe == "" {
@@ -170,4 +182,39 @@ func appendLine(path, line string) {
 	}
 	defer f.Close()
 	_, _ = f.WriteString(line + "\n")
+}
+
+// fakePacketProbe prints packets as "ffprobe -of default=nw=1" does, honoring
+// "-read_intervals %+N" by stopping at the first packet that starts at or
+// after N seconds.
+func fakePacketProbe(args []string, spec fakeSpec) int {
+	if spec.ProbeFail {
+		fmt.Fprintln(os.Stderr, "fake: simulated ffprobe failure")
+		return 1
+	}
+	limit := -1.0
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-read_intervals" {
+			v, ok := strings.CutPrefix(args[i+1], "%+")
+			n, err := strconv.ParseFloat(v, 64)
+			if !ok || err != nil {
+				fmt.Fprintf(os.Stderr, "fake: unsupported interval %q\n", args[i+1])
+				return 2
+			}
+			limit = n
+		}
+	}
+	w := bufio.NewWriter(os.Stdout)
+	defer w.Flush()
+	pts := 0.0
+	for _, run := range spec.Packets {
+		for range run.Count {
+			if limit >= 0 && pts >= limit {
+				return 0
+			}
+			fmt.Fprintf(w, "duration_time=%f\nsize=%d\n", run.Seconds, run.Size)
+			pts += run.Seconds
+		}
+	}
+	return 0
 }
