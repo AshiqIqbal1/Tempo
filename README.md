@@ -166,10 +166,10 @@ frontend/lib/src/
 ├── api/                       # HTTP client, errors, server URL checks
 ├── audio/handler.dart         # playback engine
 ├── data/                      # repositories and data providers
-├── models/                    # track, playlist
+├── models/                    # track, playlist, artist, album
 ├── views/                     # library, search, playlists, settings
 ├── widgets/                   # players, equalizer, queue
-└── services/                  # providers
+└── services/                  # audio handler and server address providers
 ```
 
 ## API
