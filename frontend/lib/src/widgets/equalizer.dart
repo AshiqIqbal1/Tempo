@@ -121,11 +121,14 @@ class _EqualizerSheetState extends ConsumerState<EqualizerSheet> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Equalizer',
-                  style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700)),
+              const Text(
+                'Equalizer',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
               Switch(
                 value: _enabled,
                 activeTrackColor: Colors.greenAccent,
@@ -151,8 +154,10 @@ class _EqualizerSheetState extends ConsumerState<EqualizerSheet> {
                 return GestureDetector(
                   onTap: () => _selectPreset(name),
                   child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
                     decoration: BoxDecoration(
                       color: active
                           ? Colors.greenAccent.withValues(alpha: 0.2)
@@ -179,8 +184,9 @@ class _EqualizerSheetState extends ConsumerState<EqualizerSheet> {
           // bands
           if (!_ready)
             const SizedBox(
-                height: 200,
-                child: Center(child: CircularProgressIndicator()))
+              height: 200,
+              child: Center(child: CircularProgressIndicator()),
+            )
           else
             SizedBox(
               height: 220,
@@ -252,8 +258,7 @@ class _BandSlider extends StatelessWidget {
             child: SliderTheme(
               data: SliderTheme.of(context).copyWith(
                 trackHeight: 3,
-                thumbShape:
-                    const RoundSliderThumbShape(enabledThumbRadius: 6),
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
                 activeTrackColor: enabled
                     ? Colors.greenAccent
                     : Colors.white.withValues(alpha: 0.3),

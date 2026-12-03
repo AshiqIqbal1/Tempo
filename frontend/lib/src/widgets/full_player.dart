@@ -28,7 +28,8 @@ class FullPlayer extends ConsumerWidget {
 
         return ClipRRect(
           borderRadius: BorderRadius.vertical(
-              top: Radius.circular(isLandscape ? 0 : 12)),
+            top: Radius.circular(isLandscape ? 0 : 12),
+          ),
           child: SizedBox(
             height: sheetHeight,
             child: Stack(
@@ -70,17 +71,18 @@ class FullPlayer extends ConsumerWidget {
                 SafeArea(
                   child: OrientationBuilder(
                     builder: (context, orientation) {
-                      final isLandscape =
-                          orientation == Orientation.landscape;
+                      final isLandscape = orientation == Orientation.landscape;
                       return isLandscape
                           ? _LandscapeContent(
                               handler: handler,
                               item: item,
-                              artUrl: artUrl)
+                              artUrl: artUrl,
+                            )
                           : _PortraitContent(
                               handler: handler,
                               item: item,
-                              artUrl: artUrl);
+                              artUrl: artUrl,
+                            );
                     },
                   ),
                 ),
@@ -123,26 +125,31 @@ class _WaveformTimeline extends StatelessWidget {
             GestureDetector(
               onTapDown: (details) {
                 final box = context.findRenderObject() as RenderBox;
-                final pct =
-                    (details.localPosition.dx / box.size.width).clamp(0.0, 1.0);
-                handler
-                    .seek(Duration(
-                        milliseconds:
-                            (pct * duration.inMilliseconds).toInt()));
+                final pct = (details.localPosition.dx / box.size.width).clamp(
+                  0.0,
+                  1.0,
+                );
+                handler.seek(
+                  Duration(
+                    milliseconds: (pct * duration.inMilliseconds).toInt(),
+                  ),
+                );
               },
               onHorizontalDragUpdate: (details) {
                 final box = context.findRenderObject() as RenderBox;
                 final local = box.globalToLocal(details.globalPosition);
                 final pct = (local.dx / box.size.width).clamp(0.0, 1.0);
-                handler.seek(Duration(
-                    milliseconds: (pct * duration.inMilliseconds).toInt()));
+                handler.seek(
+                  Duration(
+                    milliseconds: (pct * duration.inMilliseconds).toInt(),
+                  ),
+                );
               },
               child: SizedBox(
                 height: 48,
                 width: double.infinity,
                 child: CustomPaint(
-                  painter:
-                      _WaveformPainter(progress: progress.clamp(0.0, 1.0)),
+                  painter: _WaveformPainter(progress: progress.clamp(0.0, 1.0)),
                 ),
               ),
             ),
@@ -150,16 +157,22 @@ class _WaveformTimeline extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(_fmt(position),
-                    style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.5),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600)),
-                Text('-${_fmt(remaining)}',
-                    style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.5),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600)),
+                Text(
+                  _fmt(position),
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.5),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  '-${_fmt(remaining)}',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.5),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ],
             ),
           ],
@@ -174,8 +187,10 @@ class _WaveformPainter extends CustomPainter {
   _WaveformPainter({required this.progress});
 
   static final _rng = Random(42);
-  static final _heights =
-      List.generate(60, (_) => 0.15 + _rng.nextDouble() * 0.85);
+  static final _heights = List.generate(
+    60,
+    (_) => 0.15 + _rng.nextDouble() * 0.85,
+  );
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -189,7 +204,9 @@ class _WaveformPainter extends CustomPainter {
       final filled = i / _heights.length <= progress;
       canvas.drawRRect(
         RRect.fromRectAndRadius(
-            Rect.fromLTWH(x, y, w, h), const Radius.circular(2)),
+          Rect.fromLTWH(x, y, w, h),
+          const Radius.circular(2),
+        ),
         Paint()
           ..color = filled
               ? Colors.white.withValues(alpha: 0.9)
@@ -222,10 +239,12 @@ class _PlaybackControls extends StatelessWidget {
                 final on = snap.data ?? false;
                 return IconButton(
                   onPressed: () => handler.toggleShuffle(),
-                  icon: Icon(Icons.shuffle,
-                      color: on
-                          ? Colors.greenAccent
-                          : Colors.white.withValues(alpha: 0.5)),
+                  icon: Icon(
+                    Icons.shuffle,
+                    color: on
+                        ? Colors.greenAccent
+                        : Colors.white.withValues(alpha: 0.5),
+                  ),
                   iconSize: 22,
                 );
               },
@@ -302,16 +321,21 @@ class _VolumeSlider extends StatelessWidget {
         final volume = snapshot.data ?? 1.0;
         return Row(
           children: [
-            Icon(Icons.volume_down,
-                color: Colors.white.withValues(alpha: 0.5), size: 18),
+            Icon(
+              Icons.volume_down,
+              color: Colors.white.withValues(alpha: 0.5),
+              size: 18,
+            ),
             Expanded(
               child: SliderTheme(
                 data: SliderTheme.of(context).copyWith(
                   trackHeight: 2,
-                  thumbShape:
-                      const RoundSliderThumbShape(enabledThumbRadius: 5),
-                  overlayShape:
-                      const RoundSliderOverlayShape(overlayRadius: 12),
+                  thumbShape: const RoundSliderThumbShape(
+                    enabledThumbRadius: 5,
+                  ),
+                  overlayShape: const RoundSliderOverlayShape(
+                    overlayRadius: 12,
+                  ),
                   activeTrackColor: Colors.white.withValues(alpha: 0.8),
                   inactiveTrackColor: Colors.white.withValues(alpha: 0.2),
                   thumbColor: Colors.white,
@@ -322,8 +346,11 @@ class _VolumeSlider extends StatelessWidget {
                 ),
               ),
             ),
-            Icon(Icons.volume_up,
-                color: Colors.white.withValues(alpha: 0.5), size: 18),
+            Icon(
+              Icons.volume_up,
+              color: Colors.white.withValues(alpha: 0.5),
+              size: 18,
+            ),
           ],
         );
       },
@@ -337,8 +364,11 @@ Widget _artWidget(String? artUrl) {
     child: artUrl == null
         ? Container(
             color: Colors.white.withValues(alpha: 0.05),
-            child:
-                const Icon(Icons.music_note, size: 80, color: Colors.white24),
+            child: const Icon(
+              Icons.music_note,
+              size: 80,
+              color: Colors.white24,
+            ),
           )
         : CachedNetworkImage(
             imageUrl: artUrl,
@@ -347,8 +377,11 @@ Widget _artWidget(String? artUrl) {
                 Container(color: Colors.white.withValues(alpha: 0.05)),
             errorWidget: (_, _, _) => Container(
               color: Colors.white.withValues(alpha: 0.05),
-              child: const Icon(Icons.music_note,
-                  size: 80, color: Colors.white24),
+              child: const Icon(
+                Icons.music_note,
+                size: 80,
+                color: Colors.white24,
+              ),
             ),
           ),
   );
@@ -387,8 +420,11 @@ class _PortraitContent extends StatelessWidget {
   final TempoAudioHandler handler;
   final MediaItem? item;
   final String? artUrl;
-  const _PortraitContent(
-      {required this.handler, required this.item, required this.artUrl});
+  const _PortraitContent({
+    required this.handler,
+    required this.item,
+    required this.artUrl,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -432,8 +468,10 @@ class _PortraitContent extends StatelessWidget {
           const Spacer(),
           Center(
             child: IconButton(
-              icon: Icon(Icons.queue_music,
-                  color: Colors.white.withValues(alpha: 0.5)),
+              icon: Icon(
+                Icons.queue_music,
+                color: Colors.white.withValues(alpha: 0.5),
+              ),
               onPressed: () => showModalBottomSheet(
                 context: context,
                 backgroundColor: Colors.transparent,
@@ -453,8 +491,11 @@ class _LandscapeContent extends StatelessWidget {
   final TempoAudioHandler handler;
   final MediaItem? item;
   final String? artUrl;
-  const _LandscapeContent(
-      {required this.handler, required this.item, required this.artUrl});
+  const _LandscapeContent({
+    required this.handler,
+    required this.item,
+    required this.artUrl,
+  });
 
   @override
   Widget build(BuildContext context) {

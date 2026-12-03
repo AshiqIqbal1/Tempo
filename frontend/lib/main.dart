@@ -16,12 +16,14 @@ late TempoAudioHandler _audioHandler;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    statusBarIconBrightness: Brightness.light,
-    systemNavigationBarColor: Color(0xFF0A0A0A),
-    systemNavigationBarIconBrightness: Brightness.light,
-  ));
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.light,
+      systemNavigationBarColor: Color(0xFF0A0A0A),
+      systemNavigationBarIconBrightness: Brightness.light,
+    ),
+  );
 
   _audioHandler = await AudioService.init(
     builder: () => TempoAudioHandler(),
@@ -34,9 +36,7 @@ Future<void> main() async {
 
   runApp(
     ProviderScope(
-      overrides: [
-        audioHandlerProvider.overrideWithValue(_audioHandler),
-      ],
+      overrides: [audioHandlerProvider.overrideWithValue(_audioHandler)],
       child: const TempoApp(),
     ),
   );
@@ -52,9 +52,7 @@ class TempoApp extends StatelessWidget {
       theme: ThemeData(
         brightness: Brightness.dark,
         scaffoldBackgroundColor: const Color(0xFF0A0A0A),
-        textTheme: GoogleFonts.poppinsTextTheme(
-          ThemeData.dark().textTheme,
-        ),
+        textTheme: GoogleFonts.poppinsTextTheme(ThemeData.dark().textTheme),
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xFF1DB954),
           brightness: Brightness.dark,
@@ -66,8 +64,7 @@ class TempoApp extends StatelessWidget {
         snackBarTheme: SnackBarThemeData(
           backgroundColor: const Color(0xFF2A2A2A),
           contentTextStyle: const TextStyle(color: Colors.white),
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           behavior: SnackBarBehavior.floating,
         ),
       ),
@@ -92,16 +89,20 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _getPage(int index) {
     return _pageCache.putIfAbsent(index, () {
       switch (index) {
-        case 0: return const Library();
-        case 1: return const SearchView();
-        case 2: return Navigator(
-          key: _navigatorKey,
-          onGenerateRoute: (_) => MaterialPageRoute(
-            builder: (_) => const PlaylistsView(),
-          ),
-        );
-        case 3: return const SettingsView();
-        default: return const SizedBox.shrink();
+        case 0:
+          return const Library();
+        case 1:
+          return const SearchView();
+        case 2:
+          return Navigator(
+            key: _navigatorKey,
+            onGenerateRoute: (_) =>
+                MaterialPageRoute(builder: (_) => const PlaylistsView()),
+          );
+        case 3:
+          return const SettingsView();
+        default:
+          return const SizedBox.shrink();
       }
     });
   }
@@ -115,8 +116,11 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,
-        children: List.generate(4, (i) =>
-          _pageCache.containsKey(i) ? _pageCache[i]! : const SizedBox.shrink(),
+        children: List.generate(
+          4,
+          (i) => _pageCache.containsKey(i)
+              ? _pageCache[i]!
+              : const SizedBox.shrink(),
         ),
       ),
       bottomNavigationBar: Column(
@@ -125,39 +129,37 @@ class _HomeScreenState extends State<HomeScreen> {
           const MiniPlayer(),
           Theme(
             data: Theme.of(context).copyWith(
-              navigationBarTheme: const NavigationBarThemeData(
-                elevation: 0,
-              ),
+              navigationBarTheme: const NavigationBarThemeData(elevation: 0),
             ),
             child: NavigationBar(
-            backgroundColor: const Color(0xFF0A0A0A),
-            indicatorColor: Colors.white.withValues(alpha: 0.1),
-            selectedIndex: _currentIndex,
-            onDestinationSelected: (i) => setState(() => _currentIndex = i),
-            height: 60,
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.library_music_outlined),
-                selectedIcon: Icon(Icons.library_music),
-                label: 'Library',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.search_outlined),
-                selectedIcon: Icon(Icons.search),
-                label: 'Search',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.queue_music_outlined),
-                selectedIcon: Icon(Icons.queue_music),
-                label: 'Playlists',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.settings_outlined),
-                selectedIcon: Icon(Icons.settings),
-                label: 'Settings',
-              ),
-            ],
-          ),
+              backgroundColor: const Color(0xFF0A0A0A),
+              indicatorColor: Colors.white.withValues(alpha: 0.1),
+              selectedIndex: _currentIndex,
+              onDestinationSelected: (i) => setState(() => _currentIndex = i),
+              height: 60,
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.library_music_outlined),
+                  selectedIcon: Icon(Icons.library_music),
+                  label: 'Library',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.search_outlined),
+                  selectedIcon: Icon(Icons.search),
+                  label: 'Search',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.queue_music_outlined),
+                  selectedIcon: Icon(Icons.queue_music),
+                  label: 'Playlists',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.settings_outlined),
+                  selectedIcon: Icon(Icons.settings),
+                  label: 'Settings',
+                ),
+              ],
+            ),
           ),
         ],
       ),

@@ -65,8 +65,11 @@ class MiniPlayer extends ConsumerWidget {
                                 memCacheHeight: 192,
                                 errorWidget: (_, _, _) => const ColoredBox(
                                   color: Colors.white12,
-                                  child: Icon(Icons.music_note,
-                                      color: Colors.white54, size: 24),
+                                  child: Icon(
+                                    Icons.music_note,
+                                    color: Colors.white54,
+                                    size: 24,
+                                  ),
                                 ),
                               ),
                             ),
@@ -93,8 +96,7 @@ class MiniPlayer extends ConsumerWidget {
                                   item.artist ?? '',
                                   maxLines: 1,
                                   style: TextStyle(
-                                    color:
-                                        Colors.white.withValues(alpha: 0.6),
+                                    color: Colors.white.withValues(alpha: 0.6),
                                     fontSize: 12,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -156,18 +158,19 @@ class MiniPlayer extends ConsumerWidget {
                                 handler.player.duration ?? Duration.zero;
                             final progress = duration.inMilliseconds > 0
                                 ? position.inMilliseconds /
-                                    duration.inMilliseconds
+                                      duration.inMilliseconds
                                 : 0.0;
                             return ClipRRect(
                               borderRadius: BorderRadius.circular(1),
                               child: LinearProgressIndicator(
                                 value: progress.clamp(0.0, 1.0),
                                 minHeight: 2,
-                                backgroundColor:
-                                    Colors.white.withValues(alpha: 0.1),
-                                valueColor:
-                                    const AlwaysStoppedAnimation<Color>(
-                                        Colors.white),
+                                backgroundColor: Colors.white.withValues(
+                                  alpha: 0.1,
+                                ),
+                                valueColor: const AlwaysStoppedAnimation<Color>(
+                                  Colors.white,
+                                ),
                               ),
                             );
                           },
