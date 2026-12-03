@@ -212,6 +212,52 @@ void main() {
       expect(seen.map((u) => u.host).toSet(), {'192.168.1.10'});
     });
 
+    test('an https to http downgrade is reported, not saved', () async {
+      final seen = <Uri>[];
+      final probe = ServerProbe(
+        MockClient((req) async {
+          seen.add(req.url);
+          if (req.url.scheme == 'https') {
+            return redirect('http://music.example.com${req.url.path}');
+          }
+          return http.Response('{"status":"ok"}', 200);
+        }),
+      );
+      final typed = Uri.parse('https://music.example.com');
+      final result = await probe.check(typed);
+      expect(result, isA<ServerRedirected>());
+      expect(
+        result.describe(typed),
+        'The server at https://music.example.com redirects to '
+        'http://music.example.com. Enter that address instead.',
+      );
+      expect(seen.map((u) => u.scheme).toSet(), {'https'});
+    });
+
+    test(
+      'an http to https redirect that also changes the port is reported',
+      () async {
+        final seen = <Uri>[];
+        final probe = ServerProbe(
+          MockClient((req) async {
+            seen.add(req.url);
+            if (req.url.scheme == 'http') {
+              return redirect('https://music.example.com${req.url.path}');
+            }
+            return http.Response('{"status":"ok"}', 200);
+          }),
+        );
+        final typed = Uri.parse('http://music.example.com:8081');
+        final result = await probe.check(typed);
+        expect(result, isA<ServerRedirected>());
+        expect(
+          (result as ServerRedirected).to,
+          Uri.parse('https://music.example.com'),
+        );
+        expect(seen, hasLength(1));
+      },
+    );
+
     Future<HttpServer> serve(void Function(HttpRequest request) handle) async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
@@ -220,9 +266,11 @@ void main() {
     }
 
     test(
-      'a real server moving to another port is saved at that port',
+      'a real server moving to another port is reported, not followed',
       () async {
+        var targetRequests = 0;
         final target = await serve((request) {
+          targetRequests++;
           request.response.write('{"status":"ok"}');
           request.response.close();
         });
@@ -241,11 +289,12 @@ void main() {
         final result = await ServerProbe(
           client,
         ).check(Uri.parse('http://127.0.0.1:${origin.port}'));
-        expect(result, isA<ServerReachable>());
+        expect(result, isA<ServerRedirected>());
         expect(
-          (result as ServerReachable).url,
+          (result as ServerRedirected).to,
           Uri.parse('http://127.0.0.1:${target.port}'),
         );
+        expect(targetRequests, 0);
       },
     );
 

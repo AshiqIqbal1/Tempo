@@ -16,8 +16,8 @@ sealed class ServerCheckResult {
 final class ServerReachable extends ServerCheckResult {
   const ServerReachable(this.url);
 
-  /// The address to save: the one checked, or the https or port it
-  /// redirects to on the same host.
+  /// The address to save: the one checked, or the same address over https
+  /// when it redirects there.
   final Uri url;
 
   @override
@@ -65,9 +65,9 @@ final class ServerNotTempo extends ServerCheckResult {
 /// answers with a JSON list, or JSON `null` when it has none. The whole
 /// check, fallback included, is capped at [timeout].
 ///
-/// Redirects are not followed. A redirect to https or another port on the
-/// same host is checked once and that address is saved instead; a redirect
-/// to another host is reported so the user can enter it.
+/// Redirects are not followed. A redirect from http to the same address
+/// over https is checked and that address is saved instead; any other
+/// redirect is reported so the user can enter it.
 class ServerProbe {
   ServerProbe(this._http, {this.timeout = defaultTimeout});
 
@@ -78,10 +78,9 @@ class ServerProbe {
 
   Future<ServerCheckResult> check(Uri baseUrl) => _check(
     baseUrl,
-    upgrade: true,
   ).timeout(timeout, onTimeout: () => const ServerUnreachable());
 
-  Future<ServerCheckResult> _check(Uri baseUrl, {required bool upgrade}) async {
+  Future<ServerCheckResult> _check(Uri baseUrl) async {
     final api = ApiClient(
       httpClient: _http,
       baseUrl: baseUrl,
@@ -97,7 +96,7 @@ class ServerProbe {
       // Not JSON, so another service; fall back to the check below.
     } on HttpStatusException catch (e) {
       if (_movedTo(baseUrl, '/health', e.location) case final to?) {
-        return _moved(baseUrl, to, upgrade: upgrade);
+        return _moved(baseUrl, to);
       }
     } on ApiException {
       return const ServerUnreachable();
@@ -111,7 +110,7 @@ class ServerProbe {
       return const ServerNotTempo();
     } on HttpStatusException catch (e) {
       if (_movedTo(baseUrl, '/playlists', e.location) case final to?) {
-        return _moved(baseUrl, to, upgrade: upgrade);
+        return _moved(baseUrl, to);
       }
       return ServerNotTempo(e.statusCode);
     } on ApiException {
@@ -119,13 +118,9 @@ class ServerProbe {
     }
   }
 
-  Future<ServerCheckResult> _moved(
-    Uri from,
-    Uri to, {
-    required bool upgrade,
-  }) async {
-    if (upgrade && to.host == from.host && to.path == from.path) {
-      return _check(to, upgrade: false);
+  Future<ServerCheckResult> _moved(Uri from, Uri to) async {
+    if (to.isScheme('https') && to.replace(scheme: 'http') == from) {
+      return _check(to);
     }
     return ServerRedirected(from, to);
   }
