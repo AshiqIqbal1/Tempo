@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -80,17 +81,21 @@ func runs(t *testing.T, log string) []string {
 }
 
 // newFakeTranscoder returns an enabled transcoder that runs the fakes.
-func newFakeTranscoder(t *testing.T, ft fakeTools) (*transcode.Manager, string) {
+func newFakeTranscoder(t *testing.T, ft fakeTools, mods ...func(*transcode.Config)) (*transcode.Manager, string) {
 	t.Helper()
 	cacheDir := filepath.Join(t.TempDir(), "cache")
-	tc, err := transcode.New(transcode.Config{
+	cfg := transcode.Config{
 		CacheDir:      cacheDir,
 		MaxCacheBytes: 1 << 30,
 		MaxConcurrent: 2,
 		QueueTimeout:  5 * time.Second,
 		FFmpegPath:    ft.ffmpeg,
 		FFprobePath:   ft.ffprobe,
-	})
+	}
+	for _, mod := range mods {
+		mod(&cfg)
+	}
+	tc, err := transcode.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,4 +244,103 @@ func TestShutdownStopsRunningTranscodes(t *testing.T) {
 		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 	})
 	waitFor(t, "partial files to be removed", func() bool { return len(partials()) == 0 })
+}
+
+// Criterion: when every transcode slot stays busy, the stream endpoint answers
+// 503 in the API's JSON error envelope with Retry-After, like every other
+// error, instead of a plain-text body.
+func TestQualityBusyIsJSONUnavailable(t *testing.T) {
+	ft := newFakeTools(t, true)
+	tc, _ := newFakeTranscoder(t, ft, func(c *transcode.Config) {
+		c.MaxConcurrent = 1
+		c.QueueTimeout = 300 * time.Millisecond
+	})
+	e := newEnv(t, withTranscoder(tc))
+	first, _ := e.addFLAC("first")
+	second, _ := e.addFLAC("second")
+	srv := httptest.NewServer(e.handler)
+	defer srv.Close()
+
+	resp, err := http.Get(fmt.Sprintf("%s/tracks/%d/stream?quality=medium", srv.URL, first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if _, err := io.ReadFull(resp.Body, make([]byte, len(fakeOpus))); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := e.get(fmt.Sprintf("/tracks/%d/stream?quality=medium", second))
+	assertError(t, rec, http.StatusServiceUnavailable, "unavailable")
+	if rec.Header().Get("Retry-After") == "" {
+		t.Error("503 without Retry-After")
+	}
+}
+
+// Criterion: transcoded streams are not cut off by the server's read and
+// write timeouts. Both a first play (progressive, from the growing temporary
+// file) and a cached play last several times longer than the timeouts here,
+// and the output is larger than loopback socket buffers, so the slow reader
+// really blocks the handler.
+func TestTranscodedStreamsOutliveServerTimeouts(t *testing.T) {
+	const size = 24 << 20
+	ft := newFakeTools(t, false)
+	slow := `#!/bin/sh
+case "$*" in *encoder=libopus*) echo 'Encoder libopus [libopus Opus]:'; exit 0;; esac
+i=0
+while [ $i -lt 24 ]; do head -c 1048576 /dev/zero; sleep 0.03; i=$((i+1)); done
+`
+	if err := os.WriteFile(ft.ffmpeg, []byte(slow), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tc, _ := newFakeTranscoder(t, ft)
+	e := newEnv(t, withTranscoder(tc))
+	id, _ := e.addFLAC("long")
+
+	const timeout = 200 * time.Millisecond
+	srv := NewServer("", e.handler, discardLogger())
+	srv.WriteTimeout = timeout
+	srv.ReadTimeout = timeout
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr, _ := startServer(t, ctx, srv, time.Second)
+	url := fmt.Sprintf("http://%s/tracks/%d/stream?quality=medium", addr, id)
+
+	get := func(label string, progressive bool, pause time.Duration) {
+		t.Helper()
+		begin := time.Now()
+		resp, err := http.Get(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if got := resp.Header.Get("X-Transcode-Cache"); got != label {
+			t.Fatalf("%s: X-Transcode-Cache = %q", label, got)
+		}
+		if got := resp.ContentLength < 0; got != progressive {
+			t.Fatalf("%s: Content-Length %d, progressive %v", label, resp.ContentLength, progressive)
+		}
+		total := 0
+		buf := make([]byte, 256<<10)
+		for {
+			n, err := resp.Body.Read(buf)
+			total += n
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatalf("%s: read %d of %d bytes: %v", label, total, size, err)
+			}
+			time.Sleep(pause)
+		}
+		if took := time.Since(begin); took < 2*timeout {
+			t.Fatalf("%s: took %v, too fast to prove the %v timeouts were lifted", label, took, timeout)
+		}
+		if total != size {
+			t.Fatalf("%s: got %d bytes, want %d", label, total, size)
+		}
+	}
+	get("MISS", true, 0)
+	waitFor(t, "the transcode to be cached", func() bool { return tc.Stats().Jobs == 0 })
+	get("HIT", false, 20*time.Millisecond)
 }

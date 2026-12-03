@@ -86,7 +86,12 @@ func newTestServer(t *testing.T, m *Manager, lib *library) *httptest.Server {
 			http.Error(w, "track not found", http.StatusNotFound)
 			return
 		}
-		if m.Serve(w, r, id, path, preset) {
+		served, err := m.Serve(w, r, id, path, preset)
+		if errors.Is(err, ErrBusy) {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		if served {
 			return
 		}
 		http.ServeFile(w, r, path)

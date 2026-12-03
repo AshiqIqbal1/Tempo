@@ -31,8 +31,11 @@ const (
 	failedTTL = 10 * time.Minute
 )
 
+// ErrBusy is returned by Serve when no transcode slot freed up within the
+// queue timeout. Nothing has been written except the Retry-After header.
+var ErrBusy = errors.New("all transcode slots are busy")
+
 var (
-	errBusy     = errors.New("all transcode slots are busy")
 	errTooLarge = errors.New("transcode would not fit in the cache")
 	errNoSpace  = errors.New("not enough free disk space for the transcode")
 	errClosed   = errors.New("transcoder is shut down")
@@ -254,55 +257,56 @@ func (m *Manager) Close() error {
 }
 
 // Serve answers a stream request for preset p when transcoding applies and
-// reports whether it wrote a response. When it returns false nothing has been
-// written and the caller should serve the original file: for the Original
+// reports whether it wrote a response. When it returns false and no error,
+// nothing has been written and the caller should serve the original file: for the Original
 // preset, a source not worth transcoding (see shouldTranscode), a disabled or
 // failing ffmpeg, or a transcode that cannot fit in the cache or on disk.
 //
 // A cached transcode is served with http.ServeContent (Range, Content-Length,
 // conditional requests). An uncached one streams progressively from the
 // growing temporary file; Range requests other than "bytes=0-" wait for the
-// transcode to finish and are then served from the cache.
-func (m *Manager) Serve(w http.ResponseWriter, r *http.Request, trackID int64, srcPath string, p Preset) bool {
+// transcode to finish and are then served from the cache. When every slot
+// stays busy for the queue timeout it returns ErrBusy.
+func (m *Manager) Serve(w http.ResponseWriter, r *http.Request, trackID int64, srcPath string, p Preset) (bool, error) {
 	if m == nil || p.Bitrate <= 0 {
-		return false
+		return false, nil
 	}
 	st, err := os.Stat(srcPath)
 	if err != nil || !st.Mode().IsRegular() {
-		return false
+		return false, nil
 	}
 	k := key{track: trackID, size: st.Size(), mtime: st.ModTime().UnixNano(), preset: p.Name}
 	if m.serveCached(w, r, k, "HIT") {
-		return true
+		return true, nil
 	}
 	if !m.enabled || m.recentlyFailed(k) {
-		return false
+		return false, nil
 	}
 	info, err := m.probe(r.Context(), srcPath, st)
 	if err != nil {
 		if r.Context().Err() == nil {
 			m.log.Warn("probing source failed, serving original", "track", trackID, "err", err)
 		}
-		return false
+		return false, nil
 	}
 	if !shouldTranscode(info, p) {
-		return false
+		return false, nil
 	}
 	if r.Method == http.MethodHead {
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set(cacheHeader, "MISS")
 		w.WriteHeader(http.StatusOK)
-		return true
+		return true, nil
 	}
 	j, err := m.join(k, srcPath, info, p)
 	if err != nil {
 		if !errors.Is(err, errClosed) {
 			m.log.Info("not transcoding, serving original", "track", trackID, "preset", p.Name, "reason", err)
 		}
-		return false
+		return false, nil
 	}
 	if j == nil { // finished between the cache check and join
-		return m.serveCached(w, r, k, "HIT")
+		return m.serveCached(w, r, k, "HIT"), nil
 	}
 	defer m.leave(j)
 	return m.serveJob(w, r, j)
@@ -332,7 +336,6 @@ func (m *Manager) serveCached(w http.ResponseWriter, r *http.Request, k key, lab
 		return false
 	}
 	defer f.Close()
-	liftDeadlines(w)
 	// The file's modification time records when it was last served, so the
 	// eviction order survives restarts.
 	now := time.Now()
@@ -396,9 +399,24 @@ func (m *Manager) join(k key, src string, info sourceInfo, p Preset) (*job, erro
 	}
 	j.ctx, j.cancel = context.WithCancel(m.ctx)
 	m.jobs[k] = j
+	m.reclaimLocked()
 	m.wg.Add(1)
 	go m.run(j)
 	return j, nil
+}
+
+// reclaimLocked cancels transcodes nobody is listening to when there are more
+// jobs than slots, so a lingering transcode never holds or takes a slot that a
+// listened-to job is waiting for.
+func (m *Manager) reclaimLocked() {
+	if len(m.jobs) <= m.cfg.MaxConcurrent {
+		return
+	}
+	for _, j := range m.jobs {
+		if j.waiters == 0 {
+			j.cancel()
+		}
+	}
 }
 
 // ensureDiskLocked evicts least recently served entries until the volume has
@@ -424,7 +442,8 @@ func (m *Manager) ensureDiskLocked(need int64) error {
 }
 
 // leave detaches a caller. When nobody is left the transcode is cancelled,
-// after the Linger grace period that lets a seeking player reconnect.
+// after the Linger grace period that lets a seeking player reconnect, or at
+// once when another job is waiting for a slot.
 func (m *Manager) leave(j *job) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -434,6 +453,9 @@ func (m *Manager) leave(j *job) {
 	}
 	if m.cfg.Linger <= 0 {
 		j.cancel()
+		return
+	}
+	if m.reclaimLocked(); j.ctx.Err() != nil {
 		return
 	}
 	j.idle = time.AfterFunc(m.cfg.Linger, func() {
@@ -468,9 +490,7 @@ func (m *Manager) removeEntryLocked(e *entry) {
 
 // serveJob waits for the transcode to produce output, then streams it, or
 // for a seek waits for completion and serves the finished file.
-func (m *Manager) serveJob(w http.ResponseWriter, r *http.Request, j *job) bool {
-	// Lifted before waiting: a seek waits for the whole transcode.
-	liftDeadlines(w)
+func (m *Manager) serveJob(w http.ResponseWriter, r *http.Request, j *job) (bool, error) {
 	ctx := r.Context()
 	seek := r.Header.Get("Range") != "" && r.Header.Get("Range") != "bytes=0-"
 	for {
@@ -478,14 +498,13 @@ func (m *Manager) serveJob(w http.ResponseWriter, r *http.Request, j *job) bool 
 		if done {
 			switch {
 			case err == nil:
-				return m.serveCached(w, r, j.key, "MISS")
-			case errors.Is(err, errBusy):
+				return m.serveCached(w, r, j.key, "MISS"), nil
+			case errors.Is(err, ErrBusy):
 				secs := max(1, int(m.cfg.QueueTimeout.Round(time.Second)/time.Second))
 				w.Header().Set("Retry-After", strconv.Itoa(secs))
-				http.Error(w, "transcoder busy, retry shortly", http.StatusServiceUnavailable)
-				return true
+				return false, ErrBusy
 			default:
-				return false // nothing sent yet: the original is still playable
+				return false, nil // nothing sent yet: the original is still playable
 			}
 		}
 		if written > 0 && !seek {
@@ -494,13 +513,13 @@ func (m *Manager) serveJob(w http.ResponseWriter, r *http.Request, j *job) bool 
 		select {
 		case <-changed:
 		case <-ctx.Done():
-			return true
+			return true, nil
 		}
 	}
 
 	f, err := j.open()
 	if err != nil {
-		return false
+		return false, nil
 	}
 	defer f.Close()
 	h := w.Header()
@@ -521,7 +540,7 @@ func (m *Manager) serveJob(w http.ResponseWriter, r *http.Request, j *job) bool 
 				panic(http.ErrAbortHandler)
 			}
 			if _, werr := w.Write(buf[:n]); werr != nil {
-				return true // client went away
+				return true, nil // client went away
 			}
 			off += int64(n)
 		}
@@ -532,25 +551,14 @@ func (m *Manager) serveJob(w http.ResponseWriter, r *http.Request, j *job) bool 
 				// rather than a short track that looks complete.
 				panic(http.ErrAbortHandler)
 			}
-			return true
+			return true, nil
 		}
 		select {
 		case <-changed:
 		case <-ctx.Done():
-			return true
+			return true, nil
 		}
 	}
-}
-
-// liftDeadlines clears the server's read and write deadlines for this
-// response, whatever the caller did. A player reads at playback pace and may
-// pause, and a first play or a seek can wait on ffmpeg, so a short server
-// WriteTimeout must not cut the stream off; an expired read deadline would
-// also cancel the request. Dead peers are still detected by TCP keep-alive.
-func liftDeadlines(w http.ResponseWriter) {
-	rc := http.NewResponseController(w)
-	_ = rc.SetReadDeadline(time.Time{})
-	_ = rc.SetWriteDeadline(time.Time{})
 }
 
 // run waits for a slot, transcodes, and publishes the result.
@@ -564,7 +572,7 @@ func (m *Manager) run(j *job) {
 		case m.sem <- struct{}{}:
 			timer.Stop()
 		case <-timer.C:
-			m.fail(j, errBusy)
+			m.fail(j, ErrBusy)
 			return
 		case <-j.ctx.Done():
 			timer.Stop()
@@ -745,7 +753,7 @@ func (m *Manager) fail(j *job, err error) {
 	j.cancel()
 	switch {
 	case errors.Is(err, context.Canceled):
-	case errors.Is(err, errBusy):
+	case errors.Is(err, ErrBusy):
 		m.log.Warn("transcode slots busy", "track", j.key.track, "limit", m.cfg.MaxConcurrent)
 	default:
 		m.log.Error("transcode failed", "track", j.key.track, "preset", j.key.preset, "err", err)

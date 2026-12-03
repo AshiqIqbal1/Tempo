@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -184,33 +185,83 @@ func TestRealCloseMidTranscode(t *testing.T) {
 	}
 }
 
-// TestRealTranscodeSpeed reports single-transcode throughput on this machine
-// for a 4-minute stereo FLAC, matching the assessment's measurement.
-func TestRealTranscodeSpeed(t *testing.T) {
+// Acceptance: a lossy file already at the target is served as is even when
+// cover art makes the whole file look larger. The source is constant-bitrate
+// Opus 96k with a 400 KB METADATA_BLOCK_PICTURE tag, so its container bitrate
+// is far above 96 kbps while its audio is exactly at the medium target.
+func TestRealOpusWithCoverArtIsNotReencoded(t *testing.T) {
+	m := newRealManager(t)
+	dir := t.TempDir()
+	meta := filepath.Join(dir, "meta.txt")
+	tag := ";FFMETADATA1\nMETADATA_BLOCK_PICTURE=" + strings.Repeat("A", 400<<10) + "\n"
+	if err := os.WriteFile(meta, []byte(tag), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(dir, "with art.opus")
+	genAudio(t, src, 60, "-f", "ffmetadata", "-i", meta, "-map_metadata", "3",
+		"-c:a", "libopus", "-b:a", "96k", "-vbr", "off")
+	original, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kbps := float64(len(original)) * 8 / 60 / 1000; kbps < 120 {
+		t.Fatalf("source is %.0f kbps overall; the tag did not inflate it, so the test proves nothing", kbps)
+	}
+	lib := &library{}
+	lib.add(1, src)
+	srv := newTestServer(t, m, lib)
+
+	resp, body := mustFetch(t, streamURL(srv, 1, "medium"), nil)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(body, original) || resp.Header.Get("X-Transcode-Cache") != "" {
+		t.Fatalf("medium: status %d cache %q original %v", resp.StatusCode, resp.Header.Get("X-Transcode-Cache"), bytes.Equal(body, original))
+	}
+	resp, body = mustFetch(t, streamURL(srv, 1, "low"), nil)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Transcode-Cache") != "MISS" || len(body) >= len(original) {
+		t.Fatalf("low: status %d cache %q size %d vs %d", resp.StatusCode, resp.Header.Get("X-Transcode-Cache"), len(body), len(original))
+	}
+}
+
+// Acceptance: output sizes match the assessment, which measured a 4-minute
+// 44.1 kHz stereo source at 1.99 MB for Opus 96k and 2.70 MB for Opus 128k.
+// The test source differs from the assessment's, so sizes may vary by 20%;
+// a wrong bitrate, codec or container falls well outside that.
+func TestRealOutputSizesMatchAssessment(t *testing.T) {
 	if testing.Short() {
-		t.Skip("speed measurement skipped in -short mode")
+		t.Skip("renders and transcodes 4 minutes of audio")
 	}
 	ffmpeg, _ := requireFFmpeg(t)
 	dir := t.TempDir()
 	src := filepath.Join(dir, "four-minutes.flac")
 	genAudio(t, src, 240, "-c:a", "flac")
-	srcInfo, _ := os.Stat(src)
-	for _, p := range []Preset{High, Medium, Low} {
-		out := filepath.Join(dir, p.Name+".opus")
+	for _, c := range []struct {
+		p    Preset
+		want float64
+	}{{High, 2.70e6}, {Medium, 1.99e6}} {
+		out := filepath.Join(dir, c.p.Name+".opus")
 		f, err := os.Create(out)
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(ffmpeg, ffmpegArgs(src, sourceInfo{Codec: "flac", Channels: 2}, p)...)
+		cmd := exec.Command(ffmpeg, ffmpegArgs(src, sourceInfo{Codec: "flac", Channels: 2}, c.p)...)
 		cmd.Stdout = f
 		start := time.Now()
-		if err := cmd.Run(); err != nil {
-			t.Fatal(err)
-		}
+		err = cmd.Run()
 		elapsed := time.Since(start)
 		f.Close()
-		st, _ := os.Stat(out)
-		t.Logf("%s: 240 s FLAC (%.1f MB) -> %.2f MB in %.2fs (%.0fx realtime, -threads 1)",
-			p.Name, float64(srcInfo.Size())/1e6, float64(st.Size())/1e6, elapsed.Seconds(), 240/elapsed.Seconds())
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := os.Stat(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s: %.2f MB in %.2fs (%.0fx realtime)", c.p.Name, float64(st.Size())/1e6, elapsed.Seconds(), 240/elapsed.Seconds())
+		if got := float64(st.Size()); got < c.want*0.8 || got > c.want*1.2 {
+			t.Errorf("%s: %.2f MB, want about %.2f MB", c.p.Name, got/1e6, c.want/1e6)
+		}
+		p := probeFile(t, out)
+		if p.Format.FormatName != "ogg" || len(p.Streams) != 1 || p.Streams[0].CodecName != "opus" {
+			t.Errorf("%s: output is %s/%v, want ogg/opus", c.p.Name, p.Format.FormatName, p.Streams)
+		}
 	}
 }

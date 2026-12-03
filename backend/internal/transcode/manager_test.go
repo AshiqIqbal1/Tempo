@@ -41,22 +41,6 @@ func TestOriginalServedUnchanged(t *testing.T) {
 	}
 }
 
-// Acceptance: an unknown quality value returns 400.
-func TestUnknownQualityIsBadRequest(t *testing.T) {
-	m := newTestManager(t, nil)
-	lib := &library{}
-	src, _ := writeSource(t, t.TempDir(), "song.flac", defaultFakeSpec())
-	lib.add(1, src)
-	srv := newTestServer(t, m, lib)
-
-	for _, q := range []string{"ultra", "128k", "MEDIUMX"} {
-		resp, _ := mustFetch(t, streamURL(srv, 1, q), nil)
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("quality %q: status %d, want 400", q, resp.StatusCode)
-		}
-	}
-}
-
 // Acceptance: the first request transcodes, the second is served from the
 // cache file with Content-Length and Range support.
 func TestCacheMissThenHitWithRange(t *testing.T) {
@@ -224,6 +208,82 @@ func TestNoUpscaleOfLowBitrateLossySource(t *testing.T) {
 	resp, body = mustFetch(t, streamURL(srv, 3, "low"), nil)
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Transcode-Cache") != "MISS" || bytes.Equal(body, original) {
 		t.Fatalf("low: status %d cache %q", resp.StatusCode, resp.Header.Get("X-Transcode-Cache"))
+	}
+}
+
+// Acceptance: an Opus file whose container is inflated by embedded cover art
+// is judged by its audio packets alone. Packets of 240 bytes every 20 ms are
+// exactly 96 kbps, so at medium it is served as is, even though the whole
+// file (here 3.3 MB over 240 s, about 110 kbps) would look larger.
+func TestCoverArtDoesNotInflateLossyBitrate(t *testing.T) {
+	m := newTestManager(t, nil)
+	lib := &library{}
+	spec := defaultFakeSpec()
+	spec.Probe = `{"streams":[{"codec_name":"opus","channels":2}],"format":{"duration":"240.0","bit_rate":"110000"}}`
+	spec.Packets = strings.Repeat("240\n", 12000)
+	src, original := writeSource(t, t.TempDir(), "song.opus", spec)
+	lib.add(3, src)
+	srv := newTestServer(t, m, lib)
+
+	resp, body := mustFetch(t, streamURL(srv, 3, "medium"), nil)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(body, original) || resp.Header.Get("X-Transcode-Cache") != "" {
+		t.Fatalf("medium: status %d cache %q original %v", resp.StatusCode, resp.Header.Get("X-Transcode-Cache"), bytes.Equal(body, original))
+	}
+	if n := runCount(src); n != 0 {
+		t.Fatalf("ffmpeg ran %d times for a 96 kbps Opus at medium", n)
+	}
+	resp, _ = mustFetch(t, streamURL(srv, 3, "low"), nil)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Transcode-Cache") != "MISS" {
+		t.Fatalf("low: status %d cache %q", resp.StatusCode, resp.Header.Get("X-Transcode-Cache"))
+	}
+}
+
+// Edge case: rapid skips on a single slot. Each abandoned transcode lingers
+// for reconnects, but must give up the slot as soon as another track needs
+// it, so skipping A, B, C plays C at once instead of waiting out the linger
+// periods and getting 503.
+func TestRapidSkipsFreeTheOnlySlot(t *testing.T) {
+	m := newTestManager(t, func(c *Config) {
+		c.MaxConcurrent = 1
+		c.Linger = 30 * time.Second
+		c.QueueTimeout = 3 * time.Second
+	})
+	lib := &library{}
+	dir := t.TempDir()
+	spec := defaultFakeSpec()
+	spec.Gate, spec.GateAfter = filepath.Join(dir, "gate-never"), 4<<10
+	var srcs []string
+	for id := int64(1); id <= 2; id++ {
+		src, _ := writeSource(t, dir, fmt.Sprintf("t%d.flac", id), spec)
+		lib.add(id, src)
+		srcs = append(srcs, src)
+	}
+	last, _ := writeSource(t, dir, "t3.flac", defaultFakeSpec())
+	lib.add(3, last)
+	srv := newTestServer(t, m, lib)
+
+	for id := int64(1); id <= 2; id++ {
+		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+		resp := openStream(t, ctx, streamURL(srv, id, "medium"))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("track %d: status %d", id, resp.StatusCode)
+		}
+		readN(t, resp.Body, 4<<10)
+		cancel()
+		resp.Body.Close()
+	}
+	start := time.Now()
+	resp, body := mustFetch(t, streamURL(srv, 3, "medium"), nil)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(body, fakeOutput(defaultFakeSpec().Bytes)) {
+		t.Fatalf("track 3: status %d, %d bytes after %v", resp.StatusCode, len(body), time.Since(start))
+	}
+	for _, src := range srcs {
+		for _, pid := range runPIDs(src) {
+			eventually(t, "abandoned ffmpeg to be killed", func() bool { return !processAlive(pid) })
+		}
+	}
+	if got := m.maxRunning.Load(); got != 1 {
+		t.Fatalf("max concurrent ffmpeg processes %d, want 1", got)
 	}
 }
 
@@ -931,7 +991,7 @@ func TestEstimateSizeForLongFiles(t *testing.T) {
 
 func TestServeIgnoresOriginalPresetAndNilManager(t *testing.T) {
 	var m *Manager
-	if m.Serve(nil, nil, 1, "/x", Medium) {
+	if served, _ := m.Serve(nil, nil, 1, "/x", Medium); served {
 		t.Fatal("nil manager served")
 	}
 	if err := m.Close(); err != nil {
@@ -939,10 +999,10 @@ func TestServeIgnoresOriginalPresetAndNilManager(t *testing.T) {
 	}
 	real := newTestManager(t, nil)
 	req, _ := http.NewRequest(http.MethodGet, "/", nil)
-	if real.Serve(nil, req, 1, "/does/not/matter", Original) {
+	if served, _ := real.Serve(nil, req, 1, "/does/not/matter", Original); served {
 		t.Fatal("original preset handled by the transcoder")
 	}
-	if real.Serve(nil, req, 1, filepath.Join(t.TempDir(), "missing.flac"), Medium) {
+	if served, _ := real.Serve(nil, req, 1, filepath.Join(t.TempDir(), "missing.flac"), Medium); served {
 		t.Fatal("missing source handled by the transcoder")
 	}
 }

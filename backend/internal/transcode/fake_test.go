@@ -37,6 +37,8 @@ func TestMain(m *testing.M) {
 type fakeSpec struct {
 	// Probe is the raw ffprobe JSON to print. Empty means a 10 s stereo FLAC.
 	Probe string `json:"probe,omitempty"`
+	// Packets is what ffprobe prints when asked for audio packet sizes.
+	Packets string `json:"packets,omitempty"`
 	// Bytes is the total transcoded output size.
 	Bytes int `json:"bytes"`
 	// Chunk is the write size; DelayMS sleeps between chunks.
@@ -95,6 +97,10 @@ func fakeMain(args []string) int {
 			fmt.Fprintf(os.Stderr, "fake: bad spec: %v\n", err)
 			return 2
 		}
+	}
+	if probe && containsArg(args, "packet=size") {
+		fmt.Print(spec.Packets)
+		return 0
 	}
 	if probe {
 		if spec.Probe == "" {

@@ -15,14 +15,13 @@ func TestParseQuality(t *testing.T) {
 		"high":     High,
 		"medium":   Medium,
 		"low":      Low,
-		"Medium":   Medium,
 	} {
 		got, err := ParseQuality(in)
 		if err != nil || got != want {
 			t.Errorf("ParseQuality(%q) = %v, %v; want %v", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"ultra", "128k", "96", " medium", "lossless"} {
+	for _, in := range []string{"ultra", "128k", "96", " medium", "lossless", "Medium", "HIGH"} {
 		if _, err := ParseQuality(in); !errors.Is(err, ErrUnknownQuality) {
 			t.Errorf("ParseQuality(%q) error = %v, want ErrUnknownQuality", in, err)
 		}
@@ -50,7 +49,6 @@ func TestShouldTranscode(t *testing.T) {
 		{"aac 64k to low", sourceInfo{Codec: "aac", Bitrate: 64_000}, Low, false},
 		{"opus 96k to medium", sourceInfo{Codec: "opus", Bitrate: 96_000}, Medium, false},
 		{"opus 160k to medium", sourceInfo{Codec: "opus", Bitrate: 160_000}, Medium, true},
-		{"vorbis without bitrate, from size", sourceInfo{Codec: "vorbis", Size: 3_840_000, Duration: 240}, High, false},
 		{"lossy with unknown bitrate and duration", sourceInfo{Codec: "aac"}, Medium, true},
 		{"no audio stream", sourceInfo{}, Medium, false},
 	}
@@ -69,9 +67,10 @@ func TestParseProbe(t *testing.T) {
 	if info.Codec != "mp3" || info.Bitrate != 128_000 || info.Duration != 241.5 || info.Channels != 2 {
 		t.Fatalf("info %+v", info)
 	}
-	// Stream bit rate missing: fall back to the container's.
-	info, err = parseProbe([]byte(`{"streams":[{"codec_name":"vorbis","channels":1}],"format":{"duration":"10","bit_rate":"112000"}}`))
-	if err != nil || info.Bitrate != 112_000 {
+	// Stream bit rate missing: the container's, which counts cover art and
+	// tags, is not used.
+	info, err = parseProbe([]byte(`{"streams":[{"codec_name":"opus","channels":2}],"format":{"duration":"10","bit_rate":"112000"}}`))
+	if err != nil || info.Bitrate != 0 || info.Duration != 10 {
 		t.Fatalf("info %+v err %v", info, err)
 	}
 	info, err = parseProbe([]byte(`{"streams":[],"format":{"duration":"10"}}`))
@@ -108,7 +107,7 @@ func TestConfigFromEnvDefaults(t *testing.T) {
 func TestConfigFromEnvOverrides(t *testing.T) {
 	env := map[string]string{
 		"TEMPO_TRANSCODE_CACHE_DIR":   "/cache/tempo",
-		"TEMPO_TRANSCODE_CACHE_MAX":   "512MB",
+		"TEMPO_TRANSCODE_CACHE_MAX":   "512M",
 		"TEMPO_TRANSCODE_CONCURRENCY": "3",
 	}
 	cfg, err := ConfigFromEnv("/data", func(k string) string { return env[k] })
@@ -135,20 +134,16 @@ func TestParseSize(t *testing.T) {
 	for in, want := range map[string]int64{
 		"1048576": 1 << 20,
 		"2G":      2 << 30,
-		"2GB":     2 << 30,
-		"2gib":    2 << 30,
-		"1.5G":    3 << 29,
 		"750M":    750 << 20,
-		"64KiB":   64 << 10,
+		"64K":     64 << 10,
 		"1T":      1 << 40,
-		" 10MB ":  10 << 20,
 	} {
 		got, err := parseSize(in)
 		if err != nil || got != want {
 			t.Errorf("parseSize(%q) = %d, %v; want %d", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "G", "1X", "-5", "0", "1e400"} {
+	for _, in := range []string{"", "G", "1X", "-5", "+5", "0", "1e400", "2GB", "2gib", "1.5G", "64KiB", "2g", " 10M", "10M ", "9999999T"} {
 		if _, err := parseSize(in); err == nil {
 			t.Errorf("parseSize(%q) accepted", in)
 		}

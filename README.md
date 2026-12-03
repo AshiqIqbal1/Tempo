@@ -90,7 +90,7 @@ A lossy file already at or below the requested bitrate (say a 128 kbps MP3 asked
 | Variable | Default | What |
 |---|---|---|
 | `TEMPO_TRANSCODE_CACHE_DIR` | `transcode-cache` next to the database (`/data/transcode-cache` in Docker) | Where transcodes are kept |
-| `TEMPO_TRANSCODE_CACHE_MAX` | `2GB` | Cache size cap; least recently played entries are removed first. Accepts bytes or `K`, `M`, `G`, `T` |
+| `TEMPO_TRANSCODE_CACHE_MAX` | `2G` | Cache size cap; least recently played entries are removed first. Accepts bytes or `K`, `M`, `G`, `T` |
 | `TEMPO_TRANSCODE_CONCURRENCY` | half the CPUs, at least 1 | ffmpeg processes allowed at once; extra requests wait up to 5 s, then get `503` with `Retry-After` |
 
 The cache always leaves 256 MB free on its disk, which it shares with the database by default. Each ffmpeg uses one thread. Measured on an Apple M3 Pro under Docker, a 4-minute track takes about 2 s and a 2-hour audiobook about a minute; slower servers take proportionally longer. Seeking during a first play waits until that transcode finishes.

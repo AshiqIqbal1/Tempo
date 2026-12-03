@@ -43,7 +43,14 @@ func audioContentType(path string) string {
 	return "application/octet-stream"
 }
 
-var errOutsideMusicDir = errors.New("file is outside MUSIC_DIR")
+var (
+	errOutsideMusicDir = errors.New("file is outside MUSIC_DIR")
+	errTranscoderBusy  = &apiError{
+		status:  http.StatusServiceUnavailable,
+		code:    "unavailable",
+		message: "Every transcode slot is busy. Retry shortly, or play the original quality.",
+	}
+)
 
 func (a *Router) streamTrack(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r, "id", "Track")
@@ -96,7 +103,11 @@ func (a *Router) streamTrack(w http.ResponseWriter, r *http.Request) error {
 	// re-pointed after the check is not followed. It declines (returns false)
 	// for quality=original, sources not worth transcoding and ffmpeg failures,
 	// and the original file is served instead.
-	if a.transcoder.Serve(w, r, track.ID, realFile, preset) {
+	served, err := a.transcoder.Serve(w, r, track.ID, realFile, preset)
+	if errors.Is(err, transcode.ErrBusy) {
+		return errTranscoderBusy
+	}
+	if served {
 		return nil
 	}
 	w.Header().Set("Content-Type", audioContentType(f.Name()))

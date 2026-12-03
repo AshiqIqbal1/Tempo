@@ -32,7 +32,7 @@ var ErrUnknownQuality = errors.New("unknown quality")
 // ParseQuality maps a quality query value to a preset. An empty value means
 // Original, so URLs without the parameter keep their current behaviour.
 func ParseQuality(s string) (Preset, error) {
-	switch strings.ToLower(s) {
+	switch s {
 	case "", Original.Name:
 		return Original, nil
 	case High.Name:
@@ -62,14 +62,10 @@ func shouldTranscode(info sourceInfo, p Preset) bool {
 	if isLossless(info.Codec) {
 		return true
 	}
-	br := info.Bitrate
-	if br <= 0 && info.Duration > 0 && info.Size > 0 {
-		br = int64(float64(info.Size) * 8 / info.Duration)
-	}
-	if br <= 0 {
+	if info.Bitrate <= 0 {
 		return true // unknown bitrate: transcoding is the safe way to cap it
 	}
-	return br*100 > int64(p.Bitrate)*(100+bitrateTolerance)
+	return info.Bitrate*100 > int64(p.Bitrate)*(100+bitrateTolerance)
 }
 
 func isLossless(codec string) bool {

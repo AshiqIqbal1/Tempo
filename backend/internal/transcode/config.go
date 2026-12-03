@@ -80,33 +80,18 @@ func ConfigFromEnv(dataDir string, getenv func(string) string) (Config, error) {
 	return cfg, nil
 }
 
-// parseSize parses "2147483648", "2G", "2GB", "2GiB", "1.5g" or "750M".
+// parseSize parses an integer number of bytes with an optional K, M, G or T
+// suffix (powers of 1024), such as "2147483648", "2G" or "750M".
 func parseSize(s string) (int64, error) {
-	s = strings.TrimSpace(s)
-	upper := strings.ToUpper(s)
-	num := strings.TrimRight(upper, "BI KMGT")
-	unit := strings.TrimSpace(upper[len(num):])
-	mult := float64(1)
-	switch unit {
-	case "", "B":
-	case "K", "KB", "KIB":
-		mult = 1 << 10
-	case "M", "MB", "MIB":
-		mult = 1 << 20
-	case "G", "GB", "GIB":
-		mult = 1 << 30
-	case "T", "TB", "TIB":
-		mult = 1 << 40
-	default:
-		return 0, fmt.Errorf("size %q: unknown unit %q", s, unit)
+	num, shift := s, 0
+	if n := len(s); n > 0 {
+		if i := strings.IndexByte("KMGT", s[n-1]); i >= 0 {
+			num, shift = s[:n-1], 10*(i+1)
+		}
 	}
-	f, err := strconv.ParseFloat(strings.TrimSpace(num), 64)
-	if err != nil {
-		return 0, fmt.Errorf("size %q is not a number", s)
+	v, err := strconv.ParseUint(num, 10, 63)
+	if err != nil || v < 1 || v > math.MaxInt64>>(shift+1) {
+		return 0, fmt.Errorf("size %q: want a positive whole number of bytes, optionally with a K, M, G or T suffix", s)
 	}
-	v := f * mult
-	if v < 1 || v > math.MaxInt64/2 || math.IsNaN(v) {
-		return 0, fmt.Errorf("size %q is out of range", s)
-	}
-	return int64(v), nil
+	return int64(v) << shift, nil
 }
