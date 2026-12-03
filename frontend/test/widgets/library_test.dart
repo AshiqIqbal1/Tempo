@@ -130,6 +130,28 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Shuffle on an unreachable server shows the error', (
+    tester,
+  ) async {
+    final server = FakeServer()..healthyWithMusic();
+    final handler = FakeAudioHandler();
+    await pumpTempo(
+      tester,
+      server: server,
+      handler: handler,
+      savedServerUrl: _saved,
+    );
+    await tester.pumpAndSettle();
+
+    server.down = true;
+    await tester.tap(find.widgetWithText(TextButton, 'Shuffle'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Could not reach the server'), findsOneWidget);
+    expect(handler.loadedQueues, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'the library requests the saved server, never a compiled-in address',
     (tester) async {

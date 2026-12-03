@@ -62,7 +62,11 @@ class _ConnectServerViewState extends ConsumerState<ConnectServerView> {
       return;
     }
 
-    await ref.read(serverUrlProvider.notifier).save(url);
+    final messenger = ScaffoldMessenger.of(context);
+    await ref.read(serverUrlProvider.notifier).save(result.url);
+    if (result.url != url) {
+      messenger.showSnackBar(SnackBar(content: Text(result.describe(url))));
+    }
     if (!mounted) return;
     final navigator = Navigator.of(context);
     if (widget.initialUrl != null && navigator.canPop()) {

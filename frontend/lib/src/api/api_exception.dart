@@ -27,10 +27,18 @@ final class ApiTimeoutException extends ApiException {
 
 /// The server answered with a non-2xx status.
 final class HttpStatusException extends ApiException {
-  const HttpStatusException(this.statusCode, [String? serverMessage])
-    : super(serverMessage ?? 'The server returned an error (HTTP $statusCode)');
+  const HttpStatusException(
+    this.statusCode, [
+    String? serverMessage,
+    this.location,
+  ]) : super(
+         serverMessage ?? 'The server returned an error (HTTP $statusCode)',
+       );
 
   final int statusCode;
+
+  /// Where a redirect (3xx) answer points, resolved against the request URL.
+  final Uri? location;
 }
 
 /// The server answered 2xx with a body the app does not understand.

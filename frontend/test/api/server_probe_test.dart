@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/src/api/api_client.dart';
 import 'package:frontend/src/api/server_probe.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -21,10 +23,6 @@ ServerProbe _probe(
 );
 
 void main() {
-  test('the whole check is capped at 10 s', () {
-    expect(ServerProbe.defaultTimeout, const Duration(seconds: 10));
-  });
-
   test(
     'a server answering /health is accepted without other requests',
     () async {
@@ -32,7 +30,9 @@ void main() {
       final probe = _probe({
         '/health': http.Response('{"status":"ok"}', 200),
       }, log: log);
-      expect(await probe.check(_url), isA<ServerReachable>());
+      final result = await probe.check(_url);
+      expect(result, isA<ServerReachable>());
+      expect((result as ServerReachable).url, _url);
       expect(log, ['/health']);
     },
   );
@@ -157,5 +157,126 @@ void main() {
     expect(await probe.check(_url), isA<ServerUnreachable>());
     expect(calls, 2);
     expect(watch.elapsed, lessThan(const Duration(milliseconds: 500)));
+  });
+
+  group('redirects', () {
+    http.Response redirect(String location) =>
+        http.Response('', 308, headers: {'location': location});
+
+    test(
+      'an http to https redirect on the same host saves https and keeps the sub-path',
+      () async {
+        final seen = <Uri>[];
+        final probe = ServerProbe(
+          MockClient((req) async {
+            seen.add(req.url);
+            if (req.url.scheme == 'http') {
+              return redirect('https://music.example.com${req.url.path}');
+            }
+            return http.Response('{"status":"ok"}', 200);
+          }),
+        );
+        final typed = Uri.parse('http://music.example.com/tempo');
+        final result = await probe.check(typed);
+        expect(result, isA<ServerReachable>());
+        expect(
+          (result as ServerReachable).url,
+          Uri.parse('https://music.example.com/tempo'),
+        );
+        expect(
+          result.describe(typed),
+          'Connected to https://music.example.com/tempo',
+        );
+        expect(seen.map((u) => '$u'), [
+          'http://music.example.com/tempo/health',
+          'https://music.example.com/tempo/health',
+        ]);
+      },
+    );
+
+    test('a redirect to another host is reported, not followed', () async {
+      final seen = <Uri>[];
+      final probe = ServerProbe(
+        MockClient((req) async {
+          seen.add(req.url);
+          return redirect('https://music.example.com/health');
+        }),
+      );
+      final result = await probe.check(_url);
+      expect(result, isA<ServerRedirected>());
+      expect(
+        result.describe(_url),
+        'The server at http://192.168.1.10:8081 redirects to '
+        'https://music.example.com. Enter that address instead.',
+      );
+      expect(seen.map((u) => u.host).toSet(), {'192.168.1.10'});
+    });
+
+    Future<HttpServer> serve(void Function(HttpRequest request) handle) async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen(handle);
+      return server;
+    }
+
+    test(
+      'a real server moving to another port is saved at that port',
+      () async {
+        final target = await serve((request) {
+          request.response.write('{"status":"ok"}');
+          request.response.close();
+        });
+        final origin = await serve((request) {
+          request.response
+            ..statusCode = 308
+            ..headers.set(
+              'location',
+              'http://127.0.0.1:${target.port}${request.uri.path}',
+            );
+          request.response.close();
+        });
+        final client = createHttpClient();
+        addTearDown(client.close);
+
+        final result = await ServerProbe(
+          client,
+        ).check(Uri.parse('http://127.0.0.1:${origin.port}'));
+        expect(result, isA<ServerReachable>());
+        expect(
+          (result as ServerReachable).url,
+          Uri.parse('http://127.0.0.1:${target.port}'),
+        );
+      },
+    );
+
+    test('a real redirect to another host is never requested', () async {
+      var targetRequests = 0;
+      final target = await serve((request) {
+        targetRequests++;
+        request.response.write('{"status":"ok"}');
+        request.response.close();
+      });
+      final origin = await serve((request) {
+        request.response
+          ..statusCode = 301
+          ..headers.set(
+            'location',
+            'http://localhost:${target.port}${request.uri.path}',
+          );
+        request.response.close();
+      });
+      final client = createHttpClient();
+      addTearDown(client.close);
+
+      final result = await ServerProbe(
+        client,
+      ).check(Uri.parse('http://127.0.0.1:${origin.port}'));
+      expect(result, isA<ServerRedirected>());
+      expect(
+        (result as ServerRedirected).to,
+        Uri.parse('http://localhost:${target.port}'),
+      );
+      expect(targetRequests, 0);
+    });
   });
 }

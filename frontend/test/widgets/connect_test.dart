@@ -179,4 +179,62 @@ void main() {
       '192.168.1.10',
     );
   });
+
+  testWidgets('a server redirecting http to https is saved as https', (
+    tester,
+  ) async {
+    final server = FakeServer()..healthyWithMusic();
+    server.on(
+      'GET',
+      '/health',
+      (req) => req.url.scheme == 'http'
+          ? const FakeResponse(
+              '',
+              status: 308,
+              headers: {'location': 'https://music.example.com/health'},
+            )
+          : const FakeResponse({'status': 'ok'}),
+    );
+    final prefs = await pumpTempo(tester, server: server);
+
+    await _submit(tester, 'music.example.com');
+    await tester.pumpAndSettle();
+
+    expect(prefs.getString(serverUrlPrefsKey), 'https://music.example.com');
+    expect(find.text('Connected to https://music.example.com'), findsOneWidget);
+    expect(find.text('First Song'), findsOneWidget);
+    expect(
+      server.requestsTo('/tracks/shuffle').single.url.origin,
+      'https://music.example.com',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a redirect to another host saves nothing and names it', (
+    tester,
+  ) async {
+    final server = FakeServer()
+      ..json(
+        'GET',
+        '/health',
+        '',
+        status: 301,
+        headers: {'location': 'https://music.example.com/health'},
+      );
+    final prefs = await pumpTempo(tester, server: server);
+
+    await _submit(tester, '192.168.1.10:8081');
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'The server at http://192.168.1.10:8081 redirects to '
+        'https://music.example.com. Enter that address instead.',
+      ),
+      findsOneWidget,
+    );
+    expect(prefs.getString(serverUrlPrefsKey), isNull);
+    expect(find.text('Connect to server'), findsOneWidget);
+    expect(server.requests.map((r) => r.url.host).toSet(), {'192.168.1.10'});
+  });
 }

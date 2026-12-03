@@ -14,10 +14,26 @@ sealed class ServerCheckResult {
 }
 
 final class ServerReachable extends ServerCheckResult {
-  const ServerReachable();
+  const ServerReachable(this.url);
+
+  /// The address to save: the one checked, or the https or port it
+  /// redirects to on the same host.
+  final Uri url;
 
   @override
-  String describe(Uri url) => 'Connected to $url';
+  String describe(Uri _) => 'Connected to $url';
+}
+
+/// The server redirects to another address, which the user should enter.
+final class ServerRedirected extends ServerCheckResult {
+  const ServerRedirected(this.from, this.to);
+
+  final Uri from;
+  final Uri to;
+
+  @override
+  String describe(Uri _) =>
+      'The server at $from redirects to $to. Enter that address instead.';
 }
 
 final class ServerUnreachable extends ServerCheckResult {
@@ -48,6 +64,10 @@ final class ServerNotTempo extends ServerCheckResult {
 /// 404 there) falls back to `GET /playlists`, which every Tempo server
 /// answers with a JSON list, or JSON `null` when it has none. The whole
 /// check, fallback included, is capped at [timeout].
+///
+/// Redirects are not followed. A redirect to https or another port on the
+/// same host is checked once and that address is saved instead; a redirect
+/// to another host is reported so the user can enter it.
 class ServerProbe {
   ServerProbe(this._http, {this.timeout = defaultTimeout});
 
@@ -56,41 +76,75 @@ class ServerProbe {
   final http.Client _http;
   final Duration timeout;
 
-  Future<ServerCheckResult> check(Uri baseUrl) {
+  Future<ServerCheckResult> check(Uri baseUrl) => _check(
+    baseUrl,
+    upgrade: true,
+  ).timeout(timeout, onTimeout: () => const ServerUnreachable());
+
+  Future<ServerCheckResult> _check(Uri baseUrl, {required bool upgrade}) async {
     final api = ApiClient(
       httpClient: _http,
       baseUrl: baseUrl,
       requestTimeout: timeout,
+      followRedirects: false,
     );
-    return _check(
-      api,
-    ).timeout(timeout, onTimeout: () => const ServerUnreachable());
-  }
 
-  Future<ServerCheckResult> _check(ApiClient api) async {
     try {
       if (_json(await api.get('/health')) case {'status': 'ok'}) {
-        return const ServerReachable();
+        return ServerReachable(baseUrl);
       }
     } on FormatException {
       // Not JSON, so another service; fall back to the check below.
-    } on HttpStatusException {
-      // Fall back to the check below.
+    } on HttpStatusException catch (e) {
+      if (_movedTo(baseUrl, '/health', e.location) case final to?) {
+        return _moved(baseUrl, to, upgrade: upgrade);
+      }
     } on ApiException {
       return const ServerUnreachable();
     }
 
     try {
       final body = _json(await api.get('/playlists'));
-      if (body == null || body is List) return const ServerReachable();
+      if (body == null || body is List) return ServerReachable(baseUrl);
       return const ServerNotTempo();
     } on FormatException {
       return const ServerNotTempo();
     } on HttpStatusException catch (e) {
+      if (_movedTo(baseUrl, '/playlists', e.location) case final to?) {
+        return _moved(baseUrl, to, upgrade: upgrade);
+      }
       return ServerNotTempo(e.statusCode);
     } on ApiException {
       return const ServerUnreachable();
     }
+  }
+
+  Future<ServerCheckResult> _moved(
+    Uri from,
+    Uri to, {
+    required bool upgrade,
+  }) async {
+    if (upgrade && to.host == from.host && to.path == from.path) {
+      return _check(to, upgrade: false);
+    }
+    return ServerRedirected(from, to);
+  }
+
+  /// The server address a redirect of [path] to [location] points at, or
+  /// null when it does not move the whole server (a login page, for example).
+  static Uri? _movedTo(Uri baseUrl, String path, Uri? location) {
+    if (location == null ||
+        !(location.isScheme('http') || location.isScheme('https')) ||
+        !location.path.endsWith(path)) {
+      return null;
+    }
+    final to = Uri(
+      scheme: location.scheme,
+      host: location.host,
+      port: location.hasPort ? location.port : null,
+      path: location.path.substring(0, location.path.length - path.length),
+    );
+    return to == baseUrl ? null : to;
   }
 
   /// The body as JSON. Throws [FormatException] for anything else,

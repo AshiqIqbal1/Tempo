@@ -25,6 +25,7 @@ class ApiClient {
     required http.Client httpClient,
     required this.baseUrl,
     this.requestTimeout = defaultRequestTimeout,
+    this.followRedirects = true,
   }) : _http = httpClient;
 
   static const connectTimeout = Duration(seconds: 10);
@@ -35,6 +36,10 @@ class ApiClient {
 
   /// Limit for a whole request, from sending to reading the last byte.
   final Duration requestTimeout;
+
+  /// Whether GET redirects are followed. When false, a redirect fails with an
+  /// [HttpStatusException] that carries its location.
+  final bool followRedirects;
 
   Uri resolve(String path, [Map<String, String>? query]) =>
       joinServerPath(baseUrl, path, query);
@@ -79,11 +84,10 @@ class ApiClient {
 
   Future<http.Response> _send(String method, Uri url, {Object? body}) async {
     final abort = Completer<void>();
-    final request = http.AbortableRequest(
-      method,
-      url,
-      abortTrigger: abort.future,
-    )..headers['accept'] = 'application/json';
+    final request =
+        http.AbortableRequest(method, url, abortTrigger: abort.future)
+          ..followRedirects = followRedirects
+          ..headers['accept'] = 'application/json';
     if (body != null) {
       request
         ..headers['content-type'] = 'application/json; charset=utf-8'
@@ -110,9 +114,20 @@ class ApiClient {
     }
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw HttpStatusException(response.statusCode, _serverMessage(response));
+      throw HttpStatusException(
+        response.statusCode,
+        _serverMessage(response),
+        _redirectLocation(url, response),
+      );
     }
     return response;
+  }
+
+  static Uri? _redirectLocation(Uri url, http.Response response) {
+    final location = response.headers['location'];
+    if (location == null || response.statusCode ~/ 100 != 3) return null;
+    final target = Uri.tryParse(location);
+    return target == null ? null : url.resolveUri(target);
   }
 
   Object? _decode(http.Response response) {

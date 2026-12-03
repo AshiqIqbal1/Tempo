@@ -47,22 +47,6 @@ class _LibraryState extends ConsumerState<Library> {
     }
   }
 
-  Future<void> _shuffleAll(
-    TempoAudioHandler handler,
-    List<TrackModel> loaded,
-  ) async {
-    try {
-      final shuffled = await ref
-          .read(libraryRepositoryProvider)
-          .shuffledTracks(limit: 500);
-      if (shuffled.isNotEmpty) await handler.loadQueue(shuffled, 0);
-    } catch (_) {
-      // Offline: shuffle what is already on screen.
-      await handler.loadQueue(loaded, 0);
-      handler.toggleShuffle();
-    }
-  }
-
   Widget _appBar() => SliverAppBar(
     backgroundColor: const Color(0xFF0A0A0A),
     surfaceTintColor: Colors.transparent,
@@ -277,7 +261,7 @@ class _LibraryState extends ConsumerState<Library> {
                         const Spacer(),
                         if (tracks.isNotEmpty)
                           TextButton.icon(
-                            onPressed: () => _shuffleAll(handler, tracks),
+                            onPressed: () => _loadMix(handler, 500),
                             icon: const Icon(Icons.shuffle, size: 18),
                             label: const Text('Shuffle'),
                             style: TextButton.styleFrom(

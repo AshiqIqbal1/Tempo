@@ -95,12 +95,14 @@ class FakeResponse {
     this.body, {
     this.status = 200,
     this.delay = Duration.zero,
+    this.headers = const {},
   });
 
   /// Encoded as JSON unless it is already a [String].
   final Object? body;
   final int status;
   final Duration delay;
+  final Map<String, String> headers;
 }
 
 /// An in-memory Tempo server backed by [MockClient].
@@ -132,8 +134,13 @@ class FakeServer {
     Object? body, {
     int status = 200,
     Duration delay = Duration.zero,
+    Map<String, String> headers = const {},
   }) {
-    on(method, path, (_) => FakeResponse(body, status: status, delay: delay));
+    on(
+      method,
+      path,
+      (_) => FakeResponse(body, status: status, delay: delay, headers: headers),
+    );
   }
 
   /// Answers `GET /health` and every list endpoint, with an empty library.
@@ -201,7 +208,7 @@ class FakeServer {
     return http.Response(
       text,
       response.status,
-      headers: {'content-type': 'application/json'},
+      headers: {'content-type': 'application/json', ...response.headers},
     );
   }
 
