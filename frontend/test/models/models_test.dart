@@ -22,6 +22,12 @@ void main() {
       expect(t.durationValue, const Duration(milliseconds: 61500));
     });
 
+    test('accepts an integer duration', () {
+      final t = TrackModel.tryParse({'id': 3, 'duration': 200})!;
+      expect(t.duration, 200.0);
+      expect(t.durationValue, const Duration(seconds: 200));
+    });
+
     test('missing fields fall back to defaults', () {
       final t = TrackModel.tryParse({'id': 3})!;
       expect(t.title, 'Unknown Title');
