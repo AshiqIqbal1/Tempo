@@ -209,7 +209,8 @@ class TempoAudioHandler extends BaseAudioHandler
   }
 
   /// Reports a failed stream to the UI and skips to the next track, or stops
-  /// when nothing playable is left.
+  /// when there is no next track or too many tracks failed in a row (see
+  /// [errorActionFor]).
   Future<void> _handleFailedTrack(int? index) async {
     _consecutiveFailures++;
 

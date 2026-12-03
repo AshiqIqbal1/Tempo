@@ -77,24 +77,24 @@ void main() {
     expect(handler.loaded.single.map((t) => t.id), [10, 11]);
   }, handler: server);
 
-  clientTestWidgets('an album the server fails to return stops loading', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      host(
-        const AlbumDetailView(album: 'Homogénic', artist: 'Björk'),
-        handler: FakeHandler(),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.text('0 tracks'), findsOneWidget);
-  }, handler: (_) async => http.Response('server error', 500));
+  clientTestWidgets(
+    'an album the server fails to return stops loading',
+    (tester) async {
+      await tester.pumpWidget(
+        host(
+          const AlbumDetailView(album: 'Homogénic', artist: 'Björk'),
+          handler: FakeHandler(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('0 tracks'), findsOneWidget);
+    },
+    handler: (_) async => http.Response('server error', 500),
+  );
 
   final pending = Completer<http.Response>();
-  clientTestWidgets('leaving an album before it loads is safe', (
-    tester,
-  ) async {
+  clientTestWidgets('leaving an album before it loads is safe', (tester) async {
     await tester.pumpWidget(
       host(
         const AlbumDetailView(album: 'Homogénic', artist: 'Björk'),

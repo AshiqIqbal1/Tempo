@@ -31,7 +31,7 @@ If your phone and server aren't on the same network (or your WiFi has AP isolati
 - Server-side shuffle — not limited to loaded tracks
 - Today's Mixes — quick random queues (30/50/100 tracks)
 - Queue view with swipe-to-remove
-- Add to playlist via long-press
+- Add to playlist via long-press, swipe a playlist track to remove it
 - Landscape support
 - Manual library rescan from Settings
 
