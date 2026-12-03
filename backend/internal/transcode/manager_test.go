@@ -304,6 +304,48 @@ func TestFailedBitrateProbeIsCached(t *testing.T) {
 	if n := probes(); n != 4 {
 		t.Fatalf("ffprobe ran %d times after the file changed, want 4", n)
 	}
+
+	// The failure is forgotten after failedTTL, so a passing problem does
+	// not stop the track from being transcoded until a restart.
+	m.probes.mu.Lock()
+	for k, r := range m.probes.m {
+		r.at = r.at.Add(-failedTTL - time.Second)
+		m.probes.m[k] = r
+	}
+	m.probes.mu.Unlock()
+	mustFetch(t, streamURL(srv, 1, "medium"), nil)
+	if n := probes(); n != 6 {
+		t.Fatalf("ffprobe ran %d times after the failure expired, want 6", n)
+	}
+}
+
+// Edge case: a probe that times out (a slow disk, a busy CPU) serves the
+// original without being remembered, so the next play probes again and
+// transcodes.
+func TestProbeTimeoutIsNotCached(t *testing.T) {
+	old := probeTimeout
+	probeTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { probeTimeout = old })
+	m := newTestManager(t, nil)
+	lib := &library{}
+	spec := defaultFakeSpec()
+	spec.Probe = `{"streams":[{"codec_name":"vorbis","channels":2}],"format":{"duration":"240.0"}}`
+	spec.Packets = []fakePackets{{Count: 6000, Seconds: 0.02, Size: 800}}
+	spec.ProbeDelayMS = 3000
+	src, original := writeSource(t, t.TempDir(), "song.ogg", spec)
+	lib.add(1, src)
+	srv := newTestServer(t, m, lib)
+
+	resp, body := mustFetch(t, streamURL(srv, 1, "medium"), nil)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(body, original) {
+		t.Fatalf("timed-out probe: status %d, original %v", resp.StatusCode, bytes.Equal(body, original))
+	}
+	spec.ProbeDelayMS = 0
+	writeSpec(t, src, spec)
+	resp, _ = mustFetch(t, streamURL(srv, 1, "medium"), nil)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Transcode-Cache") != "MISS" {
+		t.Fatalf("after the timeout: status %d cache %q, want a 320 kbps source transcoded", resp.StatusCode, resp.Header.Get("X-Transcode-Cache"))
+	}
 }
 
 // Edge case: rapid skips on a single slot. Each abandoned transcode lingers

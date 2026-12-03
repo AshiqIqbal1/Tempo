@@ -23,13 +23,15 @@ type sourceInfo struct {
 	Size     int64 // file size in bytes
 }
 
-const probeTimeout = 15 * time.Second
+// probeTimeout bounds each probe; a variable so tests can shorten it.
+var probeTimeout = 15 * time.Second
 
 // sampleSeconds bounds how much audio is read to measure a bitrate.
 const sampleSeconds = 120
 
-// probe runs ffprobe on the source. Results, failures included, are cached per
-// path, size and modification time, so repeat plays skip the subprocess. A
+// probe runs ffprobe on the source. Results are cached per path, size and
+// modification time, so repeat plays skip the subprocess. A failure is
+// remembered for failedTTL, unless it was a timeout or cancellation. A
 // lossy stream that declares no bitrate (Opus and often Vorbis in Ogg) is
 // measured from the audio packets of its first sampleSeconds, because the
 // file size also counts cover art and tags.
@@ -38,17 +40,17 @@ func (m *Manager) probe(ctx context.Context, path string, st os.FileInfo) (sourc
 	if r, ok := m.probes.get(pk); ok {
 		return r.info, r.err
 	}
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
 	info, err := m.runProbe(ctx, path)
-	if ctx.Err() == nil {
+	if err == nil || ctx.Err() == nil {
 		info.Size = st.Size()
-		m.probes.put(pk, probeResult{info, err})
+		m.probes.put(pk, probeResult{info: info, err: err, at: time.Now()})
 	}
 	return info, err
 }
 
 func (m *Manager) runProbe(ctx context.Context, path string) (sourceInfo, error) {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
 	cmd := exec.CommandContext(ctx, m.cfg.FFprobePath,
 		"-v", "error", "-select_streams", "a:0",
 		"-show_entries", "stream=codec_name,bit_rate,channels:format=duration",
@@ -154,6 +156,7 @@ type probeKey struct {
 type probeResult struct {
 	info sourceInfo
 	err  error
+	at   time.Time
 }
 
 // probeCache is a small bounded map; it is reset when full, which keeps the
@@ -169,6 +172,10 @@ func (c *probeCache) get(k probeKey) (probeResult, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	r, ok := c.m[k]
+	if ok && r.err != nil && time.Since(r.at) > failedTTL {
+		delete(c.m, k)
+		return probeResult{}, false
+	}
 	return r, ok
 }
 

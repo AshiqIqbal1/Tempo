@@ -42,6 +42,8 @@ type fakeSpec struct {
 	// that listing fail.
 	Packets   []fakePackets `json:"packets,omitempty"`
 	ProbeFail bool          `json:"probe_fail,omitempty"`
+	// ProbeDelayMS delays the packet listing.
+	ProbeDelayMS int `json:"probe_delay_ms,omitempty"`
 	// Bytes is the total transcoded output size.
 	Bytes int `json:"bytes"`
 	// Chunk is the write size; DelayMS sleeps between chunks.
@@ -188,6 +190,7 @@ func appendLine(path, line string) {
 // "-read_intervals %+N" by stopping at the first packet that starts at or
 // after N seconds.
 func fakePacketProbe(args []string, spec fakeSpec) int {
+	time.Sleep(time.Duration(spec.ProbeDelayMS) * time.Millisecond)
 	if spec.ProbeFail {
 		fmt.Fprintln(os.Stderr, "fake: simulated ffprobe failure")
 		return 1
