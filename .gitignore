@@ -23,7 +23,6 @@ backend/tempo.db
 .pub-cache/
 .pub/
 build/
-*.lock
 frontend/.metadata
 frontend/.flutter-plugins*
 

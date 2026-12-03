@@ -81,13 +81,45 @@ Set your server IP:
 const _baseUrl = 'http://YOUR_IP:8081';
 ```
 
-Build and install:
+Build and install. A release build needs `frontend/android/key.properties` first (see [Release builds](#release-builds) below), or `TEMPO_ALLOW_DEBUG_SIGNING=true` for a local throwaway build:
 
 ```bash
 cd frontend
 flutter build apk --release
 adb install build/app/outputs/flutter-apk/app-release.apk
 ```
+
+### Release builds
+
+Release APKs are signed with your own key, so an update built on any machine installs over the previous one without uninstalling. Earlier Tempo builds were signed with a per-machine debug key, so replacing one of those installs with your first release-key build needs a one-time uninstall (this clears the app's data, such as the equalizer settings). Create a keystore once and keep it safe (back it up; if you lose it you cannot publish updates under the same signature):
+
+```bash
+keytool -genkeypair -v -keystore ~/tempo-release.jks -storetype JKS \
+  -keyalg RSA -keysize 2048 -validity 10000 -alias tempo
+```
+
+Then create `frontend/android/key.properties` (gitignored, never commit it or the keystore):
+
+```properties
+storeFile=/absolute/path/to/tempo-release.jks
+storePassword=your-store-password
+keyAlias=tempo
+keyPassword=your-key-password
+```
+
+`storeFile` may also be relative to `frontend/android/app`. Check the result with `apksigner verify --print-certs build/app/outputs/flutter-apk/app-release.apk`.
+
+If `key.properties` is missing, incomplete, or points at a keystore that does not exist, `flutter build apk --release` fails with a message saying what to fix. It never falls back to the debug key on its own.
+
+For CI or a throwaway build without your key, opt in explicitly:
+
+```bash
+TEMPO_ALLOW_DEBUG_SIGNING=true flutter build apk --release
+```
+
+The APK is then signed with the machine-specific debug key and must not be distributed. The opt-in only applies when `key.properties` is absent; a broken `key.properties` always fails.
+
+`frontend/tool/test_release_signing.sh` exercises all of these cases with a throwaway keystore.
 
 ## Tech
 
