@@ -221,6 +221,14 @@ When a new release changes the database schema, the server first copies the data
 
 To go back to the previous release: stop the server, replace `tempo.db` with the backup, delete `tempo.db-wal` and `tempo.db-shm` if they exist, then start the previous release.
 
+Older releases had a bug that saved some scan results under the wrong ids. A database scanned by an older release may keep this damage, and the upgrade does not repair it:
+
+- The auto playlists (`2021-2026` and `Audiobooks`) may be missing tracks added after the first scan.
+- Other playlists may hold stray tracks. Remove them by hand.
+- A track that had no cover may show another file's cover.
+
+A later release replaces the auto playlists with smart playlists built from track metadata. That rebuilds their contents.
+
 ## License
 
 MIT
