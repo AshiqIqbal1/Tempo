@@ -79,7 +79,7 @@ void main() {
     final result = await probe.check(_url);
     expect(result, isA<ServerNotTempo>());
     expect(
-      result.describe(_url),
+      result.describe(),
       'No Tempo server found at http://192.168.1.10:8081',
     );
     expect(log, ['/health', '/playlists']);
@@ -100,7 +100,7 @@ void main() {
     final result = await probe.check(_url);
     expect(result, isA<ServerNotTempo>());
     expect(
-      result.describe(_url),
+      result.describe(),
       'No Tempo server found at http://192.168.1.10:8081',
     );
   });
@@ -117,7 +117,7 @@ void main() {
     });
     final result = await probe.check(_url);
     expect(result, isA<ServerNotTempo>());
-    expect(result.describe(_url), contains('HTTP 500'));
+    expect(result.describe(), contains('HTTP 500'));
   });
 
   test('a refused connection is unreachable', () async {
@@ -126,7 +126,7 @@ void main() {
     );
     final result = await probe.check(_url);
     expect(result, isA<ServerUnreachable>());
-    expect(result.describe(_url), 'Could not reach http://192.168.1.10:8081');
+    expect(result.describe(), 'Could not reach http://192.168.1.10:8081');
   });
 
   test(
@@ -184,7 +184,7 @@ void main() {
           Uri.parse('https://music.example.com/tempo'),
         );
         expect(
-          result.describe(typed),
+          result.describe(),
           'Connected to https://music.example.com/tempo',
         );
         expect(seen.map((u) => '$u'), [
@@ -205,11 +205,52 @@ void main() {
       final result = await probe.check(_url);
       expect(result, isA<ServerRedirected>());
       expect(
-        result.describe(_url),
+        result.describe(),
         'The server at http://192.168.1.10:8081 redirects to '
         'https://music.example.com. Enter that address instead.',
       );
       expect(seen.map((u) => u.host).toSet(), {'192.168.1.10'});
+    });
+
+    group('when the https address then fails, it is the one named', () {
+      ServerProbe probe(MockClientHandler https, {Duration? timeout}) =>
+          ServerProbe(
+            MockClient((req) async {
+              if (req.url.scheme == 'http') {
+                return redirect('https://music.example.com${req.url.path}');
+              }
+              return https(req);
+            }),
+            timeout: timeout ?? ServerProbe.defaultTimeout,
+          );
+      final typed = Uri.parse('http://music.example.com');
+
+      test('a TLS handshake failure', () async {
+        final result = await probe(
+          (_) async => throw const HandshakeException('untrusted certificate'),
+        ).check(typed);
+        expect(result, isA<ServerUnreachable>());
+        expect(result.describe(), 'Could not reach https://music.example.com');
+      });
+
+      test('a proxy error', () async {
+        final result = await probe(
+          (_) async => http.Response('Bad Gateway', 502),
+        ).check(typed);
+        expect(
+          result.describe(),
+          'The server at https://music.example.com returned an error '
+          '(HTTP 502)',
+        );
+      });
+
+      test('no answer before the timeout', () async {
+        final result = await probe(
+          (_) => Completer<http.Response>().future,
+          timeout: const Duration(milliseconds: 100),
+        ).check(typed);
+        expect(result.describe(), 'Could not reach https://music.example.com');
+      });
     });
 
     test('an https to http downgrade is reported, not saved', () async {
@@ -227,7 +268,7 @@ void main() {
       final result = await probe.check(typed);
       expect(result, isA<ServerRedirected>());
       expect(
-        result.describe(typed),
+        result.describe(),
         'The server at https://music.example.com redirects to '
         'http://music.example.com. Enter that address instead.',
       );

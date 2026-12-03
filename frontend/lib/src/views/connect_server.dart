@@ -57,7 +57,7 @@ class _ConnectServerViewState extends ConsumerState<ConnectServerView> {
     if (result is! ServerReachable) {
       setState(() {
         _checking = false;
-        _error = result.describe(url);
+        _error = result.describe();
       });
       return;
     }
@@ -65,7 +65,7 @@ class _ConnectServerViewState extends ConsumerState<ConnectServerView> {
     final messenger = ScaffoldMessenger.of(context);
     await ref.read(serverUrlProvider.notifier).save(result.url);
     if (result.url != url) {
-      messenger.showSnackBar(SnackBar(content: Text(result.describe(url))));
+      messenger.showSnackBar(SnackBar(content: Text(result.describe())));
     }
     if (!mounted) return;
     final navigator = Navigator.of(context);

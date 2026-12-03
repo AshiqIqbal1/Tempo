@@ -9,8 +9,8 @@ import 'package:http/http.dart' as http;
 sealed class ServerCheckResult {
   const ServerCheckResult();
 
-  /// A message for the connect screen.
-  String describe(Uri url);
+  /// A message for the connect screen, naming the address it is about.
+  String describe();
 }
 
 final class ServerReachable extends ServerCheckResult {
@@ -21,7 +21,7 @@ final class ServerReachable extends ServerCheckResult {
   final Uri url;
 
   @override
-  String describe(Uri _) => 'Connected to $url';
+  String describe() => 'Connected to $url';
 }
 
 /// The server redirects to another address, which the user should enter.
@@ -32,25 +32,28 @@ final class ServerRedirected extends ServerCheckResult {
   final Uri to;
 
   @override
-  String describe(Uri _) =>
+  String describe() =>
       'The server at $from redirects to $to. Enter that address instead.';
 }
 
 final class ServerUnreachable extends ServerCheckResult {
-  const ServerUnreachable();
+  const ServerUnreachable(this.url);
+
+  final Uri url;
 
   @override
-  String describe(Uri url) => 'Could not reach $url';
+  String describe() => 'Could not reach $url';
 }
 
 /// Something answered, but not as a Tempo server.
 final class ServerNotTempo extends ServerCheckResult {
-  const ServerNotTempo([this.statusCode]);
+  const ServerNotTempo(this.url, [this.statusCode]);
 
+  final Uri url;
   final int? statusCode;
 
   @override
-  String describe(Uri url) {
+  String describe() {
     final status = statusCode;
     if (status == null || status == 404) return 'No Tempo server found at $url';
     return 'The server at $url returned an error (HTTP $status)';
@@ -76,9 +79,21 @@ class ServerProbe {
   final http.Client _http;
   final Duration timeout;
 
-  Future<ServerCheckResult> check(Uri baseUrl) => _check(
+  Future<ServerCheckResult> check(Uri baseUrl) async {
+    final clock = Stopwatch()..start();
+    final result = await _checkWithin(baseUrl, timeout);
+    if (result case ServerRedirected(
+      :final from,
+      :final to,
+    ) when to.isScheme('https') && to.replace(scheme: 'http') == from) {
+      return _checkWithin(to, timeout - clock.elapsed);
+    }
+    return result;
+  }
+
+  Future<ServerCheckResult> _checkWithin(Uri baseUrl, Duration limit) => _check(
     baseUrl,
-  ).timeout(timeout, onTimeout: () => const ServerUnreachable());
+  ).timeout(limit, onTimeout: () => ServerUnreachable(baseUrl));
 
   Future<ServerCheckResult> _check(Uri baseUrl) async {
     final api = ApiClient(
@@ -96,33 +111,26 @@ class ServerProbe {
       // Not JSON, so another service; fall back to the check below.
     } on HttpStatusException catch (e) {
       if (_movedTo(baseUrl, '/health', e.location) case final to?) {
-        return _moved(baseUrl, to);
+        return ServerRedirected(baseUrl, to);
       }
     } on ApiException {
-      return const ServerUnreachable();
+      return ServerUnreachable(baseUrl);
     }
 
     try {
       final body = _json(await api.get('/playlists'));
       if (body == null || body is List) return ServerReachable(baseUrl);
-      return const ServerNotTempo();
+      return ServerNotTempo(baseUrl);
     } on FormatException {
-      return const ServerNotTempo();
+      return ServerNotTempo(baseUrl);
     } on HttpStatusException catch (e) {
       if (_movedTo(baseUrl, '/playlists', e.location) case final to?) {
-        return _moved(baseUrl, to);
+        return ServerRedirected(baseUrl, to);
       }
-      return ServerNotTempo(e.statusCode);
+      return ServerNotTempo(baseUrl, e.statusCode);
     } on ApiException {
-      return const ServerUnreachable();
+      return ServerUnreachable(baseUrl);
     }
-  }
-
-  Future<ServerCheckResult> _moved(Uri from, Uri to) async {
-    if (to.isScheme('https') && to.replace(scheme: 'http') == from) {
-      return _check(to);
-    }
-    return ServerRedirected(from, to);
   }
 
   /// The server address a redirect of [path] to [location] points at, or
