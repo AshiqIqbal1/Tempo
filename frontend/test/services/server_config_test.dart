@@ -62,7 +62,7 @@ void main() {
     );
     expect(
       c.read(mediaUrlsProvider).stream(1).toString(),
-      'http://192.168.1.10:8081/tracks/1/stream',
+      'http://192.168.1.10:8081/tracks/1/stream?quality=original',
     );
 
     await c

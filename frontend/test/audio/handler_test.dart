@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/src/api/media_urls.dart';
 import 'package:frontend/src/audio/handler.dart';
+import 'package:frontend/src/audio/stream_quality.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -184,6 +185,85 @@ void main() {
         expect(handler.player.currentIndex, 1);
         expect(handler.mediaItem.value?.id, '8');
         expect(handler.player.processingState, ProcessingState.ready);
+      },
+    );
+  });
+
+  group('stream quality (C5)', () {
+    late FakeAudioPlatform platform;
+    late TempoAudioHandler handler;
+    late List<String> messages;
+    final queue = [trackModel(1), trackModel(2), trackModel(3)];
+
+    /// The quality each source in the player's queue asks for.
+    List<String?> sequenceQualities(TempoAudioHandler h) => [
+      for (final s in h.player.sequence)
+        (s as UriAudioSource).uri.queryParameters['quality'],
+    ];
+
+    setUp(() {
+      platform = FakeAudioPlatform.install();
+      handler = TempoAudioHandler(eqStore: FakeEqStore());
+      handler.setServer(Uri.parse('http://tempo.test:8081'));
+      messages = [];
+      handler.playbackErrors.listen(messages.add);
+    });
+
+    test('a queue built at Medium asks for medium for every track', () async {
+      handler.setStreamQuality(StreamQuality.medium);
+      await handler.loadQueue(queue, 0);
+      await settle();
+      expect(platform.loadedUrls.single, [
+        for (final t in queue)
+          _urls.stream(t.id, quality: StreamQuality.medium).toString(),
+      ]);
+      expect(sequenceQualities(handler), everyElement('medium'));
+    });
+
+    test('with no choice made, a queue asks for Original', () async {
+      await handler.loadQueue(queue, 0);
+      await settle();
+      expect(sequenceQualities(handler), everyElement('original'));
+    });
+
+    test('a queue built after a change uses the new quality', () async {
+      handler.setStreamQuality(StreamQuality.medium);
+      await handler.loadQueue(queue, 0);
+      await settle();
+      handler.setStreamQuality(StreamQuality.low);
+      await handler.loadQueue([trackModel(4), trackModel(5)], 0);
+      await settle();
+      expect(sequenceQualities(handler), everyElement('low'));
+    });
+
+    test('tracks added to a queue use the quality in force', () async {
+      handler.setStreamQuality(StreamQuality.high);
+      await handler.loadQueue(queue, 0);
+      await settle();
+      await handler.appendToQueue([trackModel(4)]);
+      await settle();
+      expect(sequenceQualities(handler).last, 'high');
+    });
+
+    test(
+      'switching network mid-track keeps the playing track and the queue',
+      () async {
+        handler.setStreamQuality(StreamQuality.medium);
+        await handler.loadQueue(queue, 0);
+        await settle();
+        expect(handler.player.playing, isTrue);
+        final loads = platform.loadedUrls.length;
+
+        // Wi-Fi comes up while a track plays.
+        handler.setStreamQuality(StreamQuality.original);
+        await settle();
+
+        expect(platform.loadedUrls.length, loads, reason: 'no reload');
+        expect(handler.player.currentIndex, 0);
+        expect(handler.player.playing, isTrue);
+        expect(messages, isEmpty);
+        expect(sequenceQualities(handler), everyElement('medium'));
+        expect(handler.streamQuality, StreamQuality.original);
       },
     );
   });
