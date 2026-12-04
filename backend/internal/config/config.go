@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
 )
 
 // Config holds validated server settings.
@@ -26,6 +29,16 @@ type Config struct {
 	LogLevel slog.Level
 	// LogFormat is TEMPO_LOG_FORMAT: text (default) or json.
 	LogFormat string
+	// AdminUser and AdminPasswordFile are TEMPO_ADMIN_USER and
+	// TEMPO_ADMIN_PASSWORD_FILE: an optional way to create the first admin
+	// without the setup code. Both are set or neither is. The file is read
+	// only when no admin exists yet, so it may be removed afterwards.
+	AdminUser         string
+	AdminPasswordFile string
+	// TrustedProxies is TEMPO_TRUSTED_PROXIES: the reverse proxies whose
+	// X-Forwarded-For header is believed when counting sign-in attempts per
+	// client. Empty trusts no one.
+	TrustedProxies []netip.Prefix
 }
 
 // Addr is the listen address for the configured port on all interfaces.
@@ -84,7 +97,51 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 
+	if v := strings.TrimSpace(getenv("TEMPO_TRUSTED_PROXIES")); v != "" {
+		proxies, err := parseTrustedProxies(v)
+		if err != nil {
+			errs = append(errs, err)
+		} else {
+			cfg.TrustedProxies = proxies
+		}
+	}
+
+	cfg.AdminUser = strings.TrimSpace(getenv("TEMPO_ADMIN_USER"))
+	cfg.AdminPasswordFile = strings.TrimSpace(getenv("TEMPO_ADMIN_PASSWORD_FILE"))
+	switch {
+	case cfg.AdminUser != "" && cfg.AdminPasswordFile == "":
+		errs = append(errs, errors.New("TEMPO_ADMIN_USER is set but TEMPO_ADMIN_PASSWORD_FILE is not: set both to create the admin at startup, or neither to use the setup code from the log"))
+	case cfg.AdminUser == "" && cfg.AdminPasswordFile != "":
+		errs = append(errs, errors.New("TEMPO_ADMIN_PASSWORD_FILE is set but TEMPO_ADMIN_USER is not: set both to create the admin at startup, or neither to use the setup code from the log"))
+	case cfg.AdminUser != "":
+		if err := auth.ValidateUsername(cfg.AdminUser); err != nil {
+			errs = append(errs, fmt.Errorf("TEMPO_ADMIN_USER %q is not valid: %w", cfg.AdminUser, err))
+		}
+	}
+
 	return cfg, errors.Join(errs...)
+}
+
+// parseTrustedProxies reads a comma-separated list of IP addresses or CIDR
+// ranges. Any entry that is neither is an error.
+func parseTrustedProxies(v string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, entry := range strings.Split(v, ",") {
+		entry = strings.TrimSpace(entry)
+		p, err := netip.ParsePrefix(entry)
+		if err != nil {
+			addr, addrErr := netip.ParseAddr(entry)
+			if addrErr != nil {
+				return nil, fmt.Errorf("TEMPO_TRUSTED_PROXIES entry %q is not an IP address or CIDR range: use a list such as 127.0.0.1,172.18.0.0/16", entry)
+			}
+			p = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		if a := p.Addr(); a.Is4In6() && p.Bits() >= 96 {
+			p = netip.PrefixFrom(a.Unmap(), p.Bits()-96)
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
 }
 
 func checkMusicDir(dir string) error {

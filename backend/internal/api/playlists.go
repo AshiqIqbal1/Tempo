@@ -7,11 +7,17 @@ import (
 	"strings"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 )
 
 var (
-	errPlaylistNotFound = notFound("Playlist not found.")
-	errPlaylistExists   = &apiError{status: http.StatusConflict, code: "conflict", message: "A playlist with this name already exists."}
+	errPlaylistNotFound       = notFound("Playlist not found.")
+	errPlaylistExists         = &apiError{status: http.StatusConflict, code: "conflict", message: "A playlist with this name already exists."}
+	errSystemPlaylistReadOnly = &apiError{
+		status:  http.StatusForbidden,
+		code:    "system_playlist_read_only",
+		message: "The auto playlists are shared. Only an administrator can change them.",
+	}
 )
 
 func (a *Router) listPlaylists(w http.ResponseWriter, r *http.Request) error {
@@ -32,7 +38,7 @@ func (a *Router) createPlaylist(w http.ResponseWriter, r *http.Request) error {
 	if strings.TrimSpace(body.Name) == "" {
 		return badRequest("The playlist name must not be empty.")
 	}
-	id, err := a.store.CreatePlaylist(body.Name)
+	id, err := a.store.CreatePlaylist(principalFrom(r).user.ID, body.Name)
 	if errors.Is(err, db.ErrPlaylistExists) {
 		return errPlaylistExists
 	}
@@ -83,7 +89,7 @@ func (a *Router) addToPlaylist(w http.ResponseWriter, r *http.Request) error {
 	if body.TrackID == nil || *body.TrackID <= 0 {
 		return badRequest("The track_id field is required and must be a positive whole number.")
 	}
-	if err := a.requirePlaylist(playlistID); err != nil {
+	if err := a.requireEditablePlaylist(r, playlistID); err != nil {
 		return err
 	}
 	exists, err := a.store.TrackExists(*body.TrackID)
@@ -114,7 +120,7 @@ func (a *Router) removeFromPlaylist(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
-	if err := a.requirePlaylist(playlistID); err != nil {
+	if err := a.requireEditablePlaylist(r, playlistID); err != nil {
 		return err
 	}
 	if err := a.store.RemoveTrackFromPlaylist(playlistID, trackID); err != nil {
@@ -129,13 +135,30 @@ func (a *Router) deletePlaylist(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := a.requirePlaylist(id); err != nil {
+	if err := a.requireEditablePlaylist(r, id); err != nil {
 		return err
 	}
 	if err := a.store.DeletePlaylist(id); err != nil {
 		return internalError(err)
 	}
 	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// requireEditablePlaylist returns 404 for a missing playlist, and 403 when a
+// regular user asks to change a shared auto playlist. Playlists that are not
+// shared are not checked against their owner here; that is C2.
+func (a *Router) requireEditablePlaylist(r *http.Request, id int64) error {
+	system, err := a.store.PlaylistIsSystem(id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return errPlaylistNotFound
+	case err != nil:
+		return internalError(err)
+	}
+	if system && principalFrom(r).user.Role != models.RoleAdmin {
+		return errSystemPlaylistReadOnly
+	}
 	return nil
 }
 

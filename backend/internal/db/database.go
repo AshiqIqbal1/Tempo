@@ -298,11 +298,12 @@ func (db *DB) GetThumbnail(trackID int64) ([]byte, error) {
 	return thumbnail, nil
 }
 
-// CreatePlaylist creates a playlist and returns its id. It returns
-// ErrPlaylistExists if a playlist with that exact name exists.
-func (db *DB) CreatePlaylist(name string) (int64, error) {
+// CreatePlaylist creates a playlist owned by a user and returns its id. It
+// returns ErrPlaylistExists if that user already has a playlist with that
+// exact name, and a foreign key error if there is no such user.
+func (db *DB) CreatePlaylist(ownerID int64, name string) (int64, error) {
 	var id int64
-	err := db.write.QueryRow("INSERT INTO playlists (name) VALUES (?) RETURNING id", name).Scan(&id)
+	err := db.write.QueryRow("INSERT INTO playlists (name, owner_id) VALUES (?, ?) RETURNING id", name, ownerID).Scan(&id)
 	if sqliteCode(err) == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
 		return 0, ErrPlaylistExists
 	}
@@ -312,13 +313,14 @@ func (db *DB) CreatePlaylist(name string) (int64, error) {
 	return id, nil
 }
 
-// ensurePlaylist returns the id of the playlist with that name, creating it
-// if it does not exist.
+// ensurePlaylist returns the id of the system playlist with that name,
+// creating it if it does not exist. Scans fill system playlists; a playlist a
+// user made with the same name is a different playlist.
 func ensurePlaylist(tx *sql.Tx, name string) (int64, error) {
 	var id int64
-	err := tx.QueryRow("SELECT id FROM playlists WHERE name = ?", name).Scan(&id)
+	err := tx.QueryRow("SELECT id FROM playlists WHERE name = ? AND kind = 'system'", name).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = tx.QueryRow("INSERT INTO playlists (name) VALUES (?) RETURNING id", name).Scan(&id)
+		err = tx.QueryRow("INSERT INTO playlists (name, kind) VALUES (?, 'system') RETURNING id", name).Scan(&id)
 	}
 	return id, err
 }
@@ -450,13 +452,14 @@ func (db *DB) GetTracksByAlbum(album, artist string) ([]models.Track, error) {
 	`, album, artist)
 }
 
+// GetPlaylistByName returns the system playlist with this name, or sql.ErrNoRows.
 func (db *DB) GetPlaylistByName(name string) (*models.Playlist, error) {
 	var p models.Playlist
 	err := db.read.QueryRow(`
 		SELECT p.id, p.name, COUNT(pt.track_id)
 		FROM playlists p
 		LEFT JOIN playlist_tracks pt ON p.id = pt.playlist_id
-		WHERE p.name = ?
+		WHERE p.name = ? AND p.kind = 'system'
 		GROUP BY p.id
 	`, name).Scan(&p.ID, &p.Name, &p.TrackCount)
 	if err != nil {
@@ -477,6 +480,14 @@ func (db *DB) PlaylistExists(id int64) (bool, error) {
 	var exists bool
 	err := db.read.QueryRow("SELECT EXISTS(SELECT 1 FROM playlists WHERE id = ?)", id).Scan(&exists)
 	return exists, err
+}
+
+// PlaylistIsSystem reports whether the playlist is one of the shared auto
+// playlists, or returns sql.ErrNoRows when it does not exist.
+func (db *DB) PlaylistIsSystem(id int64) (bool, error) {
+	var system bool
+	err := db.read.QueryRow("SELECT kind = 'system' FROM playlists WHERE id = ?", id).Scan(&system)
+	return system, err
 }
 
 func (db *DB) TrackExists(id int64) (bool, error) {

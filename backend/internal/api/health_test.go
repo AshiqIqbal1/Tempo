@@ -17,7 +17,7 @@ func TestHealth(t *testing.T) {
 	defer close(release)
 	scanning := make(chan struct{})
 	e := newEnv(t,
-		withStore(func(*db.DB) Store { return explodingStore{} }), // any store call panics
+		withStore(func(d *db.DB) Store { return authOnlyStore{real: d} }), // any other store call panics
 		withScan(func(context.Context) error { close(scanning); <-release; return nil }),
 	)
 	if rec := e.do("POST", "/scan", nil); rec.Code != http.StatusOK {
@@ -27,7 +27,7 @@ func TestHealth(t *testing.T) {
 
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		begin := time.Now()
-		rec := e.do(method, "/health", nil)
+		rec := e.do(method, "/health", nil, anonymous...)
 		if took := time.Since(begin); took > 100*time.Millisecond {
 			t.Errorf("%s /health took %v", method, took)
 		}

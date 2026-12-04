@@ -56,17 +56,22 @@ func offsetParam(q url.Values) (int, error) {
 
 // decodeBody reads a JSON request body of at most maxBodyBytes into dst.
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	return decodeJSON(w, r, dst)
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			return &apiError{
-				status:  http.StatusRequestEntityTooLarge,
-				code:    "payload_too_large",
-				message: "The request body is too large; the limit is 1 MB.",
-			}
-		}
-		return badRequest("The request body must be a JSON object with the expected fields.")
+	err := json.NewDecoder(r.Body).Decode(dst)
+	if err == nil {
+		return nil
 	}
-	return nil
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		return &apiError{
+			status:  http.StatusRequestEntityTooLarge,
+			code:    "payload_too_large",
+			message: "The request body is too large; the limit is 1 MB.",
+		}
+	}
+	return badRequest("The request body must be a JSON object with the expected fields.")
 }

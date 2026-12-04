@@ -1,0 +1,79 @@
+package auth
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"regexp"
+	"testing"
+)
+
+func TestNewTokenIs256BitsAndOnlyItsSHA256IsReturnedForStorage(t *testing.T) {
+	token, hash, err := NewToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil || len(raw) != 32 {
+		t.Fatalf("token %q decodes to %d bytes (err %v), want 32 random bytes", token, len(raw), err)
+	}
+	want := sha256.Sum256([]byte(token))
+	if !bytes.Equal(hash, want[:]) {
+		t.Errorf("returned hash is not the SHA-256 of the token")
+	}
+	if !bytes.Equal(HashToken(token), want[:]) {
+		t.Errorf("HashToken does not return the SHA-256 of the token")
+	}
+	other, _, err := NewToken()
+	if err != nil || other == token {
+		t.Errorf("two tokens are equal (err %v)", err)
+	}
+}
+
+var codePattern = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{5}(-[0-9A-HJKMNP-TV-Z]{5}){3}$`)
+
+func TestNewCodeFormat(t *testing.T) {
+	seen := map[string]bool{}
+	for range 50 {
+		code, err := NewCode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !codePattern.MatchString(code) {
+			t.Fatalf("code %q does not match 4 groups of 5 Crockford base32 characters", code)
+		}
+		if seen[code] {
+			t.Fatalf("code %q was generated twice", code)
+		}
+		seen[code] = true
+	}
+}
+
+func TestCodesCompareIgnoringFormatting(t *testing.T) {
+	const code = "ABCDE-FGHJK-MNPQR-STVWX"
+	for _, typed := range []string{
+		"ABCDE-FGHJK-MNPQR-STVWX",
+		"abcde-fghjk-mnpqr-stvwx",
+		"ABCDEFGHJKMNPQRSTVWX",
+		" abcde fghjk mnpqr stvwx ",
+	} {
+		if !CodesEqual(code, typed) {
+			t.Errorf("CodesEqual(%q, %q) = false, want true", code, typed)
+		}
+		if !bytes.Equal(HashCode(code), HashCode(typed)) {
+			t.Errorf("HashCode differs for %q", typed)
+		}
+	}
+	// Crockford maps look-alike characters: O to 0, I and L to 1.
+	if !CodesEqual("0113-4567", "O1l3-4567") {
+		t.Errorf("look-alike characters are not mapped")
+	}
+	for _, typed := range []string{"", "ABCDE-FGHJK-MNPQR-STVWY", "ABCDE-FGHJK-MNPQR", "ABCDE-FGHJK-MNPQR-STVWXX"} {
+		if CodesEqual(code, typed) {
+			t.Errorf("CodesEqual(%q, %q) = true, want false", code, typed)
+		}
+	}
+	if CodesEqual("", "") {
+		t.Errorf("two empty codes must not match: an unset setup code would accept an empty guess")
+	}
+}

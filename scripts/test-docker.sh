@@ -76,6 +76,22 @@ wait_for() {
   return 1
 }
 
+# admin_token URL LOGS_COMMAND...: create the first admin with the setup code the
+# server logged (LOGS_COMMAND prints the server log) and print a session token
+admin_token() {
+  local url="$1" code="" i
+  shift
+  for i in $(seq 1 40); do
+    code="$("$@" 2>&1 | grep -o 'Setup code: [0-9A-Z-]*' | tail -1 | cut -d' ' -f3)"
+    [ -n "$code" ] && break
+    sleep 0.5
+  done
+  [ -n "$code" ] || { echo "no setup code in the server log" >&2; return 1; }
+  curl -s -X POST -H 'Content-Type: application/json' \
+    -d "{\"code\":\"$code\",\"username\":\"owner\",\"password\":\"correct horse battery\"}" "$url/setup" |
+    jq -er .token
+}
+
 # ffmpeg is in the image, so use it to make a small tagged fixture library
 make_fixture() {
   local dir="$1" n
@@ -203,21 +219,28 @@ t_compose_scan_and_stream() {
   local music="$WORK/music"
   fixture || return 1
   compose_up "$music" || { echo "compose up failed"; return 1; }
-  wait_for "http://127.0.0.1:$TEST_PORT/playlists" || { echo "server did not start"; return 1; }
+  wait_for "http://127.0.0.1:$TEST_PORT/health" || { echo "server did not start"; return 1; }
+  local base="http://127.0.0.1:$TEST_PORT" token
+  # the library is closed until someone signs in; /health is the only open route
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/tracks")" = 401 ] || { echo "/tracks is open without a token"; return 1; }
+  token="$(admin_token "$base" dc logs --no-color tempo)" || return 1
+  local auth=(-H "Authorization: Bearer $token")
+  [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer wrong' "$base/tracks")" = 401 ] || { echo "a wrong token was accepted"; return 1; }
   local i n=0
   for i in $(seq 1 60); do
-    n="$(curl -s "http://127.0.0.1:$TEST_PORT/tracks" | grep -o '"id"' | wc -l | tr -d ' ')"
+    n="$(curl -s "${auth[@]}" "$base/tracks" | grep -o '"id"' | wc -l | tr -d ' ')"
     [ "$n" = 3 ] && break
     sleep 0.5
   done
   echo "tracks=$n"
   [ "$n" = 3 ] || return 1
   # duration comes from taglib or ffprobe, must be non-zero
-  curl -s "http://127.0.0.1:$TEST_PORT/tracks" | grep -q -E '"duration": ?[1-9]' || { echo "no durations"; return 1; }
+  curl -s "${auth[@]}" "$base/tracks" | grep -q -E '"duration": ?[1-9]' || { echo "no durations"; return 1; }
   # Range request on a stream
   local id headers len
-  id="$(curl -s "http://127.0.0.1:$TEST_PORT/tracks" | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*$')"
-  headers="$(curl -s -D - -o "$WORK/range.bin" -H 'Range: bytes=0-99' "http://127.0.0.1:$TEST_PORT/tracks/$id/stream")"
+  id="$(curl -s "${auth[@]}" "$base/tracks" | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*$')"
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/tracks/$id/stream")" = 401 ] || { echo "stream is open without a token"; return 1; }
+  headers="$(curl -s -D - -o "$WORK/range.bin" "${auth[@]}" -H 'Range: bytes=0-99' "$base/tracks/$id/stream")"
   echo "$headers" | head -1
   echo "$headers" | head -1 | grep -q 206 || return 1
   len="$(wc -c < "$WORK/range.bin" | tr -d ' ')"
@@ -247,10 +270,12 @@ t_readonly_music_any_uid() {
     -c 'cp -r /src/. /m/ && chown -R 4242:4242 /m && find /m -type d -exec chmod 755 {} + && find /m -type f -exec chmod 644 {} +' || return 1
   docker rm -f -v "${PROJECT}-run" >/dev/null 2>&1
   docker run -d --name "${PROJECT}-run" -p "$((TEST_PORT + 1)):8081" -v "${PROJECT}-music:/music:ro" "$IMG" >/dev/null || return 1
-  wait_for "http://127.0.0.1:$((TEST_PORT + 1))/playlists" || return 1
+  local base="http://127.0.0.1:$((TEST_PORT + 1))" token
+  wait_for "$base/health" || return 1
+  token="$(admin_token "$base" docker logs "${PROJECT}-run")" || { docker rm -f -v "${PROJECT}-run" >/dev/null 2>&1; return 1; }
   local i n=0
   for i in $(seq 1 60); do
-    n="$(curl -s "http://127.0.0.1:$((TEST_PORT + 1))/tracks" | grep -o '"id"' | wc -l | tr -d ' ')"
+    n="$(curl -s -H "Authorization: Bearer $token" "$base/tracks" | grep -o '"id"' | wc -l | tr -d ' ')"
     [ "$n" = 3 ] && break
     sleep 0.5
   done
@@ -274,6 +299,8 @@ t_upgrade_from_root_volume() {
     sleep 0.5
   done
   [ "$n" = 3 ] || { echo "old image scanned $n tracks"; return 1; }
+  # a playlist made before accounts existed, to find again after the upgrade
+  curl -s -o /dev/null -X POST -H 'Content-Type: application/json' -d '{"name":"legacy-list"}' "http://127.0.0.1:$((TEST_PORT + 2))/playlists" || return 1
   docker stop "${PROJECT}-old" >/dev/null && docker rm "${PROJECT}-old" >/dev/null
   [ "$(docker run --rm -v "$vol:/data" --entrypoint stat "$OLD_IMG" -c %u /data/tempo.db)" = 0 ] ||
     { echo "old volume is not root owned"; return 1; }
@@ -281,11 +308,14 @@ t_upgrade_from_root_volume() {
   mkdir -p "$WORK/empty"
   dc down >/dev/null 2>&1
   compose_up "$WORK/empty" || { echo "compose up failed"; return 1; }
-  wait_for "http://127.0.0.1:$TEST_PORT/playlists" || { echo "new image did not start on the old volume"; return 1; }
-  n="$(curl -s "http://127.0.0.1:$TEST_PORT/tracks" | grep -o '"id"' | wc -l | tr -d ' ')"
+  wait_for "http://127.0.0.1:$TEST_PORT/health" || { echo "new image did not start on the old volume"; return 1; }
+  local base="http://127.0.0.1:$TEST_PORT" token
+  token="$(admin_token "$base" dc logs --no-color tempo)" || return 1
+  n="$(curl -s -H "Authorization: Bearer $token" "$base/tracks" | grep -o '"id"' | wc -l | tr -d ' ')"
   echo "tracks after upgrade=$n"
   [ "$n" = 3 ] || return 1
-  code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"name":"upgrade-check"}' "http://127.0.0.1:$TEST_PORT/playlists")"
+  curl -s -H "Authorization: Bearer $token" "$base/playlists" | grep -q '"legacy-list"' || { echo "the old playlist is gone after the upgrade"; return 1; }
+  code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"name":"upgrade-check"}' "$base/playlists")"
   echo "POST /playlists -> $code"
   [ "$code" = 200 ] || [ "$code" = 201 ] || return 1
   [ "$(docker run --rm -v "$vol:/data" --entrypoint stat "$IMG" -c %u /data/tempo.db)" = 10001 ]

@@ -19,7 +19,7 @@ import (
 func newTestServer(t *testing.T) (*httptest.Server, *testEnv) {
 	t.Helper()
 	e := newEnv(t)
-	srv := httptest.NewServer(e.handler)
+	srv := httptest.NewServer(e.authed())
 	t.Cleanup(func() {
 		srv.Close()
 		e.store.Close()
@@ -114,7 +114,7 @@ func TestEndpointsDuringScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.CreatePlaylist("P"); err != nil {
+	if _, err := database.CreatePlaylist(e.admin.ID, "P"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -188,7 +188,7 @@ func TestEndpointsDuringScan(t *testing.T) {
 func TestAddToPlaylistDuringScan(t *testing.T) {
 	srv, e := newTestServer(t)
 	database := e.store
-	playlistID, err := database.CreatePlaylist("During scan")
+	playlistID, err := database.CreatePlaylist(e.admin.ID, "During scan")
 	if err != nil {
 		t.Fatal(err)
 	}

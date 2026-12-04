@@ -14,9 +14,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 )
@@ -89,15 +91,71 @@ func (b *logBuffer) waitForRequestLog(t *testing.T, n int) []map[string]any {
 	}
 }
 
+const (
+	adminName     = "admin"
+	adminPassword = "admin-password-1"
+)
+
+// testHashParams keeps password hashing fast in tests.
+var testHashParams = auth.Params{MemoryKiB: 64, Iterations: 1, Parallelism: 1}
+
+// testClock is a clock tests can move. Sessions, invites and rate limits all
+// read the time through it.
+type testClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func newTestClock() *testClock {
+	return &testClock{t: time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)}
+}
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *testClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+// spyHasher counts password verifications, to show that a login for an
+// unknown user costs as much work as one for a known user.
+type spyHasher struct {
+	*auth.Hasher
+	verifies, dummies atomic.Int32
+}
+
+func (s *spyHasher) Verify(ctx context.Context, encoded, password string) (bool, bool, error) {
+	s.verifies.Add(1)
+	return s.Hasher.Verify(ctx, encoded, password)
+}
+
+func (s *spyHasher) VerifyDummy(ctx context.Context, password string) error {
+	s.dummies.Add(1)
+	return s.Hasher.VerifyDummy(ctx, password)
+}
+
 type testEnv struct {
 	t        *testing.T
-	dbPath   string
 	musicDir string
+	dbPath   string
 	store    *db.DB
 	logs     *logBuffer
 	logger   *slog.Logger
 	opts     Options
 	handler  *Router
+	clock    *testClock
+	hasher   *spyHasher
+
+	// admin and adminToken are the account and session every request carries
+	// unless it names its own Authorization header. They are zero in a bare
+	// environment, which starts with no accounts at all.
+	admin      models.User
+	adminToken string
 }
 
 type envOption func(*Options)
@@ -110,8 +168,16 @@ func withScan(fn ScanFunc) envOption { return func(o *Options) { o.Scan = fn } }
 
 func withContext(ctx context.Context) envOption { return func(o *Options) { o.Context = ctx } }
 
-// newEnv builds a router over a fresh SQLite database and an empty music folder.
-func newEnv(t *testing.T, opts ...envOption) *testEnv {
+func withSetupCode(code string) envOption { return func(o *Options) { o.SetupCode = code } }
+
+// newEnv builds a router over a fresh SQLite database and an empty music
+// folder, with an admin account and a session for it.
+func newEnv(t *testing.T, opts ...envOption) *testEnv { return buildEnv(t, true, opts...) }
+
+// newBareEnv is newEnv without any account, as a server is before setup.
+func newBareEnv(t *testing.T, opts ...envOption) *testEnv { return buildEnv(t, false, opts...) }
+
+func buildEnv(t *testing.T, withAdmin bool, opts ...envOption) *testEnv {
 	t.Helper()
 	dir := t.TempDir()
 	musicDir := filepath.Join(dir, "music")
@@ -125,6 +191,8 @@ func newEnv(t *testing.T, opts ...envOption) *testEnv {
 	}
 	logs := &logBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	clock := newTestClock()
+	hasher := &spyHasher{Hasher: auth.NewHasher(testHashParams, 4)}
 	o := Options{
 		Store:    store,
 		MusicDir: musicDir,
@@ -132,12 +200,68 @@ func newEnv(t *testing.T, opts ...envOption) *testEnv {
 		Logger:   logger,
 		Scan:     func(context.Context) error { return nil },
 		Context:  context.Background(),
+		Hasher:   hasher,
+		Now:      clock.Now,
 	}
 	for _, fn := range opts {
 		fn(&o)
 	}
-	return &testEnv{t: t, dbPath: dbPath, musicDir: musicDir, store: store, logs: logs, logger: logger, opts: o, handler: NewRouter(o)}
+	e := &testEnv{t: t, musicDir: musicDir, dbPath: dbPath, store: store, logs: logs, logger: logger, opts: o,
+		clock: clock, hasher: hasher}
+	if withAdmin {
+		e.admin, e.adminToken = e.newAccount(adminName, adminPassword, models.RoleAdmin)
+	}
+	e.handler = NewRouter(o)
+	return e
 }
+
+// newAccount creates an account and a session for it directly in the
+// database, and returns the user and the session's token.
+func (e *testEnv) newAccount(username, password, role string) (models.User, string) {
+	e.t.Helper()
+	hash, err := e.hasher.Hasher.Hash(context.Background(), password)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var u models.User
+	if role == models.RoleAdmin && e.admin.ID == 0 {
+		u, err = e.store.CreateFirstAdmin(username, hash, e.clock.Now())
+	} else {
+		u, err = e.store.CreateUser(username, hash, role, e.clock.Now())
+	}
+	if err != nil {
+		e.t.Fatalf("create account %q: %v", username, err)
+	}
+	token, tokenHash, err := auth.NewToken()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	err = e.store.CreateSession(db.NewSession{
+		TokenHash: tokenHash, UserID: u.ID, DeviceName: "test",
+		CreatedAt: e.clock.Now(), ExpiresAt: e.clock.Now().Add(30 * 24 * time.Hour),
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return u, token
+}
+
+// authed returns the router behind a wrapper that adds the admin's token to
+// requests that carry no Authorization header, for tests that talk to the API
+// over a real listener with a plain http.Client.
+func (e *testEnv) authed() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := r.Header["Authorization"]; !ok && e.adminToken != "" {
+			r.Header.Set("Authorization", "Bearer "+e.adminToken)
+		}
+		e.handler.ServeHTTP(w, r)
+	})
+}
+
+func bearer(token string) []string { return []string{"Authorization", "Bearer " + token} }
+
+// anonymous is a header pair that stops do from adding the admin's token.
+var anonymous = []string{"Authorization", ""}
 
 // addFile writes an audio file under the music folder and returns its absolute path.
 func (e *testEnv) addFile(rel string, content []byte) string {
@@ -173,7 +297,7 @@ func (e *testEnv) addTrack(tr models.Track) int64 {
 
 func (e *testEnv) addPlaylist(name string, trackIDs ...int64) int64 {
 	e.t.Helper()
-	id, err := e.store.CreatePlaylist(name)
+	id, err := e.store.CreatePlaylist(e.admin.ID, name)
 	if err != nil || id == 0 {
 		e.t.Fatalf("create playlist %q: id=%d err=%v", name, id, err)
 	}
@@ -189,6 +313,9 @@ func (e *testEnv) addPlaylist(name string, trackIDs ...int64) int64 {
 func (e *testEnv) do(method, target string, body io.Reader, headers ...string) *httptest.ResponseRecorder {
 	e.t.Helper()
 	req := httptest.NewRequest(method, target, body)
+	if e.adminToken != "" {
+		req.Header.Set("Authorization", "Bearer "+e.adminToken)
+	}
 	for i := 0; i+1 < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
 	}
@@ -200,6 +327,53 @@ func (e *testEnv) do(method, target string, body io.Reader, headers ...string) *
 func (e *testEnv) get(target string, headers ...string) *httptest.ResponseRecorder {
 	e.t.Helper()
 	return e.do(http.MethodGet, target, nil, headers...)
+}
+
+// serve runs a prepared request through the router as is.
+func (e *testEnv) serve(req *http.Request) *httptest.ResponseRecorder {
+	e.t.Helper()
+	rec := httptest.NewRecorder()
+	e.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func (e *testEnv) postJSON(target, body string, headers ...string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	return e.do(http.MethodPost, target, strings.NewReader(body), append([]string{"Content-Type", "application/json"}, headers...)...)
+}
+
+func (e *testEnv) sendJSON(method, target, body string, headers ...string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	return e.do(method, target, strings.NewReader(body), append([]string{"Content-Type", "application/json"}, headers...)...)
+}
+
+// sessionReply is the reply of login, setup and register.
+type sessionReply struct {
+	Token     string      `json:"token"`
+	ExpiresAt time.Time   `json:"expires_at"`
+	User      models.User `json:"user"`
+}
+
+func decodeSession(t *testing.T, rec *httptest.ResponseRecorder, wantStatus int) sessionReply {
+	t.Helper()
+	if rec.Code != wantStatus {
+		t.Fatalf("status = %d, want %d; body %s", rec.Code, wantStatus, rec.Body.String())
+	}
+	var s sessionReply
+	if err := json.Unmarshal(rec.Body.Bytes(), &s); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if s.Token == "" {
+		t.Fatalf("no token in %s", rec.Body.String())
+	}
+	return s
+}
+
+// login signs in through the API as an anonymous client.
+func (e *testEnv) login(username, password string) sessionReply {
+	e.t.Helper()
+	body, _ := json.Marshal(map[string]string{"username": username, "password": password})
+	return decodeSession(e.t, e.postJSON("/login", string(body), anonymous...), http.StatusOK)
 }
 
 func decodeTracks(t *testing.T, rec *httptest.ResponseRecorder) []map[string]any {
@@ -265,3 +439,18 @@ func (panicStore) GetArtists() ([]models.ArtistGroup, error) { panic("boom: simu
 
 // explodingStore panics on every call; used to prove a route never touches the store.
 type explodingStore struct{ Store }
+
+// authOnlyStore answers the session lookup from the real database, which the
+// auth middleware needs, and panics on every other call.
+type authOnlyStore struct {
+	explodingStore
+	real *db.DB
+}
+
+func (s authOnlyStore) GetSession(h []byte, now time.Time) (models.User, db.SessionInfo, error) {
+	return s.real.GetSession(h, now)
+}
+
+func (s authOnlyStore) TouchSession(h []byte, lastUsed, expires time.Time) error {
+	return s.real.TouchSession(h, lastUsed, expires)
+}

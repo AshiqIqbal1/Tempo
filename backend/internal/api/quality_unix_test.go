@@ -189,7 +189,7 @@ func TestShutdownStopsRunningTranscodes(t *testing.T) {
 	id, _ := e.addFLAC("long")
 
 	const shutdownTimeout = 10 * time.Second
-	addr, done := startServer(t, ctx, NewServer("", e.handler, discardLogger()), shutdownTimeout)
+	addr, done := startServer(t, ctx, NewServer("", e.authed(), discardLogger()), shutdownTimeout)
 	resp, err := http.Get(fmt.Sprintf("http://%s/tracks/%d/stream?quality=medium", addr, id))
 	if err != nil {
 		t.Fatal(err)
@@ -258,7 +258,7 @@ func TestQualityBusyIsJSONUnavailable(t *testing.T) {
 	e := newEnv(t, withTranscoder(tc))
 	first, _ := e.addFLAC("first")
 	second, _ := e.addFLAC("second")
-	srv := httptest.NewServer(e.handler)
+	srv := httptest.NewServer(e.authed())
 	defer srv.Close()
 
 	resp, err := http.Get(fmt.Sprintf("%s/tracks/%d/stream?quality=medium", srv.URL, first))
@@ -298,7 +298,7 @@ while [ $i -lt 24 ]; do head -c 1048576 /dev/zero; sleep 0.03; i=$((i+1)); done
 	id, _ := e.addFLAC("long")
 
 	const timeout = 200 * time.Millisecond
-	srv := NewServer("", e.handler, discardLogger())
+	srv := NewServer("", e.authed(), discardLogger())
 	srv.WriteTimeout = timeout
 	srv.ReadTimeout = timeout
 	ctx, cancel := context.WithCancel(context.Background())

@@ -28,9 +28,8 @@ USER 10001:10001
 VOLUME /data
 EXPOSE 8081
 
-# busybox wget, so no curl is needed. /playlists is a cheap existing endpoint;
-# switch to /health once the server has one.
+# busybox wget, so no curl is needed. /health is the one route that needs no sign-in.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD wget -q -O /dev/null http://127.0.0.1:8081/playlists || exit 1
+    CMD wget -q -O /dev/null http://127.0.0.1:8081/health || exit 1
 
 ENTRYPOINT ["tempo"]

@@ -58,6 +58,12 @@ docker run --rm -u 0 -v <data-volume>:/data --entrypoint chown <image> -R 10001:
 
 Server starts on `:8081`. Scans in background — API available immediately.
 
+**First start:** nobody can use the library until an admin account exists. The server prints a one-time setup code to its stderr, which Docker keeps in the container log. The code is printed whatever `TEMPO_LOG_LEVEL` is set to. Read it, then create the admin with [`POST /setup`](#accounts-and-signing-in):
+
+```bash
+docker compose logs tempo | grep 'Setup code'
+```
+
 ### Configuration
 
 The server reads these environment variables and refuses to start, with a message naming each problem, if one is invalid.
@@ -69,12 +75,55 @@ The server reads these environment variables and refuses to start, with a messag
 | `TEMPO_PORT` | `8081` | Port to listen on. |
 | `TEMPO_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `TEMPO_LOG_FORMAT` | `text` | `text` or `json`. |
+| `TEMPO_ADMIN_USER` | (unset) | Optional. With `TEMPO_ADMIN_PASSWORD_FILE`, creates the first admin at startup instead of using the setup code. Set both or neither. |
+| `TEMPO_ADMIN_PASSWORD_FILE` | (unset) | Optional. Path of a file that holds that admin's password (at least 8 characters). It is read only while no admin exists, so you can delete it after the first start. |
+| `TEMPO_TRUSTED_PROXIES` | (unset) | Optional. Comma-separated IP addresses or CIDR ranges of reverse proxies, for example `127.0.0.1` or `172.18.0.0/16`. Only a request that comes from one of these has its `X-Forwarded-For` header believed, so each real client gets its own sign-in limit. Leave unset when clients connect directly. |
 
 The `TEMPO_TRANSCODE_*` settings are described under [Streaming quality](#streaming-quality) and are checked the same way.
 
 On `SIGTERM` (for example `docker stop`) the server stops accepting connections and gives running requests up to 8 seconds to finish. Running transcodes are stopped at once and their partial files deleted.
 
 **Supported formats:** mp3, flac, m4a, m4b, ogg, opus
+
+### Accounts and signing in
+
+Every route except `GET /health`, `POST /setup`, `POST /login` and `POST /register` needs a session token in an `Authorization: Bearer <token>` header. That includes streams and cover art. A token is never accepted in the URL.
+
+**Create the admin.** Use the setup code from the server's output (or set `TEMPO_ADMIN_USER` and `TEMPO_ADMIN_PASSWORD_FILE`, see [Configuration](#configuration)). The code is new on every start, works once, and stops working as soon as an admin exists. Typing it in lower case, with or without dashes, is fine.
+
+```bash
+curl -X POST http://localhost:8081/setup -H 'Content-Type: application/json' \
+  -d '{"code":"7G7SN-JFE8E-N2A8P-QSYHP","username":"owner","password":"a long passphrase"}'
+```
+
+The reply holds a `token` (shown once), its `expires_at` and the `user`. Playlists that existed before accounts belong to this first admin, in their original order. The auto playlists (`2021-2026`, `Audiobooks`) stay shared, and only an admin can change or delete them: a regular user who tries gets `403` with the code `system_playlist_read_only`.
+
+**Sign in later** with `POST /login` and `{"username":"...","password":"...","device_name":"Pixel 8"}` (`device_name` is optional). A wrong password and an unknown username both give `401 invalid username or password`. Sessions last 30 days and are renewed while you use them. `POST /logout` ends the current one. An expired, revoked or unknown token gets `401` with the code `session_expired`.
+
+**Add people.** An admin can create an account directly (`POST /users` with `username`, `password` and `role`, which is `user` or `admin`), or make a single-use invite code (`POST /invites`, valid 7 days, the code is shown once) that the person redeems with `POST /register` and `{"invite_code":"...","username":"...","password":"..."}`. An invite always creates a regular user; admin accounts come only from setup or `POST /users`. `PATCH /users/{id}` disables or re-enables an account, or sets a new password. Disabling, setting a new password and deleting (`DELETE /users/{id}`) all end that person's sessions at once. Deleting an account also deletes its playlists. The last enabled admin cannot be deleted or disabled. Signed-in users change their own password with `POST /me/password`.
+
+**Limits.** After 10 failed attempts for one username within a minute, further attempts get `429` with a `Retry-After` header; other usernames are not affected. Each client address also gets 30 attempts a minute across login, setup, register and password changes. Behind a reverse proxy every request arrives from the proxy's address, so without `TEMPO_TRUSTED_PROXIES` all clients share those 30, and one client sending bad guesses can lock everyone else out. With it set, the client address comes from `X-Forwarded-For`, but only for requests sent by a listed proxy. Any other client that sends the header has it ignored.
+
+**Locked out?** Run this on the server. It reads the new password from a file or standard input, not from the command line, and ends every session of that account:
+
+```bash
+docker compose exec -T tempo tempo admin reset-password owner < new-password.txt
+```
+
+**Passwords** are stored as argon2id hashes. The database keeps only the SHA-256 of each session token, so a copy of it cannot be used to sign in. Passwords and tokens are never written to the log.
+
+**HTTP and HTTPS.** The server speaks plain HTTP and logs a warning about it at startup. On a Tailscale network, WireGuard already encrypts the traffic. Anywhere else, a password and token would cross the network in clear text, so put HTTPS in front: `tailscale serve --bg 8081`, or a reverse proxy such as Caddy or nginx.
+
+When a proxy is in front, set `TEMPO_TRUSTED_PROXIES` to the address Tempo sees the proxy from:
+
+- **`tailscale serve`** on the same machine: `TEMPO_TRUSTED_PROXIES=127.0.0.1`.
+- **Caddy** on the same machine: `TEMPO_TRUSTED_PROXIES=127.0.0.1` (or `::1` if Caddy connects over IPv6). Caddy's `reverse_proxy` appends the client address to `X-Forwarded-For` by default. For example, `music.example.com { reverse_proxy 127.0.0.1:8081 }`.
+- **Caddy or nginx in Docker**: set it to the proxy container's subnet, such as `TEMPO_TRUSTED_PROXIES=172.18.0.0/16`, and make sure the proxy is the only thing that can reach port 8081 from that subnet.
+- **nginx**: add `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` to the location, because nginx does not send the header by default.
+
+To check the setup, make one wrong sign-in through the HTTPS address. The server logs `sign-in failed` with a `remote_ip`. That should be your own client address, not the proxy's (for example `127.0.0.1` or a `172.18.` address). If it is the proxy's address, the header is not reaching Tempo, or `TEMPO_TRUSTED_PROXIES` does not list that proxy.
+
+**App versions.** The mobile app does not have a sign-in screen yet. Until it does, it can still connect and check the server, but cannot load the library from a server that has accounts.
 
 ### Streaming quality
 
@@ -157,6 +206,7 @@ backend/
 ├── cmd/server/main.go        # entry point
 ├── internal/
 │   ├── api/                   # REST handlers
+│   ├── auth/                  # password hashing, tokens, rate limiter
 │   ├── config/                # environment settings
 │   ├── db/                    # SQLite queries
 │   ├── models/                # data types
@@ -177,9 +227,24 @@ frontend/lib/src/
 
 ## API
 
+Every route needs a session token (see [Accounts and signing in](#accounts-and-signing-in)) except the first four below.
+
 | Method | Endpoint | What |
 |--------|----------|------|
-| GET | `/health` | Liveness check: `{"status":"ok","version":"..."}` |
+| GET | `/health` | Liveness check, no sign-in: `{"status":"ok","version":"..."}` |
+| POST | `/setup` | Create the first admin: `{"code":"...","username":"...","password":"..."}`. 403 without the setup code |
+| POST | `/login` | `{"username":"...","password":"..."}` returns a session token |
+| POST | `/register` | Join with an invite: `{"invite_code":"...","username":"...","password":"..."}` |
+| POST | `/logout` | End the current session |
+| GET | `/me` | The signed-in user |
+| POST | `/me/password` | Change your password: `{"current_password":"...","new_password":"..."}` |
+| GET | `/users` | Admin only: accounts, with their playlist counts |
+| POST | `/users` | Admin only: create an account: `{"username":"...","password":"...","role":"user"}` |
+| PATCH | `/users/{id}` | Admin only: `{"disabled":true}` and/or `{"password":"..."}` |
+| DELETE | `/users/{id}` | Admin only: delete an account and its playlists |
+| GET | `/invites` | Admin only: unused invites |
+| POST | `/invites` | Admin only: make a single-use invite code for a regular user |
+| DELETE | `/invites/{id}` | Admin only: cancel an invite |
 | GET | `/tracks?limit=20&offset=0` | Paginated track list |
 | GET | `/tracks/shuffle?limit=100` | Random tracks |
 | GET | `/tracks/search?q=love&limit=30` | Search titles, artists and albums |
@@ -196,7 +261,7 @@ frontend/lib/src/
 | POST | `/playlists/{id}/tracks` | Add a track: `{"track_id":1}` |
 | DELETE | `/playlists/{id}/tracks/{trackId}` | Remove a track from a playlist |
 | DELETE | `/playlists/{id}` | Delete a playlist |
-| POST | `/scan` | Trigger rescan |
+| POST | `/scan` | Admin only: trigger rescan |
 
 `limit` is capped at 500. Track `path` values are relative to `MUSIC_DIR`. JSON responses over 1 KB are gzip-compressed when the client sends `Accept-Encoding: gzip`. Errors use one shape, with the status code set to match:
 
@@ -234,7 +299,7 @@ If your router has AP isolation (most do by default), your phone can't reach the
 1. **Tailscale** — install on both, use Tailscale IP
 2. **Disable AP isolation** — router-dependent
 
-The app includes `network_security_config.xml` for cleartext HTTP on Android.
+The app includes `network_security_config.xml` for cleartext HTTP on Android. Tailscale encrypts that traffic. On any other network, see [HTTP and HTTPS](#accounts-and-signing-in) before you sign in.
 
 ## Data and backups
 
