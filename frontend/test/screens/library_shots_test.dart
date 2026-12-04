@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:frontend/src/views/artist_detail.dart';
 import 'package:frontend/src/views/library.dart';
 import 'package:frontend/src/views/playlists.dart';
@@ -34,6 +35,7 @@ void main() {
   });
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     imageCache.clear();
     imageCache.clearLiveImages();
   });
@@ -147,6 +149,6 @@ void main() {
   });
 
   capture('S12-settings', (tester) async {
-    await show(tester, const SettingsView());
+    await show(tester, const Scaffold(body: SettingsView()));
   });
 }
