@@ -33,6 +33,7 @@ Future<void> main() async {
       androidNotificationChannelId: 'com.example.frontend.channel.audio',
       androidNotificationChannelName: 'Tempo',
       androidNotificationOngoing: true,
+      androidNotificationIcon: 'drawable/ic_stat_tempo',
     ),
   );
 

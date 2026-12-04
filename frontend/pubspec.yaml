@@ -42,7 +42,6 @@ dependencies:
   audio_service: ^0.18.15                                                 
   audio_session: ^0.1.21
   flutter_riverpod: ^2.6.1
-  flutter_launcher_icons: ^0.14.3
   dynamic_color: ^2.1.0
 
 dev_dependencies:
@@ -90,10 +89,3 @@ flutter:
     - family: Inter
       fonts:
         - asset: assets/fonts/Inter/Inter-Variable.ttf
-
-flutter_launcher_icons:
-  android: true
-  ios: true
-  image_path: "assets/icon.png"
-  adaptive_icon_background: "#0A0A0A"
-  adaptive_icon_foreground: "assets/icon.png"
