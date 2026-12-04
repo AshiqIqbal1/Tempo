@@ -67,21 +67,27 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
                 builder: (context, snap) => StreamBuilder<bool>(
                   stream: handler.player.shuffleModeEnabledStream,
                   initialData: handler.player.shuffleModeEnabled,
-                  builder: (context, shuffleSnap) {
-                    // The next song in the order it will play, which a
-                    // shuffle changes.
-                    final next = handler.upcomingEntries.firstOrNull?.track;
-                    final body = _Body(
-                      handler: handler,
-                      item: snap.data,
-                      next: next,
-                      shuffle: shuffleSnap.data ?? false,
-                      onOpenQueue: _openQueue,
-                    );
-                    return landscape
-                        ? _Landscape(body: body)
-                        : _Portrait(body: body);
-                  },
+                  builder: (context, shuffleSnap) => StreamBuilder<LoopMode>(
+                    stream: handler.player.loopModeStream,
+                    builder: (context, loopSnap) {
+                      final loop = loopSnap.data ?? LoopMode.off;
+                      // What the player will actually play next: shuffle
+                      // changes the order, repeat one replays this song and
+                      // repeat all wraps back to the start.
+                      final next = handler.nextEntry(loop)?.track;
+                      final body = _Body(
+                        handler: handler,
+                        item: snap.data,
+                        next: next,
+                        shuffle: shuffleSnap.data ?? false,
+                        repeatOne: loop == LoopMode.one,
+                        onOpenQueue: _openQueue,
+                      );
+                      return landscape
+                          ? _Landscape(body: body)
+                          : _Portrait(body: body);
+                    },
+                  ),
                 ),
               ),
             ),
@@ -99,6 +105,7 @@ class _Body {
     required this.item,
     required this.next,
     required this.shuffle,
+    required this.repeatOne,
     required this.onOpenQueue,
   });
 
@@ -106,6 +113,7 @@ class _Body {
   final MediaItem? item;
   final TrackModel? next;
   final bool shuffle;
+  final bool repeatOne;
   final VoidCallback onOpenQueue;
 
   Widget cover(double side) {
@@ -152,7 +160,12 @@ class _Body {
             onPressed: onOpenQueue,
           ),
         )
-      : _UpNext(track: next!, shuffle: shuffle, onTap: onOpenQueue);
+      : _UpNext(
+          track: next!,
+          shuffle: shuffle,
+          repeatOne: repeatOne,
+          onTap: onOpenQueue,
+        );
 }
 
 class _Portrait extends StatelessWidget {
@@ -673,11 +686,13 @@ class _UpNext extends ConsumerWidget {
   const _UpNext({
     required this.track,
     required this.shuffle,
+    required this.repeatOne,
     required this.onTap,
   });
 
   final TrackModel track;
   final bool shuffle;
+  final bool repeatOne;
   final VoidCallback onTap;
 
   @override
@@ -687,7 +702,11 @@ class _UpNext extends ConsumerWidget {
     const sp = TempoTokens.space;
     final thumbnails = ref.watch(mediaUrlsProvider);
 
-    final label = shuffle ? 'UP NEXT · SHUFFLE ON' : 'UP NEXT';
+    final label = repeatOne
+        ? 'UP NEXT · REPEAT ONE'
+        : shuffle
+        ? 'UP NEXT · SHUFFLE ON'
+        : 'UP NEXT';
     return Semantics(
       button: true,
       label: 'Up next: ${track.title}, ${track.artist}. Open the queue.',

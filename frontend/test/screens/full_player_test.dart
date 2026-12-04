@@ -669,4 +669,158 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('E3: Up next follows repeat mode', () {
+    FakePlayer loop(FakeHandler h) => h.player as FakePlayer;
+
+    String? cardText(WidgetTester tester) {
+      final card = find.byKey(const Key('up-next-card'));
+      if (card.evaluate().isEmpty) return null;
+      return find
+          .descendant(of: card, matching: find.byType(Text))
+          .evaluate()
+          .map((e) => (e.widget as Text).data)
+          .join('|');
+    }
+
+    Finder cardHas(String text) => find.descendant(
+      of: find.byKey(const Key('up-next-card')),
+      matching: find.textContaining(text),
+    );
+
+    _test('repeat one shows the same song, not the next', (tester) async {
+      final h = _handler(playing: 1, of: 3);
+      loop(h).fakeLoop = LoopMode.one;
+      await _open(tester, handler: h);
+      expect(cardHas('Song 1'), findsOneWidget);
+      expect(cardHas('Song 2'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('up-next-card')),
+          matching: find.text('UP NEXT · REPEAT ONE'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    _test('repeat one on the last song still shows that song', (tester) async {
+      final h = _handler(playing: 3, of: 3);
+      loop(h).fakeLoop = LoopMode.one;
+      await _open(tester, handler: h);
+      expect(cardHas('Song 3'), findsOneWidget);
+    });
+
+    _test('repeat all on the last song shows the first song', (tester) async {
+      final h = _handler(playing: 3, of: 3);
+      loop(h).fakeLoop = LoopMode.all;
+      await _open(tester, handler: h);
+      expect(cardHas('Song 1'), findsOneWidget);
+      expect(find.byTooltip('Queue'), findsNothing);
+    });
+
+    _test('repeat all before the last song shows the next song', (
+      tester,
+    ) async {
+      final h = _handler(playing: 1, of: 3);
+      loop(h).fakeLoop = LoopMode.all;
+      await _open(tester, handler: h);
+      expect(cardHas('Song 2'), findsOneWidget);
+    });
+
+    _test('repeat off on the last song has no card', (tester) async {
+      await _open(tester, handler: _handler(playing: 3, of: 3));
+      expect(find.byKey(const Key('up-next-card')), findsNothing);
+      expect(find.byTooltip('Queue'), findsOneWidget);
+    });
+
+    _test('shuffle with repeat all shows what the shuffle plays next', (
+      tester,
+    ) async {
+      final h = _handler(playing: 1, of: 3);
+      h.upcomingOverride = [_t(3), _t(2)];
+      loop(h).fakeLoop = LoopMode.all;
+      loop(h).fakeShuffle = true;
+      await _open(tester, handler: h);
+      expect(cardHas('Song 3'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('up-next-card')),
+          matching: find.text('UP NEXT · SHUFFLE ON'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    _test('shuffle with repeat all at the end wraps to the shuffle start', (
+      tester,
+    ) async {
+      final h = _handler(playing: 1, of: 3);
+      h.upcomingOverride = [];
+      h.wrapOverride = _t(2);
+      loop(h).fakeLoop = LoopMode.all;
+      loop(h).fakeShuffle = true;
+      await _open(tester, handler: h);
+      expect(cardHas('Song 2'), findsOneWidget);
+      expect(cardHas('Song 1'), findsNothing);
+    });
+
+    _test('a one song queue: off none, one and all show the song', (
+      tester,
+    ) async {
+      final h = _handler(playing: 1, of: 1);
+      await _open(tester, handler: h);
+      expect(find.byKey(const Key('up-next-card')), findsNothing);
+      loop(h).setLoop(LoopMode.one);
+      await _pumpEvents(tester);
+      expect(cardHas('Song 1'), findsOneWidget);
+      loop(h).setLoop(LoopMode.all);
+      await _pumpEvents(tester);
+      expect(cardHas('Song 1'), findsOneWidget);
+      loop(h).setLoop(LoopMode.off);
+      await _pumpEvents(tester);
+      expect(find.byKey(const Key('up-next-card')), findsNothing);
+    });
+
+    _test('an empty queue has no card in any repeat mode', (tester) async {
+      final h = FakeHandler();
+      await _open(tester, handler: h);
+      for (final mode in LoopMode.values) {
+        loop(h).setLoop(mode);
+        await _pumpEvents(tester);
+        expect(find.byKey(const Key('up-next-card')), findsNothing);
+      }
+    });
+
+    _test('toggling repeat while a song plays updates the card at once', (
+      tester,
+    ) async {
+      final h = _handler(playing: 1, of: 3);
+      await _open(tester, handler: h);
+      expect(cardHas('Song 2'), findsOneWidget);
+      loop(h).setLoop(LoopMode.one);
+      await _pumpEvents(tester);
+      expect(cardHas('Song 1'), findsOneWidget);
+      loop(h).setLoop(LoopMode.all);
+      await _pumpEvents(tester);
+      expect(cardHas('Song 2'), findsOneWidget);
+      loop(h).setLoop(LoopMode.off);
+      await _pumpEvents(tester);
+      expect(cardHas('Song 2'), findsOneWidget);
+      expect(cardText(tester), contains('UP NEXT'));
+    });
+
+    _test('toggling repeat on the last song swaps the card in and out', (
+      tester,
+    ) async {
+      final h = _handler(playing: 3, of: 3);
+      await _open(tester, handler: h);
+      expect(find.byKey(const Key('up-next-card')), findsNothing);
+      loop(h).setLoop(LoopMode.all);
+      await _pumpEvents(tester);
+      expect(cardHas('Song 1'), findsOneWidget);
+      loop(h).setLoop(LoopMode.off);
+      await _pumpEvents(tester);
+      expect(find.byKey(const Key('up-next-card')), findsNothing);
+    });
+  });
 }

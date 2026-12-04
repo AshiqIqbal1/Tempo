@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:frontend/src/theme/theme.dart';
 import 'package:frontend/src/widgets/cover.dart';
 import 'package:frontend/src/widgets/queue_view.dart';
@@ -426,6 +427,112 @@ void main() {
       await tester.drag(find.byType(Scrollable).last, const Offset(0, -300));
       await tester.pump();
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('the next song follows repeat mode', () {
+    FakePlayer loop(FakeHandler h) => h.player as FakePlayer;
+    final next = find.byKey(const Key('queue-next-highlight'));
+    Finder inNext(String text) =>
+        find.descendant(of: next, matching: find.text(text));
+
+    testWidgets('repeat off highlights the first upcoming song', (
+      tester,
+    ) async {
+      await _open(tester, handler: _queue(playing: 2, of: 4));
+      expect(next, findsOneWidget);
+      expect(inNext('Song 3'), findsOneWidget);
+    });
+
+    testWidgets('repeat one highlights the song that is playing', (
+      tester,
+    ) async {
+      final h = _queue(playing: 2, of: 4);
+      loop(h).fakeLoop = LoopMode.one;
+      await _open(tester, handler: h);
+      expect(next, findsOneWidget);
+      expect(inNext('Song 2'), findsOneWidget);
+      expect(inNext('Song 3'), findsNothing);
+      expect(find.text('Song 3'), findsOneWidget);
+    });
+
+    testWidgets('repeat all on the last song highlights the first song', (
+      tester,
+    ) async {
+      final h = _queue(playing: 4, of: 4);
+      loop(h).fakeLoop = LoopMode.all;
+      await _open(tester, handler: h);
+      expect(next, findsOneWidget);
+      expect(inNext('Song 1'), findsOneWidget);
+      expect(find.text('Nothing up next'), findsNothing);
+    });
+
+    testWidgets('repeat off on the last song has nothing next', (tester) async {
+      await _open(tester, handler: _queue(playing: 4, of: 4));
+      expect(next, findsNothing);
+      expect(find.text('Nothing up next'), findsOneWidget);
+    });
+
+    testWidgets('shuffle with repeat all highlights what shuffle plays', (
+      tester,
+    ) async {
+      final h = _queue(playing: 1, of: 4);
+      h.upcomingOverride = [];
+      h.wrapOverride = h.fakeTracks[2];
+      loop(h).fakeLoop = LoopMode.all;
+      loop(h).fakeShuffle = true;
+      await _open(tester, handler: h);
+      expect(inNext('Song 3'), findsOneWidget);
+    });
+
+    testWidgets('a one song queue: off none, one and all show the song', (
+      tester,
+    ) async {
+      final h = _queue(playing: 1, of: 1);
+      await _open(tester, handler: h);
+      expect(next, findsNothing);
+      loop(h).setLoop(LoopMode.one);
+      await tester.pump();
+      await tester.pump();
+      expect(inNext('Song 1'), findsOneWidget);
+      loop(h).setLoop(LoopMode.all);
+      await tester.pump();
+      await tester.pump();
+      expect(inNext('Song 1'), findsOneWidget);
+      loop(h).setLoop(LoopMode.off);
+      await tester.pump();
+      await tester.pump();
+      expect(next, findsNothing);
+    });
+
+    testWidgets('an empty queue has nothing next in any repeat mode', (
+      tester,
+    ) async {
+      final h = FakeHandler();
+      await _open(tester, handler: h);
+      for (final mode in LoopMode.values) {
+        loop(h).setLoop(mode);
+        await tester.pump();
+        await tester.pump();
+        expect(next, findsNothing);
+        expect(find.text('Nothing up next'), findsOneWidget);
+      }
+    });
+
+    testWidgets('toggling repeat while the queue is open updates it', (
+      tester,
+    ) async {
+      final h = _queue(playing: 2, of: 4);
+      await _open(tester, handler: h);
+      expect(inNext('Song 3'), findsOneWidget);
+      loop(h).setLoop(LoopMode.one);
+      await tester.pump();
+      await tester.pump();
+      expect(inNext('Song 2'), findsOneWidget);
+      loop(h).setLoop(LoopMode.off);
+      await tester.pump();
+      await tester.pump();
+      expect(inNext('Song 3'), findsOneWidget);
     });
   });
 }

@@ -142,6 +142,10 @@ class FakeHandler extends TempoAudioHandler {
   /// order differs from the list order.
   List<TrackModel>? upcomingOverride;
 
+  /// When set, the song a wrap-around (repeat all) starts from. Stands in
+  /// for a shuffled queue, whose first song is not the first in the list.
+  TrackModel? wrapOverride;
+
   /// Shows [t] as the current item, as the real handler does.
   void nowPlaying(TrackModel t, {List<TrackModel>? queue}) {
     fakeTracks = queue ?? [t];
@@ -206,6 +210,13 @@ class FakeHandler extends TempoAudioHandler {
           t,
         ),
     ];
+  }
+
+  @override
+  QueueEntry? get firstEntry {
+    final first = wrapOverride ?? (fakeTracks.isEmpty ? null : fakeTracks[0]);
+    if (first == null) return null;
+    return QueueEntry(fakeTracks.indexWhere((f) => f.id == first.id), first);
   }
 
   @override
