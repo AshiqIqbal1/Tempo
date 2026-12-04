@@ -27,37 +27,53 @@ func (a *Router) listTracks(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *Router) shuffleTracks(w http.ResponseWriter, r *http.Request) error {
-	limit, err := limitParam(r.URL.Query(), 100)
+	tracks, err := a.shuffleResults(r)
 	if err != nil {
 		return err
-	}
-	tracks, err := a.store.GetRandomTracks(limit)
-	if err != nil {
-		return internalError(err)
 	}
 	return a.writeTracks(w, r, tracks)
 }
 
+func (a *Router) shuffleResults(r *http.Request) ([]models.Track, error) {
+	limit, err := limitParam(r.URL.Query(), 100)
+	if err != nil {
+		return nil, err
+	}
+	tracks, err := a.store.GetRandomTracks(limit)
+	if err != nil {
+		return nil, internalError(err)
+	}
+	return tracks, nil
+}
+
 func (a *Router) searchTracks(w http.ResponseWriter, r *http.Request) error {
-	q := r.URL.Query()
-	limit, err := limitParam(q, 30)
+	tracks, err := a.searchResults(r)
 	if err != nil {
 		return err
 	}
+	return a.writeTracks(w, r, tracks)
+}
+
+func (a *Router) searchResults(r *http.Request) ([]models.Track, error) {
+	q := r.URL.Query()
+	limit, err := limitParam(q, 30)
+	if err != nil {
+		return nil, err
+	}
 	text := q.Get("q")
 	if text == "" {
-		return a.writeTracks(w, r, nil)
+		return nil, nil
 	}
 	// SQLite reads a NUL as the end of the LIKE pattern, and invalid UTF-8
 	// can never match a stored title.
 	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-		return badRequest("The search text must be valid UTF-8 without NUL characters.")
+		return nil, badRequest("The search text must be valid UTF-8 without NUL characters.")
 	}
 	tracks, err := a.store.SearchTracks(text, limit)
 	if err != nil {
-		return internalError(err)
+		return nil, internalError(err)
 	}
-	return a.writeTracks(w, r, tracks)
+	return tracks, nil
 }
 
 func (a *Router) listArtists(w http.ResponseWriter, r *http.Request) error {

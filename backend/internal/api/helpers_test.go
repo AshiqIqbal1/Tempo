@@ -91,6 +91,7 @@ func (b *logBuffer) waitForRequestLog(t *testing.T, n int) []map[string]any {
 
 type testEnv struct {
 	t        *testing.T
+	dbPath   string
 	musicDir string
 	store    *db.DB
 	logs     *logBuffer
@@ -117,7 +118,8 @@ func newEnv(t *testing.T, opts ...envOption) *testEnv {
 	if err := os.Mkdir(musicDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	store, err := db.New(filepath.Join(dir, "tempo.db"))
+	dbPath := filepath.Join(dir, "tempo.db")
+	store, err := db.New(dbPath)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
@@ -134,7 +136,7 @@ func newEnv(t *testing.T, opts ...envOption) *testEnv {
 	for _, fn := range opts {
 		fn(&o)
 	}
-	return &testEnv{t: t, musicDir: musicDir, store: store, logs: logs, logger: logger, opts: o, handler: NewRouter(o)}
+	return &testEnv{t: t, dbPath: dbPath, musicDir: musicDir, store: store, logs: logs, logger: logger, opts: o, handler: NewRouter(o)}
 }
 
 // addFile writes an audio file under the music folder and returns its absolute path.

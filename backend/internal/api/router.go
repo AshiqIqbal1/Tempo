@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
@@ -14,6 +15,8 @@ import (
 // Lookups of a single row return sql.ErrNoRows when the row does not exist,
 // and AddTrackToPlaylist wraps it when the playlist or the track does not.
 // CreatePlaylist returns db.ErrPlaylistExists when the name is taken.
+// The List methods are keyset-paginated: they return up to limit items after
+// the cursor, and db.ErrInvalidCursor for a cursor they did not make.
 type Store interface {
 	GetTracks(limit, offset int) ([]models.Track, error)
 	GetRandomTracks(limit int) ([]models.Track, error)
@@ -26,6 +29,12 @@ type Store interface {
 	GetAlbums() ([]models.AlbumGroup, error)
 	GetTracksByArtist(artist string) ([]models.Track, error)
 	GetTracksByAlbum(album, artist string) ([]models.Track, error)
+	ListTracks(after string, limit int) (models.Page[models.Track], error)
+	ListAlbums(after string, limit int) (models.Page[models.AlbumGroup], error)
+	ListArtists(search, after string, limit int) (models.Page[models.ArtistGroup], error)
+	ListArtistTracks(artist, after string, limit int) (models.Page[models.Track], error)
+	ListAlbumTracks(album, artist, after string, limit int) (models.Page[models.Track], error)
+	ListPlaylistTracks(playlistID int64, after string, limit int) (models.Page[models.Track], error)
 	GetPlaylists() ([]models.Playlist, error)
 	PlaylistExists(id int64) (bool, error)
 	CreatePlaylist(name string) (int64, error)
@@ -110,25 +119,60 @@ func NewRouter(opts Options) *Router {
 		})
 	}
 
-	a.handle("GET /health", a.health)
+	// The released app calls the routes without a prefix. They keep their
+	// shapes until the app moves to /api/v1, and are removed after that.
 	a.handle("GET /tracks", a.listTracks)
 	a.handle("GET /tracks/search", a.searchTracks)
 	a.handle("GET /tracks/shuffle", a.shuffleTracks)
-	a.handle("GET /tracks/{id}/stream", a.streamTrack)
-	a.handle("GET /tracks/{id}/art", a.trackArt)
-	a.handle("GET /tracks/{id}/art/thumbnail", a.trackThumbnail)
 	a.handle("GET /artists", a.listArtists)
 	a.handle("GET /artists/tracks", a.artistTracks)
 	a.handle("GET /albums", a.listAlbums)
 	a.handle("GET /albums/tracks", a.albumTracks)
-	a.handle("POST /scan", a.triggerScan)
 	a.handle("GET /playlists", a.listPlaylists)
-	a.handle("POST /playlists", a.createPlaylist)
 	a.handle("GET /playlists/{id}/tracks", a.playlistTracks)
-	a.handle("POST /playlists/{id}/tracks", a.addToPlaylist)
-	a.handle("DELETE /playlists/{id}/tracks/{trackId}", a.removeFromPlaylist)
-	a.handle("DELETE /playlists/{id}", a.deletePlaylist)
+
+	// Under /api/v1 every list is {"items":[...],"next":"..."}.
+	a.handleV1("GET /tracks", a.v1ListTracks)
+	a.handleV1("GET /tracks/search", a.v1SearchTracks)
+	a.handleV1("GET /tracks/shuffle", a.v1ShuffleTracks)
+	a.handleV1("GET /artists", a.v1ListArtists)
+	a.handleV1("GET /artists/tracks", a.v1ArtistTracks)
+	a.handleV1("GET /albums", a.v1ListAlbums)
+	a.handleV1("GET /albums/tracks", a.v1AlbumTracks)
+	a.handleV1("GET /playlists", a.v1ListPlaylists)
+	a.handleV1("GET /playlists/{id}/tracks", a.v1PlaylistTracks)
+
+	// Routes that are the same in both trees.
+	a.handleBoth("GET /health", a.health)
+	a.handleBoth("GET /tracks/{id}/stream", a.streamTrack)
+	a.handleBoth("GET /tracks/{id}/art", a.trackArt)
+	a.handleBoth("GET /tracks/{id}/art/thumbnail", a.trackThumbnail)
+	a.handleBoth("POST /scan", a.triggerScan)
+	a.handleBoth("POST /playlists", a.createPlaylist)
+	a.handleBoth("POST /playlists/{id}/tracks", a.addToPlaylist)
+	a.handleBoth("DELETE /playlists/{id}/tracks/{trackId}", a.removeFromPlaylist)
+	a.handleBoth("DELETE /playlists/{id}", a.deletePlaylist)
 	return a
+}
+
+// apiV1 is the prefix of the versioned API.
+const apiV1 = "/api/v1"
+
+// handleV1 registers a route under /api/v1. The pattern is written without
+// the prefix, such as "GET /tracks".
+func (a *Router) handleV1(pattern string, h handlerFunc) {
+	method, path, ok := strings.Cut(pattern, " ")
+	if !ok {
+		panic("route pattern needs a method: " + pattern)
+	}
+	a.handle(method+" "+apiV1+path, h)
+}
+
+// handleBoth registers a route that behaves the same without a prefix and
+// under /api/v1.
+func (a *Router) handleBoth(pattern string, h handlerFunc) {
+	a.handle(pattern, h)
+	a.handleV1(pattern, h)
 }
 
 func (a *Router) handle(pattern string, h handlerFunc) {

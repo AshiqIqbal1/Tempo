@@ -135,8 +135,8 @@ func TestMigrateV0FixtureWithOrphans(t *testing.T) {
 	}
 
 	conn := rawDB(t, path)
-	if got := pragmaString(t, conn, "user_version"); got != "1" {
-		t.Errorf("user_version = %q, want 1", got)
+	if got := pragmaString(t, conn, "user_version"); got != strconv.Itoa(latestVersion()) {
+		t.Errorf("user_version = %q, want %d", got, latestVersion())
 	}
 	if got := pragmaString(t, conn, "journal_mode"); got != "wal" {
 		t.Errorf("journal_mode = %q, want wal", got)
@@ -328,8 +328,8 @@ func TestDiskFullDuringMigrationRollsBack(t *testing.T) {
 		t.Fatalf("retry after freeing space: %v", err)
 	}
 	defer database.Close()
-	if got := pragmaString(t, rawDB(t, path), "user_version"); got != "1" {
-		t.Errorf("user_version after retry = %q, want 1", got)
+	if got := pragmaString(t, rawDB(t, path), "user_version"); got != strconv.Itoa(latestVersion()) {
+		t.Errorf("user_version after retry = %q, want %d", got, latestVersion())
 	}
 }
 
@@ -413,5 +413,116 @@ func TestCrashMidWriteKeepsIntegrity(t *testing.T) {
 				t.Errorf("%d tracks survived, but the child had committed %d", n, committed)
 			}
 		})
+	}
+}
+
+// indexColumns lists the key columns of an index as "name COLLATION", or nil
+// when the index does not exist.
+func indexColumns(t *testing.T, conn *sql.DB, index string) []string {
+	t.Helper()
+	rows, err := conn.Query(fmt.Sprintf("PRAGMA index_xinfo(%q)", index))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var cols []string
+	for rows.Next() {
+		var seqno, cid, desc, key int
+		var name, coll sql.NullString
+		if err := rows.Scan(&seqno, &cid, &name, &desc, &coll, &key); err != nil {
+			t.Fatal(err)
+		}
+		if key == 1 {
+			cols = append(cols, name.String+" "+coll.String)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return cols
+}
+
+func assertListIndexes(t *testing.T, conn *sql.DB) {
+	t.Helper()
+	for index, want := range map[string]string{
+		"idx_tracks_artist":            "artist BINARY,album BINARY,title BINARY",
+		"idx_tracks_album_artist":      "album BINARY,artist BINARY",
+		"idx_playlist_tracks_position": "playlist_id BINARY,position BINARY,track_id BINARY",
+	} {
+		if got := strings.Join(indexColumns(t, conn, index), ","); got != want {
+			t.Errorf("index %s has key columns %q, want %q", index, got, want)
+		}
+	}
+	// The NOCASE index on album could not serve the queries, which compare
+	// with the default collation, so it is gone. The title index is unrelated.
+	if cols := indexColumns(t, conn, "idx_tracks_album"); cols != nil {
+		t.Errorf("idx_tracks_album still exists with columns %v", cols)
+	}
+	if cols := indexColumns(t, conn, "idx_tracks_title"); cols == nil {
+		t.Errorf("idx_tracks_title was dropped")
+	}
+}
+
+func TestFreshDatabaseHasTheListIndexes(t *testing.T) {
+	_, path := openTestDB(t)
+	assertListIndexes(t, rawDB(t, path))
+}
+
+// A database that the previous release created (schema version 1) gets the
+// new indexes, and every row survives. The upgrade takes a backup first.
+func TestMigrateV1DatabaseAddsTheListIndexes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tempo.db")
+	ctx := context.Background()
+
+	pool, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(ctx, conn, path, migrations[:1]); err != nil {
+		t.Fatalf("building a version 1 database: %v", err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO tracks (title, artist, album, path) VALUES ('One', 'A', 'X', '/m/1.mp3'), ('Two', 'B', 'Y', '/m/2.mp3')`,
+		`INSERT INTO playlists (name) VALUES ('P')`,
+		`INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (1, 2, 0), (1, 1, 1)`,
+	} {
+		if _, err := conn.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn.Close()
+	pool.Close()
+	if got := pragmaString(t, rawDB(t, path), "user_version"); got != "1" {
+		t.Fatalf("setup: user_version = %q, want 1", got)
+	}
+	if cols := indexColumns(t, rawDB(t, path), "idx_tracks_artist"); strings.Join(cols, ",") != "artist NOCASE" {
+		t.Fatalf("setup: version 1 idx_tracks_artist has columns %v", cols)
+	}
+
+	database, err := New(path)
+	if err != nil {
+		t.Fatalf("upgrading a version 1 database: %v", err)
+	}
+	defer database.Close()
+
+	raw := rawDB(t, path)
+	if got := pragmaString(t, raw, "user_version"); got != strconv.Itoa(latestVersion()) {
+		t.Errorf("user_version = %q, want %d", got, latestVersion())
+	}
+	assertListIndexes(t, raw)
+	if _, err := os.Stat(path + ".pre-v2.bak"); err != nil {
+		t.Errorf("no backup before the upgrade: %v", err)
+	}
+	if n := countRows(t, raw, "SELECT COUNT(*) FROM tracks"); n != 2 {
+		t.Errorf("%d tracks after the upgrade, want 2", n)
+	}
+	tracks, err := database.GetPlaylistTracks(1, 10, 0)
+	if err != nil || len(tracks) != 2 || tracks[0].Title != "Two" || tracks[1].Title != "One" {
+		t.Errorf("playlist tracks after the upgrade = %+v, err %v; want Two then One", tracks, err)
 	}
 }
