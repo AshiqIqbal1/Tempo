@@ -17,6 +17,7 @@ import (
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/scanner"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/transcode"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/waveform"
 )
 
 // version is reported by GET /health. Release builds set it with
@@ -71,6 +72,10 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 		}
 	}()
 
+	// Waveforms are computed on first request with the same ffmpeg as the
+	// transcoder. Without ffmpeg the app keeps its plain seek bar.
+	waveforms := waveform.New(ctx, database, tcCfg.FFmpegPath)
+
 	router := api.NewRouter(api.Options{
 		Store:      database,
 		MusicDir:   cfg.MusicDir,
@@ -79,6 +84,7 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 		Scan:       func(context.Context) error { return scanner.Scan(cfg.MusicDir, database) },
 		Context:    ctx,
 		Transcoder: transcoder,
+		Waveforms:  waveforms,
 	})
 
 	ln, err := net.Listen("tcp", cfg.Addr())

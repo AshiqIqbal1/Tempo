@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:frontend/src/audio/handler.dart';
 import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/models/track.dart';
+import 'package:frontend/src/services/server_config.dart';
 import 'package:frontend/src/services/service.dart';
 import 'package:frontend/src/theme/theme.dart';
 import 'package:frontend/src/widgets/add_to_playlist.dart';
@@ -13,13 +14,14 @@ import 'package:frontend/src/widgets/cover.dart';
 import 'package:frontend/src/widgets/format.dart';
 import 'package:frontend/src/widgets/queue_view.dart';
 import 'package:frontend/src/widgets/wash.dart';
+import 'package:frontend/src/widgets/waveform.dart';
 import 'package:just_audio/just_audio.dart';
 
 /// How far a screen reader's increase and decrease move the seek bar.
 const _seekStep = Duration(seconds: 10);
 
 /// Now Playing. A bottom sheet over a gradient wash of the song's accent:
-/// cover, title, a plain seek bar (where the waveform goes later), the
+/// cover, title, the waveform (or the plain seek bar until peaks arrive), the
 /// controls, volume, and the next song.
 class FullPlayer extends ConsumerStatefulWidget {
   const FullPlayer({super.key});
@@ -342,9 +344,11 @@ class _Info extends StatelessWidget {
   }
 }
 
-/// A plain seek bar: a track, the accent filled up to the position, a thumb.
-/// Tap or drag to seek. It sits where the waveform will go.
-class _SeekBar extends StatelessWidget {
+/// The progress control. With the track's peaks it is the waveform: bars
+/// before the position in the accent, the rest faint. Without peaks (still
+/// being analysed, failed, or no ffmpeg on the server) it is the plain seek
+/// bar. Tap or drag to seek either way.
+class _SeekBar extends ConsumerWidget {
   const _SeekBar({required this.handler});
 
   final TempoAudioHandler handler;
@@ -368,12 +372,23 @@ class _SeekBar extends StatelessWidget {
     handler.seek(Duration(milliseconds: (f * total.inMilliseconds).round()));
   }
 
+  /// The peaks of the playing track, or null while there are none.
+  List<int>? _peaks(WidgetRef ref) {
+    final server = ref.watch(serverUrlProvider);
+    final trackId = int.tryParse(handler.mediaItem.valueOrNull?.id ?? '');
+    if (server == null || trackId == null) return null;
+    return ref
+        .watch(trackWaveformProvider((server: server, trackId: trackId)))
+        .valueOrNull
+        ?.peaks;
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
-    const z = TempoTokens.size;
     final accent = context.accent.color;
     final numerals = TempoTokens.type.numeral.copyWith(color: c.onWashMuted);
+    final peaks = _peaks(ref);
 
     return StreamBuilder<Duration>(
       stream: handler.player.positionStream,
@@ -384,6 +399,7 @@ class _SeekBar extends StatelessWidget {
         final progress = total > Duration.zero
             ? position.inMilliseconds / total.inMilliseconds
             : 0.0;
+        final fraction = progress.clamp(0.0, 1.0);
         final remaining = total > position ? total - position : Duration.zero;
 
         return Column(
@@ -415,51 +431,23 @@ class _SeekBar extends StatelessWidget {
                         _seekTo(fractionAt(d.localPosition.dx), total),
                     onHorizontalDragUpdate: (d) =>
                         _seekTo(fractionAt(d.localPosition.dx), total),
-                    child: SizedBox(
-                      height: z.minTouch,
-                      child: Stack(
-                        alignment: Alignment.center,
-                        clipBehavior: Clip.none,
-                        children: [
-                          SizedBox(
-                            key: const Key('seek-track'),
-                            height: z.seekTrack,
-                            child: ClipRRect(
-                              borderRadius: TempoTokens.radius.pillAll,
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(color: c.outline),
-                                child: Align(
-                                  alignment: AlignmentDirectional.centerStart,
-                                  child: FractionallySizedBox(
-                                    widthFactor: progress.clamp(0.0, 1.0),
-                                    child: DecoratedBox(
-                                      key: const Key('seek-fill'),
-                                      decoration: BoxDecoration(color: accent),
-                                    ),
-                                  ),
-                                ),
-                              ),
+                    child: peaks != null
+                        ? SizedBox(
+                            key: const Key('waveform-box'),
+                            height: kWaveformHeight,
+                            child: WaveformView(
+                              peaks: peaks,
+                              progress: fraction,
+                              played: accent,
+                              unplayed: c.white.withValues(alpha: 0.28),
                             ),
+                          )
+                        : _plainSeekTrack(
+                            c: c,
+                            accent: accent,
+                            fraction: fraction,
+                            width: width,
                           ),
-                          Positioned(
-                            left:
-                                width * progress.clamp(0.0, 1.0) -
-                                z.seekThumb / 2,
-                            child: SizedBox.square(
-                              key: const Key('seek-thumb'),
-                              dimension: z.seekThumb,
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: c.white,
-                                  shape: BoxShape.circle,
-                                  boxShadow: TempoTokens.shadow.cover,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
                   );
                 },
               ),
@@ -474,6 +462,59 @@ class _SeekBar extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+
+  /// The plain bar: a track, the accent filled to [fraction], and a thumb.
+  Widget _plainSeekTrack({
+    required TempoColors c,
+    required Color accent,
+    required double fraction,
+    required double width,
+  }) {
+    const z = TempoTokens.size;
+    return SizedBox(
+      height: z.minTouch,
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          SizedBox(
+            key: const Key('seek-track'),
+            height: z.seekTrack,
+            child: ClipRRect(
+              borderRadius: TempoTokens.radius.pillAll,
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: c.outline),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: FractionallySizedBox(
+                    widthFactor: fraction,
+                    child: DecoratedBox(
+                      key: const Key('seek-fill'),
+                      decoration: BoxDecoration(color: accent),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: width * fraction - z.seekThumb / 2,
+            child: SizedBox.square(
+              key: const Key('seek-thumb'),
+              dimension: z.seekThumb,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: c.white,
+                  shape: BoxShape.circle,
+                  boxShadow: TempoTokens.shadow.cover,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

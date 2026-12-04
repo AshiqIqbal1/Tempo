@@ -1,6 +1,7 @@
 import 'package:frontend/src/api/api_client.dart';
 import 'package:frontend/src/models/library.dart';
 import 'package:frontend/src/models/track.dart';
+import 'package:frontend/src/models/waveform.dart';
 
 /// What `POST /scan` reported.
 enum ScanStart { started, alreadyRunning }
@@ -42,6 +43,12 @@ class LibraryRepository {
 
   Future<List<AlbumSummary>> albums() =>
       _api.getList('/albums', AlbumSummary.tryParse);
+
+  /// The waveform of one track. A 404 (no such track or file) is thrown.
+  Future<Waveform> waveform(int trackId) async {
+    final body = await _api.getJson('/api/v1/tracks/$trackId/waveform');
+    return Waveform.parse(body);
+  }
 
   Future<ScanStart> scan() async {
     final body = await _api.postJson('/scan');

@@ -28,3 +28,12 @@ type Playlist struct {
 	Name       string `json:"name"`
 	TrackCount int    `json:"track_count"`
 }
+
+// Waveform is the stored analysis of a track's audio. It is valid only for the
+// source file it was computed from, identified by size and modification time.
+type Waveform struct {
+	Size    int64
+	ModTime int64  // Unix nanoseconds
+	Peaks   []byte // one value per point, 0..255; nil when the analysis failed
+	Failure string // why the analysis failed; empty when it succeeded
+}
