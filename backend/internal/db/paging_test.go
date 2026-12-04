@@ -112,7 +112,7 @@ func TestListTracksWalksEveryTrackOnce(t *testing.T) {
 
 func TestListOnEmptyDatabase(t *testing.T) {
 	database, _ := openTestDB(t)
-	pid, err := database.CreatePlaylist("Empty")
+	pid, err := database.CreatePlaylist(testOwner(t, database), "Empty")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +422,7 @@ func TestListPlaylistTracksFollowsPositionsAcrossGaps(t *testing.T) {
 	ids := seedTracks(t, database, 12, func(i int) models.Track {
 		return models.Track{Title: fmt.Sprintf("T%d", i), Artist: "A", Album: "B"}
 	})
-	pid, err := database.CreatePlaylist("Mix")
+	pid, err := database.CreatePlaylist(testOwner(t, database), "Mix")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,7 +526,7 @@ func TestInvalidCursorsAreRejected(t *testing.T) {
 	seedTracks(t, database, 5, func(i int) models.Track {
 		return models.Track{Title: fmt.Sprintf("T%d", i), Artist: "A", Album: fmt.Sprintf("B%d", i)}
 	})
-	pid, err := database.CreatePlaylist("P")
+	pid, err := database.CreatePlaylist(testOwner(t, database), "P")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -630,7 +630,7 @@ func TestOn50kLibrary(t *testing.T) {
 // 50,000-track database, the plan has no table scan and no temporary B-tree
 // for ORDER BY.
 func checkQueryPlans(t *testing.T, database *DB) {
-	pid, err := database.CreatePlaylist("Big")
+	pid, err := database.CreatePlaylist(testOwner(t, database), "Big")
 	if err != nil {
 		t.Fatal(err)
 	}

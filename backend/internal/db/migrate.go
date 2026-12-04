@@ -26,6 +26,7 @@ var migrations = []migration{
 	{1, "foreign keys on playlist entries, orphan entries removed", migrateV1},
 	{2, "indexes for artist, album and playlist track lists", migrateV2},
 	{3, "waveform peaks per track", migrateV3},
+	{4, "accounts, sessions, invites and playlist ownership", migrateV4},
 }
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
@@ -292,4 +293,79 @@ func migrateV3(ctx context.Context, tx *sql.Tx) error {
 			failure  TEXT NOT NULL DEFAULT ''
 		)`,
 	)
+}
+
+// migrateV4 adds accounts and moves playlists to the ownership model.
+//
+// Timestamps are Unix seconds. A session stores only the SHA-256 of its token,
+// and an invite only the SHA-256 of its code. Deleting a user deletes their
+// sessions, invites and playlists (and with them the playlist entries); the
+// library itself is shared and never touched.
+//
+// Playlists are rebuilt because UNIQUE(name) must become UNIQUE(owner_id,
+// name) and SQLite cannot drop a constraint. Every existing playlist keeps its
+// id and entries and starts without an owner: the first admin created adopts
+// the ones of kind 'user' (see CreateFirstAdmin). The auto playlists that
+// scans create become kind 'system', which have no owner and are unique by
+// name (NULLs never collide in a UNIQUE constraint, hence the partial index).
+func migrateV4(ctx context.Context, tx *sql.Tx) error {
+	// AUTOINCREMENT remembers the highest id ever used, even of deleted rows;
+	// the rebuilt table must not hand those ids out again.
+	var seq sql.NullInt64
+	if err := tx.QueryRowContext(ctx, "SELECT seq FROM sqlite_sequence WHERE name = 'playlists'").Scan(&seq); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
+	err := execAll(ctx, tx,
+		`CREATE TABLE users (
+			id            INTEGER PRIMARY KEY AUTOINCREMENT,
+			username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+			password_hash TEXT NOT NULL,
+			role          TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+			created_at    INTEGER NOT NULL,
+			disabled_at   INTEGER
+		)`,
+		`CREATE TABLE sessions (
+			token_hash   BLOB PRIMARY KEY CHECK (length(token_hash) = 32),
+			user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			created_at   INTEGER NOT NULL,
+			last_used_at INTEGER NOT NULL,
+			expires_at   INTEGER NOT NULL,
+			device_name  TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX idx_sessions_user ON sessions(user_id)`,
+		`CREATE INDEX idx_sessions_expires ON sessions(expires_at)`,
+		`CREATE TABLE invites (
+			id         INTEGER PRIMARY KEY AUTOINCREMENT,
+			code_hash  BLOB NOT NULL UNIQUE CHECK (length(code_hash) = 32),
+			role       TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+			created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			created_at INTEGER NOT NULL,
+			expires_at INTEGER NOT NULL
+		)`,
+		`CREATE TABLE playlists_v2 (
+			id       INTEGER PRIMARY KEY AUTOINCREMENT,
+			name     TEXT NOT NULL,
+			owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+			kind     TEXT NOT NULL DEFAULT 'user' CHECK (kind IN ('user', 'system')),
+			UNIQUE (owner_id, name)
+		)`,
+		`INSERT INTO playlists_v2 (id, name, owner_id, kind)
+			SELECT id, name, NULL,
+			       CASE WHEN name IN ('2021-2026', 'Audiobooks') THEN 'system' ELSE 'user' END
+			FROM playlists`,
+		`DROP TABLE playlists`,
+		`ALTER TABLE playlists_v2 RENAME TO playlists`,
+		`CREATE UNIQUE INDEX idx_playlists_system_name ON playlists(name) WHERE owner_id IS NULL`,
+		`CREATE INDEX idx_playlists_owner ON playlists(owner_id)`,
+	)
+	if err != nil {
+		return err
+	}
+	if seq.Valid {
+		if _, err := tx.ExecContext(ctx, "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'playlists'", seq.Int64); err != nil {
+			return err
+		}
+	}
+	return nil
 }

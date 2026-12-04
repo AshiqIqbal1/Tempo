@@ -18,6 +18,7 @@ type apiError struct {
 	code    string
 	message string
 	cause   error
+	header  http.Header // extra response headers, such as Retry-After
 }
 
 func (e *apiError) Error() string {
@@ -64,6 +65,9 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	if ae.status >= 500 && ae.cause != nil {
 		infoFrom(r).err = ae.cause
+	}
+	for k, v := range ae.header {
+		w.Header()[k] = v
 	}
 	_ = writeJSON(w, r, ae.status, errorBody{errorDetail{Code: ae.code, Message: ae.message}})
 }

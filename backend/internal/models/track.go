@@ -1,5 +1,7 @@
 package models
 
+import "time"
+
 type Track struct {
 	ID       int64   `json:"id"`
 	Title    string  `json:"title"`
@@ -36,4 +38,37 @@ type Waveform struct {
 	ModTime int64  // Unix nanoseconds
 	Peaks   []byte // one value per point, 0..255; nil when the analysis failed
 	Failure string // why the analysis failed; empty when it succeeded
+}
+
+// Roles an account can have.
+const (
+	RoleAdmin = "admin"
+	RoleUser  = "user"
+)
+
+// User is an account. The password hash never leaves the db package except
+// through GetUserCredentials.
+type User struct {
+	ID        int64     `json:"id"`
+	Username  string    `json:"username"`
+	Role      string    `json:"role"`
+	CreatedAt time.Time `json:"created_at"`
+	Disabled  bool      `json:"disabled"`
+}
+
+// UserListItem is a User with what an admin needs to see before deleting it:
+// deleting an account deletes the playlists it owns.
+type UserListItem struct {
+	User
+	PlaylistCount int `json:"playlist_count"`
+}
+
+// Invite is a pending one-time code that lets one person create an account.
+// The code itself is only shown when the invite is created.
+type Invite struct {
+	ID        int64     `json:"id"`
+	Role      string    `json:"role"`
+	CreatedBy int64     `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
 }

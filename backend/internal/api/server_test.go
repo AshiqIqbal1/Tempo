@@ -182,7 +182,7 @@ func TestWriteTimeoutIsStreamingSafe(t *testing.T) {
 	id := e.addTrack(models.Track{Title: "long", Path: e.addFile("long.m4b", big)})
 
 	mux := http.NewServeMux()
-	mux.Handle("/tracks/", e.handler)
+	mux.Handle("/tracks/", e.authed())
 	mux.HandleFunc("/plain", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(big) // a handler that does not opt out of the deadline
 	})

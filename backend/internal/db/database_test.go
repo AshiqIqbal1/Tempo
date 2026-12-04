@@ -135,13 +135,13 @@ func TestInsertTrackReturnsOwnIDForExistingPath(t *testing.T) {
 func TestCreatePlaylistDuplicateIsConflict(t *testing.T) {
 	database, _ := openTestDB(t)
 
-	id, err := database.CreatePlaylist("X")
+	id, err := database.CreatePlaylist(testOwner(t, database), "X")
 	if err != nil || id == 0 {
 		t.Fatalf("create X: id=%d err=%v", id, err)
 	}
 	mustInsert(t, database, "/music/a.mp3") // moves last_insert_rowid elsewhere
 
-	dup, err := database.CreatePlaylist("X")
+	dup, err := database.CreatePlaylist(testOwner(t, database), "X")
 	if !errors.Is(err, ErrPlaylistExists) {
 		t.Fatalf("duplicate create: err=%v, want ErrPlaylistExists", err)
 	}
@@ -157,7 +157,7 @@ func TestCreatePlaylistDuplicateIsConflict(t *testing.T) {
 		t.Errorf("playlists = %+v, want only id %d", playlists, id)
 	}
 
-	y, err := database.CreatePlaylist("Y")
+	y, err := database.CreatePlaylist(testOwner(t, database), "Y")
 	if err != nil || y == 0 || y == id {
 		t.Errorf("create Y after duplicate: id=%d err=%v", y, err)
 	}
@@ -175,7 +175,12 @@ func artOf(t *testing.T, conn *sql.DB, trackID int64) (data, thumb []byte) {
 func TestInsertTrackStoresArtAndPlaylists(t *testing.T) {
 	database, path := openTestDB(t)
 	conn := rawDB(t, path)
-	existing, err := database.CreatePlaylist("Audiobooks")
+	// An auto playlist that an earlier scan already created.
+	res, err := conn.Exec("INSERT INTO playlists (name, kind) VALUES ('Audiobooks', 'system')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	existing, err := res.LastInsertId()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +292,7 @@ func TestMissingRowsAreErrNoRows(t *testing.T) {
 func TestForeignKeysEnforced(t *testing.T) {
 	database, path := openTestDB(t)
 	trackID := mustInsert(t, database, "/music/a.mp3")
-	playlistID, err := database.CreatePlaylist("P")
+	playlistID, err := database.CreatePlaylist(testOwner(t, database), "P")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +323,7 @@ func TestForeignKeysEnforced(t *testing.T) {
 
 func TestAddTrackToPlaylistIsIdempotentAndOrdered(t *testing.T) {
 	database, _ := openTestDB(t)
-	playlistID, err := database.CreatePlaylist("P")
+	playlistID, err := database.CreatePlaylist(testOwner(t, database), "P")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +379,7 @@ func simulateScan(t *testing.T, database *DB, prefix string, n int, stop <-chan 
 func TestConcurrentReadsDuringWrites(t *testing.T) {
 	database, _ := openTestDB(t)
 	seed := mustInsert(t, database, "/music/seed.mp3")
-	if _, err := database.CreatePlaylist("P"); err != nil {
+	if _, err := database.CreatePlaylist(testOwner(t, database), "P"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -427,7 +432,7 @@ func TestConcurrentReadsDuringWrites(t *testing.T) {
 
 func TestAddToPlaylistDuringScan(t *testing.T) {
 	database, path := openTestDB(t)
-	playlistID, err := database.CreatePlaylist("During scan")
+	playlistID, err := database.CreatePlaylist(testOwner(t, database), "During scan")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,17 +519,18 @@ func TestListReadsReportErrorsMidIteration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	playlistID, err := database.CreatePlaylist("All")
-	if err != nil {
-		t.Fatal(err)
-	}
 	for i := 0; i < 2000; i++ {
 		nt := track(fmt.Sprintf("/music/Artist/Album/%04d - Track %d.mp3", i, i))
-		nt.Playlists = []string{"All"}
+		nt.Playlists = []string{"All"} // a system playlist, as scans create them
 		if _, _, err := database.InsertTrack(nt); err != nil {
 			t.Fatal(err)
 		}
 	}
+	all, err := database.GetPlaylistByName("All")
+	if err != nil {
+		t.Fatal(err)
+	}
+	playlistID := all.ID
 	if err := database.Close(); err != nil { // checkpoints the WAL into the file
 		t.Fatal(err)
 	}

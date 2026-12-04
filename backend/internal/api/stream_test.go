@@ -145,7 +145,9 @@ func TestStreamWithSymlinkedMusicDir(t *testing.T) {
 	h := NewRouter(o)
 	id := e.addTrack(models.Track{Title: "song", Path: filepath.Join(link, "A", "song.ogg")})
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", fmt.Sprintf("/tracks/%d/stream", id), nil))
+	req := httptest.NewRequest("GET", fmt.Sprintf("/tracks/%d/stream", id), nil)
+	req.Header.Set("Authorization", "Bearer "+e.adminToken)
+	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), content) {
 		t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
 	}
@@ -156,7 +158,7 @@ func TestClientDisconnectMidStreamIsQuiet(t *testing.T) {
 	e := newEnv(t)
 	big := bytes.Repeat([]byte{0xAB}, 16<<20)
 	id := e.addTrack(models.Track{Title: "big", Path: e.addFile("big.flac", big)})
-	srv := httptest.NewServer(e.handler)
+	srv := httptest.NewServer(e.authed())
 	defer srv.Close()
 
 	resp, err := http.Get(fmt.Sprintf("%s/tracks/%d/stream", srv.URL, id))

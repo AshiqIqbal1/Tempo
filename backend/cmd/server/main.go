@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/api"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/config"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/scanner"
@@ -25,6 +27,18 @@ import (
 var version = "dev"
 
 func main() {
+	// "tempo admin ..." is the way back in for an admin who lost their
+	// password. It never starts the server.
+	if len(os.Args) > 1 && os.Args[1] == "admin" {
+		os.Exit(adminCommand(os.Args[2:], adminIO{
+			stdin:      os.Stdin,
+			stdinIsTTY: isTerminal(os.Stdin),
+			stdout:     os.Stdout,
+			stderr:     os.Stderr,
+			getenv:     os.Getenv,
+		}))
+	}
+
 	cfg, err := config.Load(os.Getenv)
 	// Transcodes are cached next to the database unless configured otherwise.
 	tcCfg, tcErr := transcode.ConfigFromEnv(dataDir(cfg.DBPath), os.Getenv)
@@ -56,6 +70,17 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("open database %q: %w", cfg.DBPath, err)
 	}
+	defer func() {
+		if err := database.Close(); err != nil {
+			logger.Warn("closing the database", "error", err)
+		}
+	}()
+
+	hasher := auth.NewDefaultHasher()
+	setupCode, err := prepareAccounts(ctx, database, hasher, cfg, logger, os.Stderr, time.Now())
+	if err != nil {
+		return err
+	}
 
 	transcoder, err := transcode.New(tcCfg)
 	if err != nil {
@@ -77,14 +102,17 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 	waveforms := waveform.New(ctx, database, tcCfg.FFmpegPath)
 
 	router := api.NewRouter(api.Options{
-		Store:      database,
-		MusicDir:   cfg.MusicDir,
-		Version:    version,
-		Logger:     logger,
-		Scan:       func(context.Context) error { return scanner.Scan(cfg.MusicDir, database) },
-		Context:    ctx,
-		Transcoder: transcoder,
-		Waveforms:  waveforms,
+		Store:          database,
+		MusicDir:       cfg.MusicDir,
+		Version:        version,
+		Logger:         logger,
+		Scan:           func(context.Context) error { return scanner.Scan(cfg.MusicDir, database) },
+		Context:        ctx,
+		Transcoder:     transcoder,
+		Waveforms:      waveforms,
+		Hasher:         hasher,
+		SetupCode:      setupCode,
+		TrustedProxies: cfg.TrustedProxies,
 	})
 
 	ln, err := net.Listen("tcp", cfg.Addr())
@@ -93,6 +121,7 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 	}
 	logger.Info("server started", "addr", ln.Addr().String(), "version", version,
 		"music_dir", cfg.MusicDir, "db_path", cfg.DBPath)
+	warnPlainHTTP(logger, ln.Addr().String())
 
 	// Scan in the background so the API is available immediately.
 	if err := router.StartScan("startup"); err != nil {
@@ -100,6 +129,17 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 	}
 
 	return api.Serve(ctx, api.NewServer(cfg.Addr(), router, logger), ln, logger, api.ShutdownTimeout)
+}
+
+// isTerminal reports whether f is an interactive terminal. /dev/null is a
+// character device too, but nobody types into it.
+func isTerminal(f *os.File) bool {
+	info, err := f.Stat()
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	null, err := os.Stat(os.DevNull)
+	return err != nil || !os.SameFile(info, null)
 }
 
 // dataDir is the folder that holds the database file. DB_PATH may be a plain

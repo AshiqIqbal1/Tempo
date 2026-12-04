@@ -4,9 +4,13 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/transcode"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/waveform"
@@ -15,7 +19,11 @@ import (
 // Store is the data access the HTTP layer needs. *db.DB implements it.
 // Lookups of a single row return sql.ErrNoRows when the row does not exist,
 // and AddTrackToPlaylist wraps it when the playlist or the track does not.
-// CreatePlaylist returns db.ErrPlaylistExists when the name is taken.
+// CreatePlaylist returns db.ErrPlaylistExists when the owner already has a
+// playlist with that name. The account methods return db.ErrUserExists,
+// db.ErrSetupDone, db.ErrLastAdmin and db.ErrInviteInvalid as their comments
+// say, and sql.ErrNoRows for a missing row. GetSession returns sql.ErrNoRows
+// for a token that is unknown, expired or belongs to a disabled user.
 // The List methods are keyset-paginated: they return up to limit items after
 // the cursor, and db.ErrInvalidCursor for a cursor they did not make.
 type Store interface {
@@ -38,11 +46,31 @@ type Store interface {
 	ListPlaylistTracks(playlistID int64, after string, limit int) (models.Page[models.Track], error)
 	GetPlaylists() ([]models.Playlist, error)
 	PlaylistExists(id int64) (bool, error)
-	CreatePlaylist(name string) (int64, error)
+	CreatePlaylist(ownerID int64, name string) (int64, error)
 	GetPlaylistTracks(playlistID int64, limit, offset int) ([]models.Track, error)
 	AddTrackToPlaylist(playlistID, trackID int64) error
 	RemoveTrackFromPlaylist(playlistID, trackID int64) error
 	DeletePlaylist(playlistID int64) error
+	PlaylistIsSystem(id int64) (bool, error)
+
+	CreateFirstAdmin(username, passwordHash string, now time.Time) (models.User, error)
+	CreateUser(username, passwordHash, role string, now time.Time) (models.User, error)
+	GetUserCredentials(username string) (models.User, string, error)
+	GetUser(id int64) (models.User, error)
+	ListUsers() ([]models.UserListItem, error)
+	DeleteUser(id int64) error
+	SetUserDisabled(id int64, disabled bool, now time.Time) error
+	SetPasswordHash(userID int64, passwordHash string) error
+	CreateSession(s db.NewSession) error
+	GetSession(tokenHash []byte, now time.Time) (models.User, db.SessionInfo, error)
+	TouchSession(tokenHash []byte, lastUsed, expires time.Time) error
+	DeleteSession(tokenHash []byte) error
+	DeleteSessions(userID int64, except []byte) error
+	PurgeSessions(now time.Time) error
+	CreateInvite(n db.NewInvite) (models.Invite, error)
+	ListInvites(now time.Time) ([]models.Invite, error)
+	DeleteInvite(id int64) error
+	RedeemInvite(codeHash []byte, username, passwordHash string, now time.Time) (models.User, error)
 }
 
 // ScanFunc indexes the music folder. Its context is the server's root context,
@@ -69,6 +97,17 @@ type Options struct {
 	// Waveforms serves GET /api/v1/tracks/{id}/waveform. It may be nil, in
 	// which case every track reports its waveform as unavailable.
 	Waveforms *waveform.Analyzer
+	// SetupCode is the one-time code that creates the first admin through
+	// POST /setup. Leave it empty when an admin exists or setup is closed.
+	SetupCode string
+	// Hasher hashes and verifies passwords. The default is argon2id with the
+	// OWASP minimum parameters.
+	Hasher PasswordHasher
+	// Now is the clock for sessions, invites and rate limits. The default is time.Now.
+	Now func() time.Time
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For header
+	// names the client address. Empty trusts no one.
+	TrustedProxies []netip.Prefix
 }
 
 // Router is the API's http.Handler. It also runs library scans, one at a time,
@@ -84,6 +123,16 @@ type Router struct {
 
 	transcoder *transcode.Manager
 	waveforms  *waveform.Analyzer
+
+	hasher      PasswordHasher
+	now         func() time.Time
+	setup       *setupGate
+	userLimiter *auth.Limiter // sign-in attempts per username
+	ipLimiter   *auth.Limiter // sign-in and code attempts per client address
+	// trustedProxies are the peers whose X-Forwarded-For names the client.
+	trustedProxies []netip.Prefix
+	routes         []string // every registered pattern; the tests check each one is protected
+	adminRoutes    []string // the patterns only admins may call
 
 	scanMu   sync.Mutex
 	scanning bool
@@ -107,7 +156,20 @@ func NewRouter(opts Options) *Router {
 
 		transcoder: opts.Transcoder,
 		waveforms:  opts.Waveforms,
+
+		hasher:         opts.Hasher,
+		now:            opts.Now,
+		setup:          &setupGate{code: opts.SetupCode},
+		trustedProxies: opts.TrustedProxies,
 	}
+	if a.hasher == nil {
+		a.hasher = auth.NewDefaultHasher()
+	}
+	if a.now == nil {
+		a.now = time.Now
+	}
+	a.userLimiter = auth.NewLimiter(signInAttemptsPerUsername, signInWindow, a.now)
+	a.ipLimiter = auth.NewLimiter(signInAttemptsPerAddress, signInWindow, a.now)
 	if a.logger == nil {
 		a.logger = slog.Default()
 	}
@@ -127,6 +189,8 @@ func NewRouter(opts Options) *Router {
 
 	// The released app calls the routes without a prefix. They keep their
 	// shapes until the app moves to /api/v1, and are removed after that.
+	// Every route needs a signed-in user unless it is registered with
+	// public (no session) or admin (an admin session).
 	a.handle("GET /tracks", a.listTracks)
 	a.handle("GET /tracks/search", a.searchTracks)
 	a.handle("GET /tracks/shuffle", a.shuffleTracks)
@@ -152,39 +216,83 @@ func NewRouter(opts Options) *Router {
 	a.handleV1("GET /tracks/{id}/waveform", a.trackWaveform)
 
 	// Routes that are the same in both trees.
-	a.handleBoth("GET /health", a.health)
+	a.publicBoth("GET /health", a.health)
+	a.publicBoth("POST /setup", a.setupAdmin)
+	a.publicBoth("POST /login", a.login)
+	a.publicBoth("POST /register", a.register)
+
+	a.handleBoth("POST /logout", a.logout)
+	a.handleBoth("GET /me", a.me)
+	a.handleBoth("POST /me/password", a.changePassword)
 	a.handleBoth("GET /tracks/{id}/stream", a.streamTrack)
 	a.handleBoth("GET /tracks/{id}/art", a.trackArt)
 	a.handleBoth("GET /tracks/{id}/art/thumbnail", a.trackThumbnail)
-	a.handleBoth("POST /scan", a.triggerScan)
 	a.handleBoth("POST /playlists", a.createPlaylist)
 	a.handleBoth("POST /playlists/{id}/tracks", a.addToPlaylist)
 	a.handleBoth("DELETE /playlists/{id}/tracks/{trackId}", a.removeFromPlaylist)
 	a.handleBoth("DELETE /playlists/{id}", a.deletePlaylist)
+
+	a.adminBoth("POST /scan", a.triggerScan)
+	a.adminBoth("GET /users", a.listUsers)
+	a.adminBoth("POST /users", a.createUser)
+	a.adminBoth("PATCH /users/{id}", a.updateUser)
+	a.adminBoth("DELETE /users/{id}", a.deleteUser)
+	a.adminBoth("GET /invites", a.listInvites)
+	a.adminBoth("POST /invites", a.createInvite)
+	a.adminBoth("DELETE /invites/{id}", a.deleteInvite)
 	return a
 }
 
 // apiV1 is the prefix of the versioned API.
 const apiV1 = "/api/v1"
 
-// handleV1 registers a route under /api/v1. The pattern is written without
-// the prefix, such as "GET /tracks".
-func (a *Router) handleV1(pattern string, h handlerFunc) {
+// v1Pattern puts the /api/v1 prefix into a route pattern written without it,
+// such as "GET /tracks".
+func v1Pattern(pattern string) string {
 	method, path, ok := strings.Cut(pattern, " ")
 	if !ok {
 		panic("route pattern needs a method: " + pattern)
 	}
-	a.handle(method+" "+apiV1+path, h)
+	return method + " " + apiV1 + path
 }
 
+// handleV1 registers a route under /api/v1 that needs a signed-in user.
+func (a *Router) handleV1(pattern string, h handlerFunc) { a.handle(v1Pattern(pattern), h) }
+
 // handleBoth registers a route that behaves the same without a prefix and
-// under /api/v1.
+// under /api/v1, and needs a signed-in user.
 func (a *Router) handleBoth(pattern string, h handlerFunc) {
 	a.handle(pattern, h)
 	a.handleV1(pattern, h)
 }
 
-func (a *Router) handle(pattern string, h handlerFunc) {
+// publicBoth is handleBoth for a route that works without a session.
+func (a *Router) publicBoth(pattern string, h handlerFunc) {
+	a.public(pattern, h)
+	a.public(v1Pattern(pattern), h)
+}
+
+// adminBoth is handleBoth for a route that needs a signed-in admin.
+func (a *Router) adminBoth(pattern string, h handlerFunc) {
+	a.admin(pattern, h)
+	a.admin(v1Pattern(pattern), h)
+}
+
+// handle registers a route that needs a signed-in user. It is the default: a
+// route is only open if it is registered with public.
+func (a *Router) handle(pattern string, h handlerFunc) { a.add(pattern, a.requireSession(h)) }
+
+// public registers a route that works without a session.
+func (a *Router) public(pattern string, h handlerFunc) { a.add(pattern, h) }
+
+// admin registers a route that needs a signed-in admin.
+func (a *Router) admin(pattern string, h handlerFunc) {
+	a.adminRoutes = append(a.adminRoutes, pattern)
+	a.add(pattern, a.requireSession(a.requireAdmin(h)))
+}
+
+func (a *Router) add(pattern string, h handlerFunc) {
+	a.routes = append(a.routes, pattern)
 	a.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		if err := h(w, r); err != nil {
 			writeError(w, r, err)

@@ -160,8 +160,13 @@ func TestMigrateV0FixtureWithOrphans(t *testing.T) {
 		t.Errorf("%d art rows after migration, want 2", n)
 	}
 
-	// The migrated database behaves like a new one.
-	if _, err := database.CreatePlaylist("Favourites"); !errors.Is(err, ErrPlaylistExists) {
+	// The migrated database behaves like a new one. Existing playlists belong
+	// to the first admin, so that admin cannot create a second Favourites.
+	admin, err := database.CreateFirstAdmin("owner", "h", time.Now())
+	if err != nil {
+		t.Fatalf("CreateFirstAdmin on the migrated database: %v", err)
+	}
+	if _, err := database.CreatePlaylist(admin.ID, "Favourites"); !errors.Is(err, ErrPlaylistExists) {
 		t.Errorf("creating an existing playlist after migration: err=%v, want ErrPlaylistExists", err)
 	}
 	id, created, err := database.InsertTrack(track("/music/Artist 0/Album 0/02 - Track 2.mp3"))
@@ -186,7 +191,7 @@ func TestMigrateFreshDatabaseTakesNoBackup(t *testing.T) {
 	if len(matches) > 0 {
 		t.Errorf("fresh database was backed up: %v", matches)
 	}
-	if _, err := database.CreatePlaylist("first"); err != nil {
+	if _, err := database.CreatePlaylist(testOwner(t, database), "first"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -524,5 +529,201 @@ func TestMigrateV1DatabaseAddsTheListIndexes(t *testing.T) {
 	tracks, err := database.GetPlaylistTracks(1, 10, 0)
 	if err != nil || len(tracks) != 2 || tracks[0].Title != "Two" || tracks[1].Title != "One" {
 		t.Errorf("playlist tracks after the upgrade = %+v, err %v; want Two then One", tracks, err)
+	}
+}
+
+// buildV1Fixture returns a database as the release that stopped at migration 1
+// left it: the v0 fixture with only the first migration applied.
+func buildV1Fixture(t *testing.T, dir string) string { return buildFixture(t, dir, 1) }
+
+// buildFixture returns the v0 fixture with the first n migrations applied.
+func buildFixture(t *testing.T, dir string, n int) string {
+	t.Helper()
+	path := buildV0Fixture(t, dir)
+	ctx := context.Background()
+	pool, err := sql.Open("sqlite", writerDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := migrate(ctx, conn, path, migrations[:n]); err != nil {
+		t.Fatalf("building version %d fixture: %v", n, err)
+	}
+	return path
+}
+
+func columnNames(t *testing.T, conn *sql.DB, table string) []string {
+	t.Helper()
+	rows, err := conn.Query("SELECT name FROM pragma_table_info(?) ORDER BY cid", table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+func TestMigrateV1AddsAccountsAndKeepsEveryPlaylist(t *testing.T) {
+	if latestVersion() < 4 {
+		t.Fatalf("latestVersion() = %d, want at least 4", latestVersion())
+	}
+	dir := t.TempDir()
+	path := buildV1Fixture(t, dir)
+	conn := rawDB(t, path)
+	if got := pragmaString(t, conn, "user_version"); got != "1" {
+		t.Fatalf("v1 fixture user_version = %q", got)
+	}
+	// Ids burned by deleted playlists must not be handed out again.
+	if _, err := conn.Exec("UPDATE sqlite_sequence SET seq = 40 WHERE name = 'playlists'"); err != nil {
+		t.Fatal(err)
+	}
+	entriesBefore := playlistRows(t, conn)
+
+	database, err := New(path)
+	if err != nil {
+		t.Fatalf("New on a v1 database: %v", err)
+	}
+	defer database.Close()
+
+	bak := rawDB(t, path+".pre-v2.bak")
+	if got := pragmaString(t, bak, "user_version"); got != "1" {
+		t.Errorf("pre-v2 backup user_version = %q, want 1", got)
+	}
+	if got := pragmaString(t, conn, "user_version"); got != strconv.Itoa(latestVersion()) {
+		t.Errorf("user_version = %q, want %d", got, latestVersion())
+	}
+	assertNoForeignKeyViolations(t, conn)
+
+	// Same ids, same names, no owner yet, the auto playlists marked as system.
+	type row struct {
+		id    int64
+		name  string
+		owner sql.NullInt64
+		kind  string
+	}
+	rows, err := conn.Query("SELECT id, name, owner_id, kind FROM playlists ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.name, &r.owner, &r.kind); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, r)
+	}
+	rows.Close()
+	want := []struct {
+		id   int64
+		name string
+		kind string
+	}{{1, "2021-2026", "system"}, {2, "Audiobooks", "system"}, {3, "Favourites", "user"}, {4, "Mix", "user"}, {5, "mix", "user"}}
+	if len(got) != len(want) {
+		t.Fatalf("playlists after migration = %+v, want %d rows", got, len(want))
+	}
+	for i, w := range want {
+		if got[i].id != w.id || got[i].name != w.name || got[i].kind != w.kind || got[i].owner.Valid {
+			t.Errorf("playlist %d = %+v, want id %d %q kind %q with no owner", i, got[i], w.id, w.name, w.kind)
+		}
+	}
+	if after := playlistRows(t, conn); fmt.Sprint(after) != fmt.Sprint(entriesBefore) {
+		t.Errorf("playlist entries changed:\n got %v\nwant %v", after, entriesBefore)
+	}
+
+	for table, cols := range map[string]string{
+		"users":    "id username password_hash role created_at disabled_at",
+		"sessions": "token_hash user_id created_at last_used_at expires_at device_name",
+		"invites":  "id code_hash role created_by created_at expires_at",
+	} {
+		if got := strings.Join(columnNames(t, conn, table), " "); got != cols {
+			t.Errorf("%s columns = %q, want %q", table, got, cols)
+		}
+	}
+
+	// New playlists continue after the old high-water mark.
+	u, err := database.CreateUser("owner", "h", "admin", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := database.CreatePlaylist(u.ID, "Fresh")
+	if err != nil || id <= 40 {
+		t.Errorf("new playlist id = %d (err %v), want above 40", id, err)
+	}
+
+	// Names are unique per owner, and among system playlists.
+	other, _ := database.CreateUser("other", "h", "user", time.Now())
+	if _, err := database.CreatePlaylist(other.ID, "Fresh"); err != nil {
+		t.Errorf("same name for a different owner: %v", err)
+	}
+	if _, err := conn.Exec("INSERT INTO playlists (name, kind) VALUES ('2021-2026', 'system')"); err == nil {
+		t.Errorf("a second system playlist with the same name was accepted")
+	}
+	if _, err := conn.Exec("INSERT INTO users (username, password_hash, role, created_at) VALUES ('x', 'h', 'root', 0)"); err == nil {
+		t.Errorf("a user with an unknown role was accepted")
+	}
+}
+
+func TestMigrationsAreNotRepeated(t *testing.T) {
+	dir := t.TempDir()
+	path := buildV1Fixture(t, dir)
+	first, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+	sum := fileSHA256(t, path+".pre-v2.bak")
+	second, err := New(path)
+	if err != nil {
+		t.Fatalf("second open: %v", err)
+	}
+	defer second.Close()
+	if got := fileSHA256(t, path+".pre-v2.bak"); got != sum {
+		t.Errorf("backup rewritten on reopening an up-to-date database")
+	}
+}
+
+// A database from the release that added the waveforms (version 3) gets
+// accounts and keeps every playlist and entry. The upgrade takes a backup first.
+func TestMigrateV3AddsAccountsAndKeepsEveryPlaylist(t *testing.T) {
+	dir := t.TempDir()
+	path := buildFixture(t, dir, 3)
+	conn := rawDB(t, path)
+	if got := pragmaString(t, conn, "user_version"); got != "3" {
+		t.Fatalf("v3 fixture user_version = %q", got)
+	}
+	entriesBefore := playlistRows(t, conn)
+
+	database, err := New(path)
+	if err != nil {
+		t.Fatalf("New on a v3 database: %v", err)
+	}
+	defer database.Close()
+
+	if got := pragmaString(t, rawDB(t, path+".pre-v4.bak"), "user_version"); got != "3" {
+		t.Errorf("pre-v4 backup user_version = %q, want 3", got)
+	}
+	if got := pragmaString(t, conn, "user_version"); got != "4" {
+		t.Errorf("user_version = %q, want 4", got)
+	}
+	assertNoForeignKeyViolations(t, conn)
+	assertListIndexes(t, conn)
+	if after := playlistRows(t, conn); fmt.Sprint(after) != fmt.Sprint(entriesBefore) {
+		t.Errorf("playlist entries changed:\n got %v\nwant %v", after, entriesBefore)
+	}
+	if got := strings.Join(columnNames(t, conn, "users"), " "); got != "id username password_hash role created_at disabled_at" {
+		t.Errorf("users columns = %q", got)
 	}
 }
