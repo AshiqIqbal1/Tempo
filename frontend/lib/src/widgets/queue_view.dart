@@ -37,100 +37,106 @@ class QueueSheet extends ConsumerWidget {
           child: StreamBuilder<MediaItem?>(
             stream: handler.mediaItem,
             initialData: handler.mediaItem.valueOrNull,
-            builder: (context, _) {
-              final current = handler.currentTrack;
-              final upcoming = handler.upcomingEntries;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Center(child: SheetHandle()),
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      TempoTokens.size.gutter,
-                      sp.sm,
-                      TempoTokens.size.gutter,
-                      sp.xs,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Semantics(
-                            header: true,
-                            child: Text(
-                              'Queue',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.titleMedium.copyWith(color: c.text),
-                            ),
-                          ),
-                        ),
-                        Text(
-                          '${upcoming.length} upcoming',
-                          style: t.bodySmall.copyWith(color: c.textSecondary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (current != null) ...[
-                    _SectionLabel('Now playing'),
+            builder: (context, _) => StreamBuilder<List<MediaItem>>(
+              stream: handler.queue,
+              initialData: handler.queue.valueOrNull,
+              builder: (context, _) {
+                final current = handler.currentTrack;
+                final upcoming = handler.upcomingEntries;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Center(child: SheetHandle()),
                     Padding(
-                      key: const Key('queue-now-playing'),
-                      padding: EdgeInsets.symmetric(
-                        horizontal: sp.sm,
-                        vertical: sp.xxs,
+                      padding: EdgeInsets.fromLTRB(
+                        TempoTokens.size.gutter,
+                        sp.sm,
+                        TempoTokens.size.gutter,
+                        sp.xs,
                       ),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Color.alphaBlend(
-                            context.accent.color.withValues(
-                              alpha: TempoTokens.wash.tintSoft,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Semantics(
+                              header: true,
+                              child: Text(
+                                'Queue',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: t.titleMedium.copyWith(color: c.text),
+                              ),
                             ),
-                            c.surface1,
                           ),
-                          borderRadius: TempoTokens.radius.cardAll,
+                          Text(
+                            '${upcoming.length} upcoming',
+                            style: t.bodySmall.copyWith(color: c.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (current != null) ...[
+                      _SectionLabel('Now playing'),
+                      Padding(
+                        key: const Key('queue-now-playing'),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: sp.sm,
+                          vertical: sp.xxs,
                         ),
-                        child: TrackRow(
-                          title: current.title,
-                          subtitle: current.artist,
-                          coverUrl: thumbnails.thumbnail(current.id).toString(),
-                          coverAccent: current.accent,
-                          playing: true,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Color.alphaBlend(
+                              context.accent.color.withValues(
+                                alpha: TempoTokens.wash.tintSoft,
+                              ),
+                              c.surface1,
+                            ),
+                            borderRadius: TempoTokens.radius.cardAll,
+                          ),
+                          child: TrackRow(
+                            title: current.title,
+                            subtitle: current.artist,
+                            coverUrl: thumbnails
+                                .thumbnail(current.id)
+                                .toString(),
+                            coverAccent: current.accent,
+                            playing: true,
+                          ),
                         ),
                       ),
+                    ],
+                    _SectionLabel('Next up'),
+                    Expanded(
+                      child: upcoming.isEmpty
+                          ? Center(
+                              child: Text(
+                                'Nothing up next',
+                                style: t.body.copyWith(color: c.textSecondary),
+                              ),
+                            )
+                          : ListView.builder(
+                              itemCount: upcoming.length,
+                              itemBuilder: (context, index) {
+                                final track = upcoming[index].track;
+                                final queueIndex = upcoming[index].index;
+                                return _QueueRow(
+                                  track: track,
+                                  thumbnailUrl: thumbnails
+                                      .thumbnail(track.id)
+                                      .toString(),
+                                  onTap: () {
+                                    handler.skipToIndex(queueIndex);
+                                    Navigator.pop(context);
+                                  },
+                                  onRemove: () =>
+                                      handler.removeFromQueue(queueIndex),
+                                );
+                              },
+                            ),
                     ),
                   ],
-                  _SectionLabel('Next up'),
-                  Expanded(
-                    child: upcoming.isEmpty
-                        ? Center(
-                            child: Text(
-                              'Nothing up next',
-                              style: t.body.copyWith(color: c.textSecondary),
-                            ),
-                          )
-                        : ListView.builder(
-                            itemCount: upcoming.length,
-                            itemBuilder: (context, index) {
-                              final track = upcoming[index].track;
-                              final queueIndex = upcoming[index].index;
-                              return _QueueRow(
-                                track: track,
-                                thumbnailUrl: thumbnails
-                                    .thumbnail(track.id)
-                                    .toString(),
-                                onTap: () {
-                                  handler.skipToIndex(queueIndex);
-                                  Navigator.pop(context);
-                                },
-                                onRemove: () =>
-                                    handler.removeFromQueue(queueIndex),
-                              );
-                            },
-                          ),
-                  ),
-                ],
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
       ),

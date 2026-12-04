@@ -222,7 +222,13 @@ class FakeHandler extends TempoAudioHandler {
   @override
   void removeFromQueue(int index) {
     removed = index;
-    if (index >= 0 && index < fakeTracks.length) fakeTracks.removeAt(index);
+    if (index < 0 || index >= fakeTracks.length) return;
+    fakeTracks.removeAt(index);
+    // The real handler's queue stream emits once the player drops the song.
+    queue.add([
+      for (final t in fakeTracks)
+        MediaItem(id: t.id.toString(), title: t.title, artist: t.artist),
+    ]);
   }
 
   @override

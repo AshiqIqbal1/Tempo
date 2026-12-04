@@ -183,6 +183,22 @@ void main() {
       expect(h.removed, 3);
     });
 
+    testWidgets('a second swipe removes the song it was made on', (
+      tester,
+    ) async {
+      final h = _queue();
+      await _open(tester, handler: h);
+      await tester.drag(find.text('Song 3'), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      await tester.drag(find.text('Song 4'), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(
+        [for (final t in h.fakeTracks) t.title],
+        ['Song 1', 'Song 2', 'Song 5', 'Song 6'],
+      );
+      expect(find.text('3 upcoming'), findsOneWidget);
+    });
+
     testWidgets(
       'mid swipe the row shows a Remove action on the danger colour',
       (tester) async {

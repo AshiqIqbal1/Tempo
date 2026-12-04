@@ -511,6 +511,35 @@ void main() {
       );
     });
 
+    _test('turning shuffle on when the song is last in the shuffled order '
+        'swaps the card for the queue button', (tester) async {
+      final h = _handler(playing: 1, of: 3);
+      await _open(tester, handler: h);
+      expect(find.byKey(const Key('up-next-card')), findsOneWidget);
+      // Shuffled queue: song 1 plays last, so nothing comes after it.
+      h.upcomingOverride = [];
+      (h.player as FakePlayer).setShuffle(true);
+      await _pumpEvents(tester);
+      expect(find.byKey(const Key('up-next-card')), findsNothing);
+      expect(find.byTooltip('Queue'), findsOneWidget);
+    });
+
+    _test('turning shuffle on at the last linear song shows the card for '
+        'the song the shuffle plays next', (tester) async {
+      final h = _handler(playing: 3, of: 3);
+      await _open(tester, handler: h);
+      expect(find.byKey(const Key('up-next-card')), findsNothing);
+      // Shuffled queue: after song 3 comes song 1.
+      h.upcomingOverride = [_t(1)];
+      (h.player as FakePlayer).setShuffle(true);
+      await _pumpEvents(tester);
+      final card = find.byKey(const Key('up-next-card'));
+      expect(
+        find.descendant(of: card, matching: find.textContaining('Song 1')),
+        findsOneWidget,
+      );
+    });
+
     _test(
       'at the end of the queue there is no card, and the queue button is back',
       (tester) async {

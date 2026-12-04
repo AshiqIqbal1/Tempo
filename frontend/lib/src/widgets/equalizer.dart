@@ -362,43 +362,45 @@ class _Band extends StatelessWidget {
               onChangeEnd();
             }
           : null,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: enabled ? (d) => _at(d.localPosition.dy) : null,
-        onVerticalDragStart: enabled ? (d) => _at(d.localPosition.dy) : null,
-        onVerticalDragUpdate: enabled ? (d) => _at(d.localPosition.dy) : null,
-        onTapUp: enabled ? (_) => onChangeEnd() : null,
-        onTapCancel: enabled ? onChangeEnd : null,
-        onVerticalDragEnd: enabled ? (_) => onChangeEnd() : null,
-        onVerticalDragCancel: enabled ? onChangeEnd : null,
-        child: Column(
-          children: [
-            SizedBox(height: TempoTokens.size.eqCurveHeight),
-            SizedBox(height: TempoTokens.space.xxs),
-            Center(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: TempoTokens.size.eqBand),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _gainText(gain),
-                      key: Key('eq-gain-$index'),
-                      maxLines: 1,
-                      style: gainStyle,
-                    ),
-                    Text(
-                      _hzText(hz),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: labelStyle,
-                    ),
-                  ],
-                ),
+      child: Column(
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragDown: enabled ? (d) => _at(d.localPosition.dy) : null,
+            onVerticalDragUpdate: enabled
+                ? (d) => _at(d.localPosition.dy)
+                : null,
+            onVerticalDragEnd: enabled ? (_) => onChangeEnd() : null,
+            onVerticalDragCancel: enabled ? onChangeEnd : null,
+            child: SizedBox(
+              width: double.infinity,
+              height: TempoTokens.size.eqCurveHeight,
+            ),
+          ),
+          SizedBox(height: TempoTokens.space.xxs),
+          Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: TempoTokens.size.eqBand),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _gainText(gain),
+                    key: Key('eq-gain-$index'),
+                    maxLines: 1,
+                    style: gainStyle,
+                  ),
+                  Text(
+                    _hzText(hz),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: labelStyle,
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
