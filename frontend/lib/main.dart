@@ -22,6 +22,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 late TempoAudioHandler _audioHandler;
 
+const tempoAudioServiceConfig = AudioServiceConfig(
+  androidNotificationChannelId: 'com.example.frontend.channel.audio',
+  androidNotificationChannelName: 'Tempo',
+  androidNotificationOngoing: true,
+  androidNotificationIcon: 'drawable/ic_stat_tempo',
+);
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -29,11 +36,7 @@ Future<void> main() async {
 
   _audioHandler = await AudioService.init(
     builder: () => TempoAudioHandler(),
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 'com.example.frontend.channel.audio',
-      androidNotificationChannelName: 'Tempo',
-      androidNotificationOngoing: true,
-    ),
+    config: tempoAudioServiceConfig,
   );
 
   runApp(

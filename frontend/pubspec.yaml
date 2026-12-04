@@ -28,6 +28,7 @@ environment:
 # the latest version available on pub.dev. To see which dependencies have newer
 # versions available, run `flutter pub outdated`.
 dependencies:
+  # Launcher icons are hand-built from tool/app_icon (tool/build_app_icon.sh), not generated.
   flutter:
     sdk: flutter
 
@@ -42,7 +43,6 @@ dependencies:
   audio_service: ^0.18.15                                                 
   audio_session: ^0.1.21
   flutter_riverpod: ^2.6.1
-  flutter_launcher_icons: ^0.14.3
   dynamic_color: ^2.1.0
 
 dev_dependencies:
@@ -50,6 +50,7 @@ dev_dependencies:
     sdk: flutter
   just_audio_platform_interface: ^4.6.0
   yaml: ^3.1.0
+  xml: ^6.6.1
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
@@ -90,10 +91,3 @@ flutter:
     - family: Inter
       fonts:
         - asset: assets/fonts/Inter/Inter-Variable.ttf
-
-flutter_launcher_icons:
-  android: true
-  ios: true
-  image_path: "assets/icon.png"
-  adaptive_icon_background: "#0A0A0A"
-  adaptive_icon_foreground: "assets/icon.png"
