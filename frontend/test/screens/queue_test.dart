@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/src/theme/theme.dart';
@@ -228,6 +230,161 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 600));
       expect(h.removed, -1);
+    });
+
+    group('swipe removal keeps the sheet and the queue in step', () {
+      /// The titles under Next up, in the order the sheet lists them.
+      List<String> sheetTitles(WidgetTester tester) {
+        final rows = [
+          for (final w in tester.widgetList<TrackRow>(find.byType(TrackRow)))
+            w.title,
+        ];
+        final playing = find.byKey(const Key('queue-now-playing'));
+        return playing.evaluate().isEmpty ? rows : rows.sublist(1);
+      }
+
+      /// The titles the player queue holds, in queue order.
+      List<String> queueTitles(FakeHandler h) => [
+        for (final t in h.fakeTracks) t.title,
+      ];
+
+      Future<void> swipe(WidgetTester tester, String title) async {
+        await tester.drag(find.text(title), const Offset(-500, 0));
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets(
+        'a swipe removes the row at once and the song from the queue',
+        (tester) async {
+          final h = _queue();
+          await _open(tester, handler: h);
+          await swipe(tester, 'Song 4');
+          expect(find.text('Song 4'), findsNothing);
+          expect(queueTitles(h), [
+            'Song 1',
+            'Song 2',
+            'Song 3',
+            'Song 5',
+            'Song 6',
+          ]);
+          expect(find.text('4 upcoming'), findsOneWidget);
+        },
+      );
+
+      testWidgets(
+        'after one swipe, the next swipe removes exactly its own song',
+        (tester) async {
+          final h = _queue();
+          await _open(tester, handler: h);
+          await swipe(tester, 'Song 3');
+          await swipe(tester, 'Song 5');
+          expect(queueTitles(h), ['Song 1', 'Song 2', 'Song 4', 'Song 6']);
+          expect(sheetTitles(tester), ['Song 2', 'Song 4', 'Song 6']);
+        },
+      );
+
+      testWidgets('removing the first upcoming song', (tester) async {
+        final h = _queue();
+        await _open(tester, handler: h);
+        await swipe(tester, 'Song 2');
+        expect(queueTitles(h), [
+          'Song 1',
+          'Song 3',
+          'Song 4',
+          'Song 5',
+          'Song 6',
+        ]);
+        expect(sheetTitles(tester), ['Song 3', 'Song 4', 'Song 5', 'Song 6']);
+      });
+
+      testWidgets('removing the last song', (tester) async {
+        final h = _queue();
+        await _open(tester, handler: h);
+        await swipe(tester, 'Song 6');
+        expect(queueTitles(h), [
+          'Song 1',
+          'Song 2',
+          'Song 3',
+          'Song 4',
+          'Song 5',
+        ]);
+        expect(sheetTitles(tester), ['Song 2', 'Song 3', 'Song 4', 'Song 5']);
+      });
+
+      testWidgets('removing the only song that is not playing', (tester) async {
+        final h = _queue(of: 2);
+        await _open(tester, handler: h);
+        await swipe(tester, 'Song 2');
+        expect(queueTitles(h), ['Song 1']);
+        expect(find.text('Nothing up next'), findsOneWidget);
+        expect(find.text('0 upcoming'), findsOneWidget);
+      });
+
+      testWidgets(
+        'rapid swipes before the player reports back each remove their own song',
+        (tester) async {
+          final h = _queue()..removeGate = Completer<void>();
+          await _open(tester, handler: h);
+          await swipe(tester, 'Song 3');
+          await swipe(tester, 'Song 4');
+          await swipe(tester, 'Song 5');
+          expect(sheetTitles(tester), ['Song 2', 'Song 6']);
+          h.removeGate!.complete();
+          await tester.pumpAndSettle();
+          expect(queueTitles(h), ['Song 1', 'Song 2', 'Song 6']);
+          expect(sheetTitles(tester), ['Song 2', 'Song 6']);
+          expect(find.text('2 upcoming'), findsOneWidget);
+        },
+      );
+
+      testWidgets(
+        'a removal made before the current song keeps the highlight on it',
+        (tester) async {
+          final h = _queue(playing: 3);
+          await _open(tester, handler: h);
+          await h.removeFromQueue(0);
+          await tester.pumpAndSettle();
+          final now = find.byKey(const Key('queue-now-playing'));
+          expect(
+            find.descendant(of: now, matching: find.text('Song 3')),
+            findsOneWidget,
+          );
+          expect(sheetTitles(tester), ['Song 4', 'Song 5', 'Song 6']);
+          await swipe(tester, 'Song 5');
+          expect(queueTitles(h), ['Song 2', 'Song 3', 'Song 4', 'Song 6']);
+          expect(
+            find.descendant(of: now, matching: find.text('Song 3')),
+            findsOneWidget,
+          );
+          expect(sheetTitles(tester), ['Song 4', 'Song 6']);
+        },
+      );
+
+      testWidgets(
+        'a track change while a removal is in flight keeps the list and highlight right',
+        (tester) async {
+          final h = _queue()..removeGate = Completer<void>();
+          await _open(tester, handler: h);
+          await swipe(tester, 'Song 4');
+          h.advanceTo(2);
+          await tester.pump();
+          h.removeGate!.complete();
+          await tester.pumpAndSettle();
+          expect(queueTitles(h), [
+            'Song 1',
+            'Song 2',
+            'Song 3',
+            'Song 5',
+            'Song 6',
+          ]);
+          final now = find.byKey(const Key('queue-now-playing'));
+          expect(
+            find.descendant(of: now, matching: find.text('Song 3')),
+            findsOneWidget,
+          );
+          expect(sheetTitles(tester), ['Song 5', 'Song 6']);
+        },
+      );
     });
 
     testWidgets('nothing up next says so', (tester) async {

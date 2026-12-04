@@ -122,6 +122,17 @@ class FakeHandler extends TempoAudioHandler {
   int skipsPrevious = 0;
   int loopCycles = 0;
   int removed = -1;
+
+  /// When set, a removal reaches the player's index and order only once this
+  /// completes, as the native player reports removals asynchronously. The
+  /// track list changes at once, as the real handler's does.
+  Completer<void>? removeGate;
+
+  /// The player's play order as last reported, in queue positions.
+  List<int>? _seenOrder;
+
+  List<int> get _order =>
+      _seenOrder ?? [for (var i = 0; i < fakeTracks.length; i++) i];
   final List<Duration> seeked = [];
 
   /// When set, this is what the queue says plays next, whatever the order
@@ -132,6 +143,7 @@ class FakeHandler extends TempoAudioHandler {
   /// Shows [t] as the current item, as the real handler does.
   void nowPlaying(TrackModel t, {List<TrackModel>? queue}) {
     fakeTracks = queue ?? [t];
+    _seenOrder = null;
     fakeIndex = fakeTracks.indexWhere((x) => x.id == t.id).clamp(0, 1 << 20);
     mediaItem.add(
       MediaItem(
@@ -171,6 +183,15 @@ class FakeHandler extends TempoAudioHandler {
 
   @override
   List<QueueEntry> get upcomingEntries {
+    if (upcomingOverride == null) {
+      final order = _order;
+      final pos = order.indexOf(fakeIndex);
+      if (pos < 0) return const [];
+      return [
+        for (final i in order.skip(pos + 1))
+          if (i < fakeTracks.length) QueueEntry(i, fakeTracks[i]),
+      ];
+    }
     final tracks =
         upcomingOverride ??
         (fakeIndex + 1 < fakeTracks.length
@@ -220,15 +241,36 @@ class FakeHandler extends TempoAudioHandler {
   void toggleShuffle() => shuffles++;
 
   @override
-  void removeFromQueue(int index) {
+  Future<void> removeFromQueue(int index) async {
     removed = index;
     if (index < 0 || index >= fakeTracks.length) return;
+    _seenOrder ??= [for (var i = 0; i < fakeTracks.length; i++) i];
     fakeTracks.removeAt(index);
+    final gate = removeGate;
+    if (gate != null) await gate.future;
+    _seenOrder = [
+      for (final i in _seenOrder!)
+        if (i != index) i > index ? i - 1 : i,
+    ];
+    if (index < fakeIndex) fakeIndex--;
     // The real handler's queue stream emits once the player drops the song.
     queue.add([
       for (final t in fakeTracks)
         MediaItem(id: t.id.toString(), title: t.title, artist: t.artist),
     ]);
+  }
+
+  /// Moves playback to queue position [index], as the player does when a
+  /// track ends on its own.
+  void advanceTo(int index) {
+    fakeIndex = index;
+    mediaItem.add(
+      MediaItem(
+        id: fakeTracks[index].id.toString(),
+        title: fakeTracks[index].title,
+        artist: fakeTracks[index].artist,
+      ),
+    );
   }
 
   @override

@@ -1,6 +1,7 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:frontend/src/audio/handler.dart';
 import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:frontend/src/services/service.dart';
@@ -10,11 +11,46 @@ import 'package:frontend/src/widgets/track_row.dart';
 
 /// The queue: what is playing and what comes next. Tap a song to jump to it,
 /// swipe it away to take it out of the queue.
-class QueueSheet extends ConsumerWidget {
+class QueueSheet extends ConsumerStatefulWidget {
   const QueueSheet({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<QueueSheet> createState() => _QueueSheetState();
+}
+
+class _QueueSheetState extends ConsumerState<QueueSheet> {
+  /// Removals made from this sheet whose player update has not landed yet.
+  /// The player reports positions a moment after a removal, so while any is
+  /// in flight this sheet keeps its own positions, which move with each swipe.
+  int _inFlight = 0;
+  TrackModel? _current;
+  List<QueueEntry> _upcoming = const [];
+
+  /// Takes the handler's queue whenever no removal from this sheet is pending.
+  void _sync(TempoAudioHandler handler) {
+    if (_inFlight > 0) return;
+    _current = handler.currentTrack;
+    _upcoming = handler.upcomingEntries;
+  }
+
+  void _remove(TempoAudioHandler handler, QueueEntry entry) {
+    if (!_upcoming.any((e) => identical(e, entry))) return;
+    final at = entry.index;
+    setState(() {
+      _inFlight++;
+      _upcoming = [
+        for (final e in _upcoming)
+          if (!identical(e, entry))
+            if (e.index > at) QueueEntry(e.index - 1, e.track) else e,
+      ];
+    });
+    handler.removeFromQueue(at).whenComplete(() {
+      if (mounted) setState(() => _inFlight--);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final handler = ref.read(audioHandlerProvider);
     final thumbnails = ref.watch(mediaUrlsProvider);
     const t = TempoTokens.type;
@@ -41,8 +77,9 @@ class QueueSheet extends ConsumerWidget {
               stream: handler.queue,
               initialData: handler.queue.valueOrNull,
               builder: (context, _) {
-                final current = handler.currentTrack;
-                final upcoming = handler.upcomingEntries;
+                _sync(handler);
+                final current = _current;
+                final upcoming = _upcoming;
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -116,19 +153,18 @@ class QueueSheet extends ConsumerWidget {
                           : ListView.builder(
                               itemCount: upcoming.length,
                               itemBuilder: (context, index) {
-                                final track = upcoming[index].track;
-                                final queueIndex = upcoming[index].index;
+                                final entry = upcoming[index];
+                                final track = entry.track;
                                 return _QueueRow(
                                   track: track,
                                   thumbnailUrl: thumbnails
                                       .thumbnail(track.id)
                                       .toString(),
                                   onTap: () {
-                                    handler.skipToIndex(queueIndex);
+                                    handler.skipToIndex(entry.index);
                                     Navigator.pop(context);
                                   },
-                                  onRemove: () =>
-                                      handler.removeFromQueue(queueIndex),
+                                  onRemove: () => _remove(handler, entry),
                                 );
                               },
                             ),
