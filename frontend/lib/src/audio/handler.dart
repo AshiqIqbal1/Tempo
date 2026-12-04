@@ -16,7 +16,9 @@ MediaItem mediaItemFor(TrackModel t, MediaUrls urls, {bool withArt = true}) =>
       artist: t.artist,
       album: t.album,
       artUri: withArt ? urls.thumbnail(t.id) : null,
-      extras: withArt ? {'artUrl': urls.art(t.id).toString()} : null,
+      extras: withArt
+          ? {'artUrl': urls.art(t.id).toString(), 'accent': t.accent}
+          : null,
       duration: t.durationValue,
     );
 

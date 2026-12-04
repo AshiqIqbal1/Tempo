@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:frontend/src/api/api_exception.dart';
-import 'package:frontend/src/widgets/tempo_style.dart';
+import 'package:frontend/src/theme/theme.dart';
+import 'package:frontend/src/widgets/buttons.dart';
+import 'package:frontend/src/widgets/state_view.dart';
 
 /// Picks what to show for a load: [data] once there is a value (kept while
 /// refreshing), [error] after a failure, otherwise a spinner. A retry after
@@ -40,88 +42,18 @@ class ErrorView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final offline = error is NetworkException || error is ApiTimeoutException;
-    return _StateLayout(
+    return TempoStateView(
       icon: offline ? Icons.wifi_off_rounded : Icons.error_outline_rounded,
+      tint: context.colors.warn,
       title: title,
-      detail: describeError(error),
-      action: FilledButton.tonal(
-        onPressed: onRetry,
-        child: const Text('Retry'),
-      ),
-    );
-  }
-}
-
-/// A successful load with nothing to show.
-class EmptyView extends StatelessWidget {
-  const EmptyView({
-    super.key,
-    required this.icon,
-    required this.message,
-    this.actionLabel,
-    this.onAction,
-  });
-
-  final IconData icon;
-  final String message;
-  final String? actionLabel;
-  final VoidCallback? onAction;
-
-  @override
-  Widget build(BuildContext context) {
-    final label = actionLabel;
-    return _StateLayout(
-      icon: icon,
-      title: message,
-      action: label == null
-          ? null
-          : FilledButton.tonal(onPressed: onAction, child: Text(label)),
-    );
-  }
-}
-
-class _StateLayout extends StatelessWidget {
-  const _StateLayout({
-    required this.icon,
-    required this.title,
-    this.detail,
-    this.action,
-  });
-
-  final IconData icon;
-  final String title;
-  final String? detail;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    final detail = this.detail;
-    final action = this.action;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, color: TempoStyle.icon, size: 56),
-            const SizedBox(height: 16),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: TempoStyle.stateTitle,
-            ),
-            if (detail != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                detail,
-                textAlign: TextAlign.center,
-                style: TempoStyle.stateDetail,
-              ),
-            ],
-            if (action != null) ...[const SizedBox(height: 16), action],
-          ],
+      body: describeError(error),
+      actions: [
+        PillButton(
+          label: 'Retry',
+          icon: Icons.refresh_rounded,
+          onPressed: onRetry,
         ),
-      ),
+      ],
     );
   }
 }

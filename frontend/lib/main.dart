@@ -4,31 +4,26 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:frontend/src/audio/handler.dart';
 import 'package:frontend/src/services/server_config.dart';
 import 'package:frontend/src/services/service.dart';
+import 'package:frontend/src/theme/appearance.dart';
+import 'package:frontend/src/theme/appearance_providers.dart';
+import 'package:frontend/src/theme/theme.dart';
 import 'package:frontend/src/views/connect_server.dart';
 import 'package:frontend/src/views/library.dart';
 import 'package:frontend/src/views/playlists.dart';
 import 'package:frontend/src/views/search.dart';
 import 'package:frontend/src/views/settings.dart';
+import 'package:frontend/src/widgets/accent_scope.dart';
 import 'package:frontend/src/widgets/mini_player.dart';
+import 'package:frontend/src/widgets/nav_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 late TempoAudioHandler _audioHandler;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.light,
-      systemNavigationBarColor: Color(0xFF0A0A0A),
-      systemNavigationBarIconBrightness: Brightness.light,
-    ),
-  );
 
   final prefs = await SharedPreferences.getInstance();
 
@@ -46,39 +41,61 @@ Future<void> main() async {
       overrides: [
         audioHandlerProvider.overrideWithValue(_audioHandler),
         sharedPreferencesProvider.overrideWithValue(prefs),
+        appearanceStorageProvider.overrideWithValue(
+          PrefsAppearanceStorage(prefs),
+        ),
       ],
       child: const TempoApp(),
     ),
   );
 }
 
-class TempoApp extends StatelessWidget {
-  const TempoApp({super.key});
+class TempoApp extends ConsumerWidget {
+  const TempoApp({super.key, this.home});
+
+  /// What to show first. The server gate unless a test or preview says
+  /// otherwise.
+  final Widget? home;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appearance = ref.watch(appearanceProvider);
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: buildTempoTheme(
+        pureBlack: appearance.pureBlack,
+        motion: appearance.motion,
+      ),
+      themeAnimationDuration: appearance.motion
+          ? kThemeAnimationDuration
+          : Duration.zero,
+      // Every route, sheet and dialog sits under the accent of what is
+      // playing, and the system bars follow the background.
+      builder: (context, child) => _SystemBars(
+        child: NowPlayingAccentScope(child: child ?? const SizedBox.shrink()),
+      ),
+      home: home ?? const ServerGate(),
+    );
+  }
+}
+
+/// Transparent status bar and a navigation bar in the background colour, so
+/// Pure black reaches the edge of the screen.
+class _SystemBars extends StatelessWidget {
+  const _SystemBars({required this.child});
+
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF0A0A0A),
-        textTheme: GoogleFonts.poppinsTextTheme(ThemeData.dark().textTheme),
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF1DB954),
-          brightness: Brightness.dark,
-          surface: const Color(0xFF0A0A0A),
-        ),
-        progressIndicatorTheme: const ProgressIndicatorThemeData(
-          color: Colors.white,
-        ),
-        snackBarTheme: SnackBarThemeData(
-          backgroundColor: const Color(0xFF2A2A2A),
-          contentTextStyle: const TextStyle(color: Colors.white),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          behavior: SnackBarBehavior.floating,
-        ),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        systemNavigationBarColor: context.colors.bg,
+        systemNavigationBarIconBrightness: Brightness.light,
       ),
-      home: const ServerGate(),
+      child: child,
     );
   }
 }
@@ -182,45 +199,41 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               : const SizedBox.shrink(),
         ),
       ),
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const MiniPlayer(),
-          Theme(
-            data: Theme.of(context).copyWith(
-              navigationBarTheme: const NavigationBarThemeData(elevation: 0),
-            ),
-            child: NavigationBar(
-              backgroundColor: const Color(0xFF0A0A0A),
-              indicatorColor: Colors.white.withValues(alpha: 0.1),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const MiniPlayer(),
+            TempoNavBar(
               selectedIndex: _currentIndex,
-              onDestinationSelected: (i) => setState(() => _currentIndex = i),
-              height: 60,
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.library_music_outlined),
-                  selectedIcon: Icon(Icons.library_music),
+              onSelected: (i) => setState(() => _currentIndex = i),
+              items: const [
+                TempoNavItem(
                   label: 'Library',
+                  icon: Icons.library_music_outlined,
+                  selectedIcon: Icons.library_music_rounded,
                 ),
-                NavigationDestination(
-                  icon: Icon(Icons.search_outlined),
-                  selectedIcon: Icon(Icons.search),
+                TempoNavItem(
                   label: 'Search',
+                  icon: Icons.search_rounded,
+                  selectedIcon: Icons.search_rounded,
                 ),
-                NavigationDestination(
-                  icon: Icon(Icons.queue_music_outlined),
-                  selectedIcon: Icon(Icons.queue_music),
+                TempoNavItem(
                   label: 'Playlists',
+                  icon: Icons.queue_music_outlined,
+                  selectedIcon: Icons.queue_music_rounded,
                 ),
-                NavigationDestination(
-                  icon: Icon(Icons.settings_outlined),
-                  selectedIcon: Icon(Icons.settings),
+                TempoNavItem(
                   label: 'Settings',
+                  icon: Icons.settings_outlined,
+                  selectedIcon: Icons.settings_rounded,
                 ),
               ],
             ),
-          ),
-        ],
+            SizedBox(height: TempoTokens.space.xxs),
+          ],
+        ),
       ),
     );
   }

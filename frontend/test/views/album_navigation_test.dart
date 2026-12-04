@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/src/views/album_detail.dart';
+import 'package:frontend/src/widgets/buttons.dart';
 import 'package:frontend/src/views/artist_detail.dart';
 import 'package:frontend/src/views/library.dart';
 import 'package:http/http.dart' as http;
@@ -72,7 +73,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Homogénic'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Play All'));
+    await tester.tap(find.byType(PlayFab));
     await tester.pumpAndSettle();
     expect(handler.loaded.single.map((t) => t.id), [10, 11]);
   }, handler: server);

@@ -1,111 +1,63 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:frontend/src/audio/eq_store.dart';
 import 'package:frontend/src/data/library_repository.dart';
 import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/services/server_config.dart';
+import 'package:frontend/src/theme/appearance_providers.dart';
+import 'package:frontend/src/theme/theme.dart';
+import 'package:frontend/src/views/appearance.dart';
 import 'package:frontend/src/views/connect_server.dart';
 import 'package:frontend/src/widgets/equalizer.dart';
+import 'package:frontend/src/widgets/settings_group.dart';
 import 'package:frontend/src/widgets/state_views.dart';
 
-class SettingsView extends StatelessWidget {
+/// Settings: Equalizer, Appearance, the library scan and the server, in
+/// grouped cards.
+class SettingsView extends ConsumerStatefulWidget {
   const SettingsView({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return CustomScrollView(
-      slivers: [
-        SliverAppBar(
-          backgroundColor: const Color(0xFF0A0A0A),
-          surfaceTintColor: Colors.transparent,
-          pinned: true,
-          expandedHeight: 100,
-          flexibleSpace: FlexibleSpaceBar(
-            titlePadding: const EdgeInsets.only(left: 20, bottom: 16),
-            title: const Text(
-              'Settings',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 28,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            background: const ColoredBox(color: Color(0xFF0A0A0A)),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.equalizer, color: Colors.white70),
-                title: const Text(
-                  'Equalizer',
-                  style: TextStyle(color: Colors.white),
-                ),
-                subtitle: Text(
-                  'Adjust sound frequencies',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.5),
-                    fontSize: 12,
-                  ),
-                ),
-                trailing: Icon(
-                  Icons.chevron_right,
-                  color: Colors.white.withValues(alpha: 0.3),
-                ),
-                onTap: () => showModalBottomSheet(
-                  context: context,
-                  backgroundColor: Colors.transparent,
-                  builder: (_) => const EqualizerSheet(),
-                ),
-              ),
-              _ScanTile(),
-              const _ServerTile(),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
+  ConsumerState<SettingsView> createState() => _SettingsViewState();
 }
 
-class _ServerTile extends ConsumerWidget {
-  const _ServerTile();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final server = ref.watch(serverUrlProvider);
-    return ListTile(
-      leading: const Icon(Icons.dns_outlined, color: Colors.white70),
-      title: const Text('Server', style: TextStyle(color: Colors.white)),
-      subtitle: Text(
-        server?.toString() ?? 'Not connected',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: Colors.white.withValues(alpha: 0.5),
-          fontSize: 12,
-        ),
-      ),
-      trailing: Icon(
-        Icons.chevron_right,
-        color: Colors.white.withValues(alpha: 0.3),
-      ),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => ConnectServerView(initialUrl: server),
-        ),
-      ),
-    );
-  }
-}
-
-class _ScanTile extends ConsumerStatefulWidget {
-  @override
-  ConsumerState<_ScanTile> createState() => _ScanTileState();
-}
-
-class _ScanTileState extends ConsumerState<_ScanTile> {
+class _SettingsViewState extends ConsumerState<SettingsView> {
+  String _equalizer = 'Off';
   bool _scanning = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadEqualizer();
+  }
+
+  /// "Off", or "On · Rock": what the Equalizer sheet saved.
+  Future<void> _loadEqualizer() async {
+    final saved = await ref.read(eqStoreProvider).load();
+    if (mounted) {
+      setState(
+        () => _equalizer = saved.enabled ? 'On · ${saved.preset}' : 'Off',
+      );
+    }
+  }
+
+  Future<void> _openEqualizer() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const EqualizerSheet(),
+    );
+    if (mounted) _loadEqualizer();
+  }
+
+  void _openAppearance() {
+    // On the root navigator, so the system back button leaves it.
+    Navigator.of(
+      context,
+      rootNavigator: true,
+    ).push(MaterialPageRoute<void>(builder: (_) => const AppearancePage()));
+  }
 
   Future<void> _triggerScan() async {
     setState(() => _scanning = true);
@@ -128,32 +80,103 @@ class _ScanTileState extends ConsumerState<_ScanTile> {
     if (mounted) setState(() => _scanning = false);
   }
 
+  void _openServer(Uri? server) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ConnectServerView(initialUrl: server),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      leading: _scanning
-          ? const SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : const Icon(Icons.refresh, color: Colors.white70),
-      title: const Text(
-        'Rescan Library',
-        style: TextStyle(color: Colors.white),
-      ),
-      subtitle: Text(
-        'Scan for new music files',
-        style: TextStyle(
-          color: Colors.white.withValues(alpha: 0.5),
-          fontSize: 12,
+    final c = context.colors;
+    final source = ref.watch(appearanceProvider.select((a) => a.accentSource));
+    final server = ref.watch(serverUrlProvider);
+
+    return ListView(
+      children: [
+        SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: EdgeInsets.only(
+              left: TempoTokens.size.gutter,
+              top: TempoTokens.space.sm,
+              right: TempoTokens.size.gutter,
+            ),
+            child: Semantics(
+              header: true,
+              child: Text(
+                'Settings',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TempoTokens.type.displayLarge.copyWith(color: c.text),
+              ),
+            ),
+          ),
         ),
-      ),
-      trailing: Icon(
-        Icons.chevron_right,
-        color: Colors.white.withValues(alpha: 0.3),
-      ),
-      onTap: _scanning ? null : _triggerScan,
+        SettingsGroup(
+          label: 'Playback',
+          cardKey: const Key('settings-group-Playback'),
+          children: [
+            SettingsRow(
+              key: const Key('settings-row-equalizer'),
+              icon: Icons.equalizer_rounded,
+              title: 'Equalizer',
+              subtitle: _equalizer,
+              onTap: _openEqualizer,
+            ),
+          ],
+        ),
+        SettingsGroup(
+          label: 'Appearance',
+          cardKey: const Key('settings-group-Appearance'),
+          children: [
+            SettingsRow(
+              key: const Key('settings-row-appearance'),
+              icon: Icons.palette_outlined,
+              title: 'Appearance',
+              subtitle: accentSourceName(source),
+              onTap: _openAppearance,
+            ),
+          ],
+        ),
+        SettingsGroup(
+          label: 'Library',
+          cardKey: const Key('settings-group-Library'),
+          children: [
+            SettingsRow(
+              key: const Key('settings-row-scan'),
+              icon: _scanning ? null : Icons.sync_rounded,
+              leading: _scanning
+                  ? SizedBox.square(
+                      dimension: TempoTokens.size.icon,
+                      child: CircularProgressIndicator(
+                        strokeWidth: TempoTokens.size.spinnerStroke,
+                      ),
+                    )
+                  : null,
+              title: 'Rescan library',
+              subtitle: 'Scan for new music files',
+              onTap: _scanning ? null : _triggerScan,
+            ),
+          ],
+        ),
+        SettingsGroup(
+          label: 'Server',
+          cardKey: const Key('settings-group-Server'),
+          children: [
+            SettingsRow(
+              key: const Key('settings-row-server'),
+              icon: Icons.dns_outlined,
+              title: 'Server',
+              subtitle: server?.toString() ?? 'Not connected',
+              onTap: () => _openServer(server),
+            ),
+          ],
+        ),
+        SizedBox(height: TempoTokens.space.lg),
+      ],
     );
   }
 }

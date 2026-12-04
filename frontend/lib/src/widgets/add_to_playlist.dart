@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/models/playlist.dart';
 import 'package:frontend/src/models/track.dart';
+import 'package:frontend/src/theme/theme.dart';
+import 'package:frontend/src/widgets/format.dart';
+import 'package:frontend/src/widgets/sheet_handle.dart';
 import 'package:frontend/src/widgets/state_views.dart';
 
 Future<void> showAddToPlaylistDialog(
@@ -25,81 +28,203 @@ Future<void> showAddToPlaylistDialog(
 
   if (!context.mounted) return;
 
+  // Colour, shape and corner radius come from the bottom sheet theme.
   showModalBottomSheet(
     context: context,
-    backgroundColor: const Color(0xFF1A1A1A),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-    ),
-    builder: (ctx) => Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+    builder: (ctx) => SafeArea(
+      top: false,
       child: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 36,
-            height: 4,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.2),
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            'Add to playlist',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            track.title,
-            maxLines: 1,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.5),
-              fontSize: 13,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(height: 16),
-          ...playlists.map(
-            (p) => ListTile(
-              leading: const Icon(Icons.queue_music, color: Colors.white54),
-              title: Text(p.name, style: const TextStyle(color: Colors.white)),
-              subtitle: Text(
-                '${p.trackCount} tracks',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.4),
-                  fontSize: 12,
-                ),
+          _SheetHeader(title: track.title),
+          if (playlists.isEmpty)
+            const _NoPlaylists()
+          else
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                padding: EdgeInsets.only(bottom: TempoTokens.space.md),
+                children: [
+                  for (final p in playlists)
+                    _PlaylistRow(
+                      playlist: p,
+                      onTap: () async {
+                        Object? failure;
+                        try {
+                          await repository.addTrack(p.id, track.id);
+                        } catch (e) {
+                          failure = e;
+                        }
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (!context.mounted) return;
+                        if (failure != null) {
+                          showErrorSnackBar(
+                            context,
+                            failure,
+                            prefix: 'Could not add to ${p.name}',
+                          );
+                          return;
+                        }
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Added to ${p.name}')),
+                        );
+                      },
+                    ),
+                ],
               ),
-              onTap: () async {
-                Object? failure;
-                try {
-                  await repository.addTrack(p.id, track.id);
-                } catch (e) {
-                  failure = e;
-                }
-                if (ctx.mounted) Navigator.pop(ctx);
-                if (!context.mounted) return;
-                if (failure != null) {
-                  showErrorSnackBar(
-                    context,
-                    failure,
-                    prefix: 'Could not add to ${p.name}',
-                  );
-                  return;
-                }
-                ScaffoldMessenger.of(
-                  context,
-                ).showSnackBar(SnackBar(content: Text('Added to ${p.name}')));
-              },
             ),
-          ),
         ],
       ),
     ),
   );
+}
+
+/// The drag handle, "Add to playlist" and the song being added.
+class _SheetHeader extends StatelessWidget {
+  const _SheetHeader({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    const t = TempoTokens.type;
+    const z = TempoTokens.size;
+    const sp = TempoTokens.space;
+    final c = context.colors;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SheetHandle(),
+        SizedBox(height: sp.md),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: z.gutter),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  'Add to playlist',
+                  style: t.titleMedium.copyWith(color: c.text),
+                ),
+              ),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.bodySmall.copyWith(color: c.textSecondary),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: sp.sm),
+      ],
+    );
+  }
+}
+
+/// What the sheet shows when there is nowhere to add the song yet.
+class _NoPlaylists extends StatelessWidget {
+  const _NoPlaylists();
+
+  @override
+  Widget build(BuildContext context) {
+    const t = TempoTokens.type;
+    const sp = TempoTokens.space;
+    final c = context.colors;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        TempoTokens.size.gutter,
+        sp.sm,
+        TempoTokens.size.gutter,
+        sp.lg,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('No playlists yet', style: t.titleSmall.copyWith(color: c.text)),
+          SizedBox(height: sp.xxs),
+          Text(
+            'Create one in the Playlists tab, then add songs here.',
+            style: t.body.copyWith(color: c.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One playlist: an icon tile (a playlist has no cover), its name and count.
+class _PlaylistRow extends StatelessWidget {
+  const _PlaylistRow({required this.playlist, required this.onTap});
+
+  final PlaylistModel playlist;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    const t = TempoTokens.type;
+    const z = TempoTokens.size;
+    const sp = TempoTokens.space;
+    final c = context.colors;
+    final accent = context.accent.color;
+    final count = countLabel(playlist.trackCount, 'track');
+
+    return Semantics(
+      button: true,
+      label: '${playlist.name}, $count',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: InkWell(
+        key: Key('add-row-${playlist.id}'),
+        onTap: onTap,
+        excludeFromSemantics: true,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: z.rowHeight),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: z.gutter),
+            child: Row(
+              children: [
+                DecoratedBox(
+                  key: Key('add-row-icon-${playlist.id}'),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: TempoTokens.wash.tintTile),
+                    borderRadius: TempoTokens.radius.thumbAll,
+                  ),
+                  child: SizedBox.square(
+                    dimension: z.rowCover,
+                    child: Icon(Icons.queue_music_rounded, color: accent),
+                  ),
+                ),
+                SizedBox(width: sp.sm),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        playlist.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.titleSmall.copyWith(color: c.text),
+                      ),
+                      Text(
+                        count,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.bodySmall.copyWith(color: c.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -1,6 +1,7 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/src/widgets/nav_bar.dart';
+import 'package:frontend/src/widgets/cover.dart';
 import 'package:frontend/src/services/server_config.dart';
 import 'package:frontend/src/widgets/state_views.dart';
 
@@ -10,7 +11,12 @@ const _old = 'http://192.168.1.10:8081';
 const _new = 'http://10.0.0.2:8081';
 
 Future<void> _openSettings(WidgetTester tester) async {
-  await tester.tap(find.widgetWithText(NavigationDestination, 'Settings'));
+  await tester.tap(
+    find.descendant(
+      of: find.byType(TempoNavBar),
+      matching: find.bySemanticsLabel('Settings'),
+    ),
+  );
   await tester.pumpAndSettle();
 }
 
@@ -184,8 +190,9 @@ void main() {
     await tester.pumpAndSettle();
 
     final urls = tester
-        .widgetList<CachedNetworkImage>(find.byType(CachedNetworkImage))
-        .map((w) => w.imageUrl)
+        .widgetList<TempoCover>(find.byType(TempoCover))
+        .map((w) => w.url)
+        .whereType<String>()
         .toList();
     expect(urls, isNotEmpty);
     expect(urls, everyElement(startsWith('$_old/tracks/')));

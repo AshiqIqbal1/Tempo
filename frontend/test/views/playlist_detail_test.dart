@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/src/models/playlist.dart';
 import 'package:frontend/src/views/playlist_detail.dart';
+import 'package:frontend/src/widgets/buttons.dart';
 import 'package:http/http.dart' as http;
 
 import '../support/fakes.dart';
@@ -51,7 +52,7 @@ void main() {
     (tester) async {
       await open(tester, 3);
       expect(find.byType(CircularProgressIndicator), findsNothing);
-      expect(find.text('Could not load playlist'), findsOneWidget);
+      expect(find.text("Can't load this playlist"), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
     },
     handler: (_) async => http.Response('server error', 500),
@@ -62,7 +63,7 @@ void main() {
       final server = FakePlaylistServer(count);
       clientTestWidgets('queues all $count tracks in order', (tester) async {
         final handler = await open(tester, count);
-        await tester.tap(find.text('Play All'));
+        await tester.tap(find.byType(PlayFab));
         await tester.pumpAndSettle();
         expect(handler.loaded, hasLength(1));
         expect(
@@ -78,8 +79,8 @@ void main() {
       'empty playlist shows the empty state and no Play All',
       (tester) async {
         final handler = await open(tester, 0);
-        expect(find.text('No tracks in this playlist'), findsOneWidget);
-        expect(find.text('Play All'), findsNothing);
+        expect(find.text('No tracks yet'), findsOneWidget);
+        expect(find.byType(PlayFab), findsNothing);
         expect(handler.loaded, isEmpty);
       },
       handler: empty.handle,
@@ -91,10 +92,10 @@ void main() {
     ) async {
       final handler = await open(tester, 100);
       slow.gate = Completer<void>();
-      await tester.tap(find.text('Play All'));
+      await tester.tap(find.byType(PlayFab));
       await tester.pump();
-      await tester.tap(find.text('Play All'), warnIfMissed: false);
-      await tester.tap(find.text('Play All'), warnIfMissed: false);
+      await tester.tap(find.byType(PlayFab), warnIfMissed: false);
+      await tester.tap(find.byType(PlayFab), warnIfMissed: false);
       slow.gate!.complete();
       await tester.pumpAndSettle();
       expect(handler.loaded, hasLength(1));
@@ -165,7 +166,7 @@ void main() {
       await open(tester, 1);
       await tester.drag(find.text('Track 1'), const Offset(-600, 0));
       await tester.pumpAndSettle();
-      expect(find.text('No tracks in this playlist'), findsOneWidget);
+      expect(find.text('No tracks yet'), findsOneWidget);
     }, handler: last.handle);
   });
 }
