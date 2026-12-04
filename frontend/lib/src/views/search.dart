@@ -1,13 +1,13 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:frontend/src/services/service.dart';
-import 'package:http/http.dart' as http;
+import 'package:frontend/src/widgets/state_views.dart';
 
 class SearchView extends ConsumerStatefulWidget {
   const SearchView({super.key});
@@ -18,9 +18,11 @@ class SearchView extends ConsumerStatefulWidget {
 
 class _SearchViewState extends ConsumerState<SearchView> {
   final _controller = TextEditingController();
-  List<TrackModel> _results = [];
-  bool _searching = false;
   Timer? _debounce;
+
+  /// The query sent to the server, set once typing pauses. Results are
+  /// shown only while it equals the text in the field.
+  String _query = '';
 
   @override
   void dispose() {
@@ -29,41 +31,37 @@ class _SearchViewState extends ConsumerState<SearchView> {
     super.dispose();
   }
 
-  void _onQueryChanged(String query) {
+  void _onQueryChanged(String text) {
     _debounce?.cancel();
-    if (query.trim().isEmpty) {
-      setState(() {
-        _results = [];
-        _searching = false;
-      });
+    final query = text.trim();
+    if (query.isEmpty) {
+      setState(() => _query = '');
       return;
     }
-    _debounce = Timer(const Duration(milliseconds: 150), () => _search(query));
-  }
-
-  Future<void> _search(String query) async {
-    setState(() => _searching = true);
-    try {
-      final response = await http.get(
-        Uri.parse(
-          '${TrackModel.baseUrl}/tracks/search?q=${Uri.encodeComponent(query)}&limit=30',
-        ),
-      );
-      if (response.statusCode == 200) {
-        final List<dynamic> json = jsonDecode(response.body);
-        setState(() {
-          _results = json.map((e) => TrackModel.fromJson(e)).toList();
-          _searching = false;
-        });
-      }
-    } catch (_) {
-      setState(() => _searching = false);
-    }
+    setState(() {});
+    _debounce = Timer(const Duration(milliseconds: 150), () {
+      if (mounted) setState(() => _query = query);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final handler = ref.read(audioHandlerProvider);
+    final thumbnails = ref.watch(mediaUrlsProvider);
+    final text = _controller.text.trim();
+    final search = searchResultsProvider((
+      server: ref.watch(currentServerProvider),
+      query: _query,
+    ));
+
+    // While typing, the field is ahead of the last query sent: show the
+    // spinner rather than results for older text.
+    final AsyncValue<List<TrackModel>>? value = text.isEmpty
+        ? null
+        : text == _query
+        ? ref.watch(search)
+        : const AsyncLoading();
+    final results = value?.valueOrNull ?? const <TrackModel>[];
 
     return Column(
       children: [
@@ -109,12 +107,23 @@ class _SearchViewState extends ConsumerState<SearchView> {
             ),
           ),
         ),
-        if (_searching)
+        if (value != null &&
+            value.hasError &&
+            !value.hasValue &&
+            !value.isLoading)
+          Expanded(
+            child: ErrorView(
+              title: 'Search failed',
+              error: value.error!,
+              onRetry: () => ref.invalidate(search),
+            ),
+          )
+        else if (value != null && !value.hasValue)
           const Padding(
             padding: EdgeInsets.only(top: 32),
             child: CircularProgressIndicator(),
           )
-        else if (_results.isEmpty && _controller.text.isNotEmpty)
+        else if (results.isEmpty && value != null)
           Padding(
             padding: const EdgeInsets.only(top: 48),
             child: Text(
@@ -125,7 +134,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
               ),
             ),
           )
-        else if (_results.isEmpty)
+        else if (results.isEmpty)
           Expanded(
             child: Center(
               child: Column(
@@ -155,14 +164,15 @@ class _SearchViewState extends ConsumerState<SearchView> {
               builder: (context, mediSnap) {
                 final currentId = mediSnap.data?.id;
                 return ListView.builder(
-                  itemCount: _results.length,
+                  itemCount: results.length,
                   itemBuilder: (context, index) {
-                    final track = _results[index];
+                    final track = results[index];
                     final isPlaying = currentId == track.id.toString();
                     return _SearchTile(
                       track: track,
                       isPlaying: isPlaying,
-                      onTap: () => handler.loadQueue(_results, index),
+                      thumbnailUrl: thumbnails.thumbnail(track.id).toString(),
+                      onTap: () => handler.loadQueue(results, index),
                     );
                   },
                 );
@@ -177,11 +187,13 @@ class _SearchViewState extends ConsumerState<SearchView> {
 class _SearchTile extends StatelessWidget {
   final TrackModel track;
   final bool isPlaying;
+  final String thumbnailUrl;
   final VoidCallback onTap;
 
   const _SearchTile({
     required this.track,
     required this.isPlaying,
+    required this.thumbnailUrl,
     required this.onTap,
   });
 
@@ -199,7 +211,7 @@ class _SearchTile extends StatelessWidget {
                 width: 48,
                 height: 48,
                 child: CachedNetworkImage(
-                  imageUrl: track.thumbnailUrl,
+                  imageUrl: thumbnailUrl,
                   fit: BoxFit.cover,
                   memCacheWidth: 192,
                   memCacheHeight: 192,

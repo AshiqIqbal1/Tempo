@@ -97,13 +97,6 @@ The cache always leaves 256 MB free on its disk, which it shares with the databa
 
 ### Frontend
 
-Set your server IP:
-
-```dart
-// frontend/lib/src/models/track.dart
-const _baseUrl = 'http://YOUR_IP:8081';
-```
-
 Build and install. A release build needs `frontend/android/key.properties` first (see [Release builds](#release-builds) below), or `TEMPO_ALLOW_DEBUG_SIGNING=true` for a local throwaway build:
 
 ```bash
@@ -111,6 +104,8 @@ cd frontend
 flutter build apk --release
 adb install build/app/outputs/flutter-apk/app-release.apk
 ```
+
+On first launch the app asks for your server address, for example `192.168.1.10:8081`, a Tailscale IP, or `https://music.example.com`. Change it later under Settings > Server.
 
 ### Release builds
 
@@ -168,11 +163,13 @@ backend/
 └── Dockerfile
 
 frontend/lib/src/
+├── api/                       # HTTP client, errors, server URL checks
 ├── audio/handler.dart         # playback engine
-├── models/                    # track, playlist
+├── data/                      # repositories and data providers
+├── models/                    # track, playlist, artist, album
 ├── views/                     # library, search, playlists, settings
 ├── widgets/                   # players, equalizer, queue
-└── services/                  # providers
+└── services/                  # audio handler and server address providers
 ```
 
 ## API

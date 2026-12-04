@@ -1,16 +1,272 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/main.dart';
 import 'package:frontend/src/audio/eq_store.dart';
 import 'package:frontend/src/audio/handler.dart';
+import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/models/track.dart';
+import 'package:frontend/src/services/server_config.dart';
 import 'package:frontend/src/services/service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+/// Just enough of [AudioPlayer] for the mini player's progress bar.
+class FakeAudioPlayer implements AudioPlayer {
+  @override
+  Stream<Duration> get positionStream => Stream.value(Duration.zero);
+
+  @override
+  Duration? get duration => null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Audio handler stand-in so widget tests never touch platform channels.
+class FakeAudioHandler extends BaseAudioHandler implements TempoAudioHandler {
+  @override
+  final AudioPlayer player = FakeAudioPlayer();
+
+  final List<Uri?> serverChanges = [];
+
+  @override
+  Stream<String> get playbackErrors => const Stream.empty();
+
+  final List<List<TrackModel>> loadedQueues = [];
+  final List<TrackModel> _queue = [];
+
+  @override
+  Future<void> setServer(Uri? baseUrl) async {
+    serverChanges.add(baseUrl);
+  }
+
+  @override
+  Future<void> loadQueue(List<TrackModel> tracks, int initialIndex) async {
+    loadedQueues.add(List.of(tracks));
+    _queue
+      ..clear()
+      ..addAll(tracks);
+    final track = tracks[initialIndex];
+    mediaItem.add(
+      MediaItem(
+        id: track.id.toString(),
+        title: track.title,
+        artist: track.artist,
+      ),
+    );
+  }
+
+  @override
+  Future<void> appendToQueue(List<TrackModel> newTracks) async {
+    _queue.addAll(newTracks);
+  }
+
+  @override
+  void toggleShuffle() {}
+
+  @override
+  bool get hasQueue => _queue.isNotEmpty;
+
+  @override
+  List<TrackModel> get tracks => List.unmodifiable(_queue);
+
+  @override
+  TrackModel? get currentTrack => _queue.isEmpty ? null : _queue.first;
+
+  @override
+  List<QueueEntry> get upcomingEntries => [
+    for (var i = 1; i < _queue.length; i++) QueueEntry(i, _queue[i]),
+  ];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A canned response for [FakeServer].
+class FakeResponse {
+  const FakeResponse(
+    this.body, {
+    this.status = 200,
+    this.delay = Duration.zero,
+    this.headers = const {},
+  });
+
+  /// Encoded as JSON unless it is already a [String].
+  final Object? body;
+  final int status;
+  final Duration delay;
+  final Map<String, String> headers;
+}
+
+/// An in-memory Tempo server backed by [MockClient].
+///
+/// Routes are keyed by `METHOD /path`. Unknown routes return 404.
+class FakeServer {
+  FakeServer() {
+    client = MockClient(_handle);
+  }
+
+  late final MockClient client;
+
+  /// When true, every request fails as if the connection was refused.
+  bool down = false;
+
+  /// When true, every request hangs forever.
+  bool hang = false;
+
+  final Map<String, FakeResponse Function(http.Request request)> _routes = {};
+  final List<http.Request> requests = [];
+
+  void on(String method, String path, FakeResponse Function(http.Request) fn) {
+    _routes['$method $path'] = fn;
+  }
+
+  void json(
+    String method,
+    String path,
+    Object? body, {
+    int status = 200,
+    Duration delay = Duration.zero,
+    Map<String, String> headers = const {},
+  }) {
+    on(
+      method,
+      path,
+      (_) => FakeResponse(body, status: status, delay: delay, headers: headers),
+    );
+  }
+
+  /// Answers `GET /health` and every list endpoint, with an empty library.
+  void healthyEmpty() {
+    json('GET', '/health', {'status': 'ok'});
+    json('GET', '/tracks/shuffle', null);
+    json('GET', '/tracks/search', null);
+    json('GET', '/artists', <Object>[]);
+    json('GET', '/albums', <Object>[]);
+    json('GET', '/playlists', null);
+  }
+
+  /// Answers every list endpoint with a small library.
+  void healthyWithMusic() {
+    json('GET', '/health', {'status': 'ok'});
+    json('GET', '/tracks/shuffle', [
+      track(1, 'First Song'),
+      track(2, 'Second Song'),
+    ]);
+    json('GET', '/tracks/search', [track(1, 'First Song')]);
+    json('GET', '/artists', [
+      {'artist': 'Artist One', 'track_count': 7},
+    ]);
+    json('GET', '/albums', [
+      {
+        'album': 'Album One',
+        'artist': 'Artist One',
+        'track_count': 7,
+        'year': 2020,
+        'first_track_id': 1,
+      },
+    ]);
+    json('GET', '/artists/tracks', [track(1, 'First Song')]);
+    json('GET', '/playlists', [
+      {'id': 1, 'name': 'Road Trip', 'track_count': 2},
+    ]);
+    json('GET', '/playlists/1/tracks', [
+      track(1, 'First Song'),
+      track(2, 'Second Song'),
+    ]);
+    json('POST', '/playlists/1/tracks', null, status: 204);
+    json('POST', '/playlists', {'id': 2}, status: 201);
+    json('DELETE', '/playlists/1', null, status: 204);
+    json('POST', '/scan', {'status': 'scan started'});
+  }
+
+  Future<http.Response> _handle(http.Request request) async {
+    requests.add(request);
+    if (down) {
+      throw http.ClientException('Connection refused', request.url);
+    }
+    if (hang) {
+      return Completer<http.Response>().future;
+    }
+    final fn = _routes['${request.method} ${request.url.path}'];
+    if (fn == null) {
+      return http.Response('404 page not found', 404);
+    }
+    final response = fn(request);
+    if (response.delay > Duration.zero) {
+      await Future<void>.delayed(response.delay);
+    }
+    final body = response.body;
+    final text = body is String ? body : jsonEncode(body);
+    return http.Response(
+      text,
+      response.status,
+      headers: {'content-type': 'application/json', ...response.headers},
+    );
+  }
+
+  /// Requests whose path is [path].
+  List<http.Request> requestsTo(String path) =>
+      requests.where((r) => r.url.path == path).toList();
+}
+
+Map<String, Object?> track(
+  int id,
+  String title, {
+  String artist = 'Artist One',
+  String album = 'Album One',
+}) => {
+  'id': id,
+  'title': title,
+  'artist': artist,
+  'album': album,
+  'duration': 180.0,
+};
+
+/// Pumps [home] (the server gate by default) with the fake server, fake
+/// audio handler and in-memory preferences.
+Future<SharedPreferences> pumpTempo(
+  WidgetTester tester, {
+  required FakeServer server,
+  FakeAudioHandler? handler,
+  String? savedServerUrl,
+  Widget? home,
+}) async {
+  SharedPreferences.setMockInitialValues(
+    savedServerUrl == null ? {} : {serverUrlPrefsKey: savedServerUrl},
+  );
+  final prefs = await SharedPreferences.getInstance();
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        httpClientProvider.overrideWithValue(server.client),
+        audioHandlerProvider.overrideWithValue(handler ?? FakeAudioHandler()),
+      ],
+      child: MaterialApp(home: home ?? const ServerGate()),
+    ),
+  );
+  return prefs;
+}
+
+/// A [TrackModel] for tests that need a model rather than server JSON.
+TrackModel trackModel(
+  int id, {
+  String? title,
+  String artist = 'Artist One',
+  String album = 'Album One',
+}) => TrackModel.tryParse(
+  track(id, title ?? 'Track $id', artist: artist, album: album),
+)!;
+
+/// Server JSON for track [id], with fields the real server also sends.
 Map<String, dynamic> trackJson(
   int id, {
   String? title,
@@ -26,15 +282,6 @@ Map<String, dynamic> trackJson(
   'duration': 180.0,
 };
 
-TrackModel track(
-  int id, {
-  String? title,
-  String artist = 'Artist',
-  String album = 'Album',
-}) => TrackModel.fromJson(
-  trackJson(id, title: title, artist: artist, album: album),
-);
-
 http.Response jsonResponse(Object body, [int status = 200]) =>
     http.Response.bytes(
       utf8.encode(jsonEncode(body)),
@@ -42,8 +289,8 @@ http.Response jsonResponse(Object body, [int status = 200]) =>
       headers: {'content-type': 'application/json; charset=utf-8'},
     );
 
-/// Audio handler double: records what the UI asks for and never touches
-/// platform playback.
+/// Audio handler double built on the real handler: records what the UI asks
+/// for and never touches platform playback.
 class FakeHandler extends TempoAudioHandler {
   FakeHandler() : super(eqStore: FakeEqStore());
 
@@ -74,6 +321,43 @@ class FakeHandler extends TempoAudioHandler {
   int? get currentIndex => 0;
 }
 
+const _testServer = 'http://tempo.test:8081';
+
+class _FixedServerUrl extends ServerUrlNotifier {
+  @override
+  Uri? build() => Uri.parse(_testServer);
+}
+
+Future<http.Response> Function(http.Request)? _activeHandler;
+
+/// Runs a widget test whose server calls are answered by [handler].
+void clientTestWidgets(
+  String name,
+  Future<void> Function(WidgetTester tester) body, {
+  required Future<http.Response> Function(http.Request request) handler,
+}) {
+  testWidgets(name, (tester) async {
+    _activeHandler = handler;
+    await body(tester);
+  });
+}
+
+/// Hosts [child] against the server answered by [clientTestWidgets].
+Widget host(Widget child, {required FakeHandler handler, FakeEqStore? eq}) {
+  final active = _activeHandler;
+  return ProviderScope(
+    overrides: [
+      serverUrlProvider.overrideWith(_FixedServerUrl.new),
+      if (active != null)
+        httpClientProvider.overrideWithValue(MockClient(active)),
+      audioHandlerProvider.overrideWithValue(handler),
+      if (eq != null) eqStoreProvider.overrideWithValue(eq),
+    ],
+    child: MaterialApp(home: child),
+  );
+}
+
+/// In-memory [EqStore] that counts saves.
 class FakeEqStore extends EqStore {
   FakeEqStore([this.stored = const EqSettings()]);
   EqSettings stored;
@@ -87,25 +371,4 @@ class FakeEqStore extends EqStore {
     saves++;
     stored = settings;
   }
-}
-
-/// Runs a widget test with every `package:http` call routed to [handler].
-void clientTestWidgets(
-  String name,
-  Future<void> Function(WidgetTester tester) body, {
-  required Future<http.Response> Function(http.Request request) handler,
-}) {
-  testWidgets(name, (tester) {
-    return http.runWithClient(() => body(tester), () => MockClient(handler));
-  });
-}
-
-Widget host(Widget child, {required FakeHandler handler, FakeEqStore? eq}) {
-  return ProviderScope(
-    overrides: [
-      audioHandlerProvider.overrideWithValue(handler),
-      if (eq != null) eqStoreProvider.overrideWithValue(eq),
-    ],
-    child: MaterialApp(home: child),
-  );
 }

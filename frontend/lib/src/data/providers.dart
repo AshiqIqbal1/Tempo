@@ -1,0 +1,97 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:frontend/src/api/api_client.dart';
+import 'package:frontend/src/api/media_urls.dart';
+import 'package:frontend/src/api/server_probe.dart';
+import 'package:frontend/src/data/library_repository.dart';
+import 'package:frontend/src/data/playlist_repository.dart';
+import 'package:frontend/src/models/library.dart';
+import 'package:frontend/src/models/playlist.dart';
+import 'package:frontend/src/models/track.dart';
+import 'package:frontend/src/services/server_config.dart';
+import 'package:http/http.dart' as http;
+
+/// The single HTTP client for the whole app, so connections are reused.
+final httpClientProvider = Provider<http.Client>((ref) {
+  final client = createHttpClient();
+  ref.onDispose(client.close);
+  return client;
+});
+
+/// The saved server. Only for screens shown once a server is saved.
+final currentServerProvider = Provider<Uri>((ref) {
+  final url = ref.watch(serverUrlProvider);
+  if (url == null) throw StateError('No server configured');
+  return url;
+});
+
+ApiClient _apiFor(Ref ref, Uri server) =>
+    ApiClient(httpClient: ref.watch(httpClientProvider), baseUrl: server);
+
+final apiClientProvider = Provider<ApiClient>(
+  (ref) => _apiFor(ref, ref.watch(currentServerProvider)),
+);
+
+final mediaUrlsProvider = Provider<MediaUrls>(
+  (ref) => MediaUrls(ref.watch(currentServerProvider)),
+);
+
+final serverProbeProvider = Provider<ServerProbe>(
+  (ref) => ServerProbe(ref.watch(httpClientProvider)),
+);
+
+final libraryRepositoryProvider = Provider<LibraryRepository>(
+  (ref) => LibraryRepository(ref.watch(apiClientProvider)),
+);
+
+final playlistRepositoryProvider = Provider<PlaylistRepository>(
+  (ref) => PlaylistRepository(ref.watch(apiClientProvider)),
+);
+
+// The loaded data below is keyed by the server it comes from, so a screen
+// never shows one server's data while another is saved.
+
+/// How many random tracks the Library tab shows.
+const libraryTrackCount = 150;
+
+final libraryTracksProvider = FutureProvider.autoDispose
+    .family<List<TrackModel>, Uri>(
+      (ref, server) => LibraryRepository(
+        _apiFor(ref, server),
+      ).shuffledTracks(limit: libraryTrackCount),
+    );
+
+/// Results for one search query. Each query has its own entry, so a screen
+/// watching the current query never sees the answer to an older one.
+final searchResultsProvider = FutureProvider.autoDispose
+    .family<List<TrackModel>, ({Uri server, String query})>(
+      (ref, key) =>
+          LibraryRepository(_apiFor(ref, key.server)).search(key.query),
+    );
+
+final artistsProvider = FutureProvider.autoDispose
+    .family<List<ArtistSummary>, Uri>(
+      (ref, server) => LibraryRepository(_apiFor(ref, server)).artists(),
+    );
+
+final albumsProvider = FutureProvider.autoDispose
+    .family<List<AlbumSummary>, Uri>(
+      (ref, server) => LibraryRepository(_apiFor(ref, server)).albums(),
+    );
+
+final artistTracksProvider = FutureProvider.autoDispose
+    .family<List<TrackModel>, ({Uri server, String artist})>(
+      (ref, key) =>
+          LibraryRepository(_apiFor(ref, key.server)).artistTracks(key.artist),
+    );
+
+final albumTracksProvider = FutureProvider.autoDispose
+    .family<List<TrackModel>, ({Uri server, String album, String artist})>(
+      (ref, key) => LibraryRepository(
+        _apiFor(ref, key.server),
+      ).albumTracks(key.album, key.artist),
+    );
+
+final playlistsProvider = FutureProvider.autoDispose
+    .family<List<PlaylistModel>, Uri>(
+      (ref, server) => PlaylistRepository(_apiFor(ref, server)).playlists(),
+    );

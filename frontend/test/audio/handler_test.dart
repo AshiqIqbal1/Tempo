@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/src/api/media_urls.dart';
 import 'package:frontend/src/audio/handler.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:just_audio/just_audio.dart';
@@ -14,6 +15,8 @@ Future<void> settle() async {
     await Future<void>.delayed(Duration.zero);
   }
 }
+
+final _urls = MediaUrls(Uri.parse('http://tempo.test:8081'));
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -37,7 +40,10 @@ void main() {
   test(
     'notification art is the thumbnail, the player keeps the full cover',
     () {
-      final item = mediaItemFor(track(5, title: 'Jóga', artist: 'Björk'));
+      final item = mediaItemFor(
+        trackModel(5, title: 'Jóga', artist: 'Björk'),
+        MediaUrls(Uri.parse('http://tempo.test:8081')),
+      );
       // Server routes: GET /tracks/{id}/art/thumbnail and GET /tracks/{id}/art.
       expect(item.artUri.toString(), endsWith('/tracks/5/art/thumbnail'));
       expect(item.extras?['artUrl'], endsWith('/tracks/5/art'));
@@ -50,11 +56,12 @@ void main() {
     late FakeAudioPlatform platform;
     late TempoAudioHandler handler;
     late List<String> messages;
-    final queue = [track(1), track(2), track(3)];
+    final queue = [trackModel(1), trackModel(2), trackModel(3)];
 
     setUp(() {
       platform = FakeAudioPlatform.install();
       handler = TempoAudioHandler(eqStore: FakeEqStore());
+      handler.setServer(Uri.parse('http://tempo.test:8081'));
       messages = [];
       handler.playbackErrors.listen(messages.add);
     });
@@ -80,7 +87,7 @@ void main() {
     );
 
     test('a track that cannot be opened is reported and skipped', () async {
-      platform.failing.add(queue[0].streamUrl);
+      platform.failing.add(_urls.stream(queue[0].id).toString());
       await handler.loadQueue(queue, 0);
       await settle();
       expect(messages, hasLength(1));
@@ -90,12 +97,12 @@ void main() {
       expect(handler.player.playing, isTrue);
     });
 
-    final ten = [for (var id = 1; id <= 10; id++) track(id)];
+    final ten = [for (var id = 1; id <= 10; id++) trackModel(id)];
 
     for (final mode in [LoopMode.off, LoopMode.all]) {
       test('stops after 3 failed tracks in a row ($mode)', () async {
         await handler.player.setLoopMode(mode);
-        platform.failing.addAll(ten.map((t) => t.streamUrl));
+        platform.failing.addAll(ten.map((t) => _urls.stream(t.id).toString()));
         await handler.loadQueue(ten, 0);
         await settle();
         expect(messages, hasLength(3));
@@ -106,7 +113,7 @@ void main() {
 
     test('a track that plays resets the failure count', () async {
       platform.failing.addAll(
-        [1, 2, 4, 5, 6, 7].map((id) => ten[id - 1].streamUrl),
+        [1, 2, 4, 5, 6, 7].map((id) => _urls.stream(ten[id - 1].id).toString()),
       );
       await handler.loadQueue(ten, 0);
       await settle();
@@ -123,7 +130,7 @@ void main() {
 
     test('repeat one does not retry a failing track forever', () async {
       await handler.player.setLoopMode(LoopMode.one);
-      platform.failing.add(queue[0].streamUrl);
+      platform.failing.add(_urls.stream(queue[0].id).toString());
       await handler.loadQueue(queue, 0);
       await settle();
       expect(messages, hasLength(1));
@@ -132,7 +139,7 @@ void main() {
 
     test('pressing play on a failed track tries it again', () async {
       final single = <TrackModel>[queue[0]];
-      platform.failing.add(single[0].streamUrl);
+      platform.failing.add(_urls.stream(single[0].id).toString());
       await handler.loadQueue(single, 0);
       await settle();
       expect(messages, hasLength(1));
@@ -157,9 +164,17 @@ void main() {
         expect(handler.player.processingState, ProcessingState.ready);
 
         platform.loadGate = Completer<void>();
-        final replaced = handler.loadQueue([track(4), track(5), track(6)], 0);
+        final replaced = handler.loadQueue([
+          trackModel(4),
+          trackModel(5),
+          trackModel(6),
+        ], 0);
         await settle();
-        final chosen = handler.loadQueue([track(7), track(8), track(9)], 1);
+        final chosen = handler.loadQueue([
+          trackModel(7),
+          trackModel(8),
+          trackModel(9),
+        ], 1);
         await settle();
         platform.loadGate!.complete();
         await Future.wait([replaced, chosen]);

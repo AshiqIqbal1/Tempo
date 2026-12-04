@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:frontend/src/models/track.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:frontend/src/data/library_repository.dart';
+import 'package:frontend/src/data/providers.dart';
+import 'package:frontend/src/services/server_config.dart';
+import 'package:frontend/src/views/connect_server.dart';
 import 'package:frontend/src/widgets/equalizer.dart';
-import 'package:http/http.dart' as http;
+import 'package:frontend/src/widgets/state_views.dart';
 
 class SettingsView extends StatelessWidget {
   const SettingsView({super.key});
@@ -55,6 +59,7 @@ class SettingsView extends StatelessWidget {
                 ),
               ),
               _ScanTile(),
+              const _ServerTile(),
             ],
           ),
         ),
@@ -63,33 +68,64 @@ class SettingsView extends StatelessWidget {
   }
 }
 
-class _ScanTile extends StatefulWidget {
+class _ServerTile extends ConsumerWidget {
+  const _ServerTile();
+
   @override
-  State<_ScanTile> createState() => _ScanTileState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final server = ref.watch(serverUrlProvider);
+    return ListTile(
+      leading: const Icon(Icons.dns_outlined, color: Colors.white70),
+      title: const Text('Server', style: TextStyle(color: Colors.white)),
+      subtitle: Text(
+        server?.toString() ?? 'Not connected',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: 0.5),
+          fontSize: 12,
+        ),
+      ),
+      trailing: Icon(
+        Icons.chevron_right,
+        color: Colors.white.withValues(alpha: 0.3),
+      ),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ConnectServerView(initialUrl: server),
+        ),
+      ),
+    );
+  }
 }
 
-class _ScanTileState extends State<_ScanTile> {
+class _ScanTile extends ConsumerStatefulWidget {
+  @override
+  ConsumerState<_ScanTile> createState() => _ScanTileState();
+}
+
+class _ScanTileState extends ConsumerState<_ScanTile> {
   bool _scanning = false;
 
   Future<void> _triggerScan() async {
     setState(() => _scanning = true);
     try {
-      await http.post(Uri.parse('${TrackModel.baseUrl}/scan'));
+      final result = await ref.read(libraryRepositoryProvider).scan();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Scan started — pull to refresh library'),
+          SnackBar(
+            content: Text(
+              result == ScanStart.alreadyRunning
+                  ? 'A scan is already running'
+                  : 'Scan started. Pull to refresh the library.',
+            ),
           ),
         );
       }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Could not reach server')));
-      }
+    } catch (e) {
+      if (mounted) showErrorSnackBar(context, e);
     }
-    setState(() => _scanning = false);
+    if (mounted) setState(() => _scanning = false);
   }
 
   @override

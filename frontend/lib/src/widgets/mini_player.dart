@@ -2,7 +2,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/models/track.dart';
+import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/services/service.dart';
 import 'package:frontend/src/widgets/full_player.dart';
 
@@ -12,6 +12,7 @@ class MiniPlayer extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final handler = ref.read(audioHandlerProvider);
+    final thumbnails = ref.watch(mediaUrlsProvider);
 
     return StreamBuilder<MediaItem?>(
       stream: handler.mediaItem,
@@ -58,8 +59,9 @@ class MiniPlayer extends ConsumerWidget {
                               width: 48,
                               height: 48,
                               child: CachedNetworkImage(
-                                imageUrl:
-                                    '${TrackModel.baseUrl}/tracks/${item.id}/art/thumbnail',
+                                imageUrl: thumbnails
+                                    .thumbnail(int.tryParse(item.id) ?? 0)
+                                    .toString(),
                                 fit: BoxFit.cover,
                                 memCacheWidth: 192,
                                 memCacheHeight: 192,

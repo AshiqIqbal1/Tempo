@@ -51,7 +51,8 @@ void main() {
     (tester) async {
       await open(tester, 3);
       expect(find.byType(CircularProgressIndicator), findsNothing);
-      expect(find.text('No tracks in this playlist'), findsOneWidget);
+      expect(find.text('Could not load playlist'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
     },
     handler: (_) async => http.Response('server error', 500),
   );
@@ -143,7 +144,7 @@ void main() {
     clientTestWidgets(
       'removing the playing track does not interrupt playback',
       (tester) async {
-        final handler = FakeHandler()..fakeCurrent = track(2);
+        final handler = FakeHandler()..fakeCurrent = trackModel(2);
         await tester.pumpWidget(
           host(PlaylistDetailView(playlist: playlist(3)), handler: handler),
         );
