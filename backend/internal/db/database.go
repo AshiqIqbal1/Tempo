@@ -390,22 +390,11 @@ func (db *DB) DeletePlaylist(playlistID int64) error {
 	return err
 }
 
+// GetArtists returns the artists with at least five tracks, for the released
+// app. ListArtists is the paginated list with every artist.
 func (db *DB) GetArtists() ([]models.ArtistGroup, error) {
-	rows, err := db.read.Query("SELECT artist, COUNT(*) FROM tracks GROUP BY artist")
+	counts, err := db.artistCounts()
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	counts := map[string]int{}
-	for rows.Next() {
-		var tag string
-		var n int
-		if err := rows.Scan(&tag, &n); err != nil {
-			return nil, err
-		}
-		counts[PrimaryArtist(tag)] += n
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	var artists []models.ArtistGroup
@@ -436,48 +425,22 @@ func (db *DB) GetAlbums() ([]models.AlbumGroup, error) {
 }
 
 func (db *DB) GetTracksByArtist(artist string) ([]models.Track, error) {
-	tagRows, err := db.read.Query("SELECT DISTINCT artist FROM tracks")
+	names, err := db.artistTags(artist)
 	if err != nil {
-		return nil, err
-	}
-	var tags []any
-	for tagRows.Next() {
-		var tag string
-		if err := tagRows.Scan(&tag); err != nil {
-			tagRows.Close()
-			return nil, err
-		}
-		if PrimaryArtist(tag) == artist {
-			tags = append(tags, tag)
-		}
-	}
-	tagRows.Close()
-	if err := tagRows.Err(); err != nil {
 		return nil, err
 	}
 	var tracks []models.Track
-	if len(tags) == 0 {
+	if len(names) == 0 {
 		return tracks, nil
 	}
-	rows, err := db.read.Query(`
+	tags := make([]any, len(names))
+	for i, name := range names {
+		tags[i] = name
+	}
+	return db.queryTracks(`
 		SELECT id, title, artist, album, path, year, duration
 		FROM tracks WHERE artist IN (?`+strings.Repeat(",?", len(tags)-1)+`) ORDER BY album, title
 	`, tags...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var t models.Track
-		if err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.Year, &t.Duration); err != nil {
-			return nil, err
-		}
-		tracks = append(tracks, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return tracks, nil
 }
 
 func (db *DB) GetTracksByAlbum(album, artist string) ([]models.Track, error) {

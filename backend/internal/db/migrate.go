@@ -24,6 +24,7 @@ type migration struct {
 
 var migrations = []migration{
 	{1, "foreign keys on playlist entries, orphan entries removed", migrateV1},
+	{2, "indexes for artist, album and playlist track lists", migrateV2},
 }
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
@@ -260,4 +261,19 @@ func migrateV1(ctx context.Context, tx *sql.Tx) error {
 		log.Printf("database: migration 1 drops %d playlist entries whose playlist or track does not exist", removed)
 	}
 	return nil
+}
+
+// migrateV2 replaces the NOCASE indexes on tracks(artist) and tracks(album).
+// The queries compare with the default collation, so SQLite could not use
+// them and scanned the table. The new indexes serve the track lists of an
+// artist, an album and a playlist in sort order, so none of them needs a
+// temporary B-tree for ORDER BY.
+func migrateV2(ctx context.Context, tx *sql.Tx) error {
+	return execAll(ctx, tx,
+		`DROP INDEX IF EXISTS idx_tracks_artist`,
+		`DROP INDEX IF EXISTS idx_tracks_album`,
+		`CREATE INDEX idx_tracks_artist ON tracks(artist, album, title)`,
+		`CREATE INDEX idx_tracks_album_artist ON tracks(album, artist)`,
+		`CREATE INDEX idx_playlist_tracks_position ON playlist_tracks(playlist_id, position, track_id)`,
+	)
 }

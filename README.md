@@ -203,6 +203,29 @@ frontend/lib/src/
 {"error":{"code":"not_found","message":"Track not found."}}
 ```
 
+### Versioned API and pagination
+
+Every route above also exists under `/api/v1` (for example `GET /api/v1/albums`). The released app still calls the routes without a prefix, so those keep their shapes until the app moves to `/api/v1`, and they are removed after that.
+
+Under `/api/v1` every list answers one envelope:
+
+```json
+{"items":[{"album":"...","artist":"..."}],"next":"opaque-cursor"}
+```
+
+`next` is `null` on the last page. Pass it back as `?after=` to get the following page. `?limit=` defaults to 100 and is capped at 500. There is no `offset`: a page deep in the list costs the same as the first, and rows added or removed between two requests never repeat or skip an item. A cursor that did not come from the same list is a 400.
+
+| List | Order |
+|------|-------|
+| `/api/v1/tracks` | track id |
+| `/api/v1/albums` | album title, then artist, compared byte by byte |
+| `/api/v1/artists` | name, ignoring case; every artist is listed, and `?q=` keeps the names that contain the text |
+| `/api/v1/artists/tracks?name=...` | album, title, id |
+| `/api/v1/albums/tracks?album=...&artist=...` | track id |
+| `/api/v1/playlists/{id}/tracks` | position in the playlist |
+
+`/api/v1/tracks/search`, `/api/v1/tracks/shuffle` and `/api/v1/playlists` return all their results in one page (`next` is `null`).
+
 ## Network
 
 If your router has AP isolation (most do by default), your phone can't reach the server over WiFi. Two options:

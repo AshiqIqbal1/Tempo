@@ -16,7 +16,7 @@ import (
 )
 
 // openTestDB opens a fresh database in a temporary directory.
-func openTestDB(t *testing.T) (*DB, string) {
+func openTestDB(t testing.TB) (*DB, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tempo.db")
 	database, err := New(path)
