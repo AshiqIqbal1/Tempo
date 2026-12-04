@@ -313,9 +313,11 @@ class TempoAudioHandler extends BaseAudioHandler
     _player.seek(Duration.zero, index: index);
   }
 
-  void removeFromQueue(int index) {
-    if (index < 0 || index >= _tracks.length) return;
+  /// Takes the track at [index] out of the queue. The returned future completes
+  /// once the player has dropped it and reported its new positions.
+  Future<void> removeFromQueue(int index) {
+    if (index < 0 || index >= _tracks.length) return Future.value();
     _tracks.removeAt(index);
-    _player.removeAudioSourceAt(index);
+    return _player.removeAudioSourceAt(index);
   }
 }

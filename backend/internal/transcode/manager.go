@@ -723,6 +723,19 @@ func (m *Manager) complete(j *job, size int64, took time.Duration) {
 // fail removes a job that will not produce a cache entry and deletes its
 // temporary file.
 func (m *Manager) fail(j *job, err error) {
+	var fe *ffmpegError
+	markFailed := errors.As(err, &fe) && j.ctx.Err() == nil
+
+	// Delete the partial file before the job leaves m.jobs, so that once the
+	// job is gone no temporary file of it is left behind.
+	tmp := j.finish(err)
+	j.cancel()
+	if tmp != "" {
+		if rerr := os.Remove(tmp); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			m.log.Warn("removing partial transcode", "file", tmp, "err", rerr)
+		}
+	}
+
 	m.mu.Lock()
 	m.reserved -= j.reserve
 	if m.jobs[j.key] == j {
@@ -731,8 +744,7 @@ func (m *Manager) fail(j *job, err error) {
 	if j.idle != nil {
 		j.idle.Stop()
 	}
-	var fe *ffmpegError
-	if errors.As(err, &fe) && j.ctx.Err() == nil {
+	if markFailed {
 		m.failed[j.key] = time.Now()
 		if len(m.failed) > 1024 {
 			for k, t := range m.failed {
@@ -743,14 +755,6 @@ func (m *Manager) fail(j *job, err error) {
 		}
 	}
 	m.mu.Unlock()
-
-	tmp := j.finish(err)
-	if tmp != "" {
-		if rerr := os.Remove(tmp); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-			m.log.Warn("removing partial transcode", "file", tmp, "err", rerr)
-		}
-	}
-	j.cancel()
 	switch {
 	case errors.Is(err, context.Canceled):
 	case errors.Is(err, ErrBusy):
