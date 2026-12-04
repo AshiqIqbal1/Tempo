@@ -52,10 +52,10 @@ func newTestDB(t *testing.T) *DB {
 func addTracks(t *testing.T, d *DB, artist string, n int) {
 	t.Helper()
 	for i := 0; i < n; i++ {
-		_, err := d.InsertTrack(models.Track{
+		_, _, err := d.InsertTrack(NewTrack{Track: models.Track{
 			Title: fmt.Sprintf("t%d", i), Artist: artist, Album: "al",
 			Path: fmt.Sprintf("/m/%s/%d.mp3", artist, i),
-		})
+		}})
 		if err != nil {
 			t.Fatal(err)
 		}
