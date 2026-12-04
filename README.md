@@ -191,7 +191,7 @@ frontend/lib/src/
 | GET | `/albums` | Album list with cover art |
 | GET | `/albums/tracks?album=...&artist=...` | Tracks on an album |
 | GET | `/playlists` | All playlists |
-| POST | `/playlists` | Create playlist: `{"name":"..."}` |
+| POST | `/playlists` | Create playlist: `{"name":"..."}` (409 if the name exists) |
 | GET | `/playlists/{id}/tracks?limit=20&offset=0` | Tracks in a playlist |
 | POST | `/playlists/{id}/tracks` | Add a track: `{"track_id":1}` |
 | DELETE | `/playlists/{id}/tracks/{trackId}` | Remove a track from a playlist |
