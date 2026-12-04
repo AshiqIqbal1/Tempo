@@ -151,9 +151,12 @@ void main() {
       expect(storage.read(), const StreamingSettings());
     });
 
-    test('the memory store keeps what it was given', () {
+    test('the memory store keeps what it was written', () async {
       final storage = MemoryStreamingStorage();
       expect(storage.read(), const StreamingSettings());
+      const saved = StreamingSettings(mobile: StreamQuality.low);
+      await storage.write(saved);
+      expect(storage.read(), saved);
     });
   });
 }
