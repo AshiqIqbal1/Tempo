@@ -368,6 +368,7 @@ class _Band extends StatelessWidget {
         onVerticalDragStart: enabled ? (d) => _at(d.localPosition.dy) : null,
         onVerticalDragUpdate: enabled ? (d) => _at(d.localPosition.dy) : null,
         onTapUp: enabled ? (_) => onChangeEnd() : null,
+        onTapCancel: enabled ? onChangeEnd : null,
         onVerticalDragEnd: enabled ? (_) => onChangeEnd() : null,
         onVerticalDragCancel: enabled ? onChangeEnd : null,
         child: Column(

@@ -14,6 +14,18 @@ TempoAccent accentFor(String? hex) => resolveAccent(hex);
 TempoAccent accentOfItem(MediaItem? item) =>
     resolveAccent(readAccentField(item?.extras?['accent']));
 
+/// Resolves a cover colour to the accent the Appearance setting asks for:
+/// the cover, the wallpaper or the fixed colour. The wallpaper is only read
+/// when it is the chosen source.
+TempoAccent Function(String? coverHex) watchAccentResolver(WidgetRef ref) {
+  final source = ref.watch(appearanceProvider.select((a) => a.accentSource));
+  final wallpaper = source == AccentSource.wallpaper
+      ? ref.watch(wallpaperAccentProvider).valueOrNull
+      : null;
+  return (coverHex) =>
+      effectiveAccent(source: source, coverHex: coverHex, wallpaper: wallpaper);
+}
+
 /// Re-tints the theme below [child] with [accent]: Material widgets that
 /// follow the primary colour, and anything that reads `context.accent`.
 class AccentScope extends StatelessWidget {
@@ -45,21 +57,15 @@ class NowPlayingAccentScope extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final handler = ref.watch(audioHandlerProvider);
-    final source = ref.watch(appearanceProvider.select((a) => a.accentSource));
-    // The wallpaper is only read when it is the chosen source.
-    final wallpaper = source == AccentSource.wallpaper
-        ? ref.watch(wallpaperAccentProvider).valueOrNull
-        : null;
+    final resolve = watchAccentResolver(ref);
     return StreamBuilder<MediaItem?>(
       stream: handler.mediaItem,
       // The song that is already playing, so the first frame has its accent
       // and does not glide in from the fallback.
       initialData: handler.mediaItem.valueOrNull,
       builder: (context, snapshot) {
-        final target = effectiveAccent(
-          source: source,
-          coverHex: readAccentField(snapshot.data?.extras?['accent']),
-          wallpaper: wallpaper,
+        final target = resolve(
+          readAccentField(snapshot.data?.extras?['accent']),
         );
         return TweenAnimationBuilder<TempoAccent>(
           tween: _AccentTween(end: target),

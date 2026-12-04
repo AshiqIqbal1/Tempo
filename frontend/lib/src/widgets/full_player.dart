@@ -62,18 +62,25 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
               child: StreamBuilder<MediaItem?>(
                 stream: handler.mediaItem,
                 initialData: handler.mediaItem.valueOrNull,
-                builder: (context, snap) {
-                  final next = handler.upcomingEntries.firstOrNull?.track;
-                  final body = _Body(
-                    handler: handler,
-                    item: snap.data,
-                    next: next,
-                    onOpenQueue: _openQueue,
-                  );
-                  return landscape
-                      ? _Landscape(body: body)
-                      : _Portrait(body: body);
-                },
+                builder: (context, snap) => StreamBuilder<bool>(
+                  stream: handler.player.shuffleModeEnabledStream,
+                  initialData: handler.player.shuffleModeEnabled,
+                  builder: (context, shuffleSnap) {
+                    // The next song in the order it will play, which a
+                    // shuffle changes.
+                    final next = handler.upcomingEntries.firstOrNull?.track;
+                    final body = _Body(
+                      handler: handler,
+                      item: snap.data,
+                      next: next,
+                      shuffle: shuffleSnap.data ?? false,
+                      onOpenQueue: _openQueue,
+                    );
+                    return landscape
+                        ? _Landscape(body: body)
+                        : _Portrait(body: body);
+                  },
+                ),
               ),
             ),
           ),
@@ -89,12 +96,14 @@ class _Body {
     required this.handler,
     required this.item,
     required this.next,
+    required this.shuffle,
     required this.onOpenQueue,
   });
 
   final TempoAudioHandler handler;
   final MediaItem? item;
   final TrackModel? next;
+  final bool shuffle;
   final VoidCallback onOpenQueue;
 
   Widget cover(double side) {
@@ -141,7 +150,7 @@ class _Body {
             onPressed: onOpenQueue,
           ),
         )
-      : _UpNext(handler: handler, track: next!, onTap: onOpenQueue);
+      : _UpNext(track: next!, shuffle: shuffle, onTap: onOpenQueue);
 }
 
 class _Portrait extends StatelessWidget {
@@ -621,13 +630,13 @@ class _Volume extends StatelessWidget {
 /// E3: the song that plays after this one. Tap it for the queue.
 class _UpNext extends ConsumerWidget {
   const _UpNext({
-    required this.handler,
     required this.track,
+    required this.shuffle,
     required this.onTap,
   });
 
-  final TempoAudioHandler handler;
   final TrackModel track;
+  final bool shuffle;
   final VoidCallback onTap;
 
   @override
@@ -637,79 +646,69 @@ class _UpNext extends ConsumerWidget {
     const sp = TempoTokens.space;
     final thumbnails = ref.watch(mediaUrlsProvider);
 
-    return StreamBuilder<bool>(
-      stream: handler.player.shuffleModeEnabledStream,
-      builder: (context, snap) {
-        final shuffle = snap.data ?? false;
-        // The next song in the queue's own order, which a shuffle changes.
-        final next = handler.upcomingEntries.firstOrNull?.track ?? track;
-        final label = shuffle ? 'UP NEXT · SHUFFLE ON' : 'UP NEXT';
-        return Semantics(
-          button: true,
-          label: 'Up next: ${next.title}, ${next.artist}. Open the queue.',
-          excludeSemantics: true,
-          onTap: onTap,
-          child: DecoratedBox(
-            key: const Key('up-next-card'),
-            decoration: BoxDecoration(
-              color: c.surface1,
-              borderRadius: TempoTokens.radius.cardAll,
-            ),
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                borderRadius: TempoTokens.radius.cardAll,
-                onTap: onTap,
-                child: Padding(
-                  padding: EdgeInsets.all(sp.sm),
-                  child: Row(
-                    children: [
-                      TempoCover(
-                        url: thumbnails.thumbnail(next.id).toString(),
-                        accent: next.accent,
-                        size: TempoTokens.size.upNextCover,
-                      ),
-                      SizedBox(width: sp.sm),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.caption.copyWith(color: c.textSecondary),
-                            ),
-                            Text(
-                              next.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.titleSmall.copyWith(color: c.text),
-                            ),
-                            Text(
-                              next.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.bodySmall.copyWith(
-                                color: c.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Icon(
-                        Icons.queue_music_rounded,
-                        color: c.textSecondary,
-                        size: TempoTokens.size.icon,
-                      ),
-                    ],
+    final label = shuffle ? 'UP NEXT · SHUFFLE ON' : 'UP NEXT';
+    return Semantics(
+      button: true,
+      label: 'Up next: ${track.title}, ${track.artist}. Open the queue.',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: DecoratedBox(
+        key: const Key('up-next-card'),
+        decoration: BoxDecoration(
+          color: c.surface1,
+          borderRadius: TempoTokens.radius.cardAll,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: TempoTokens.radius.cardAll,
+            onTap: onTap,
+            child: Padding(
+              padding: EdgeInsets.all(sp.sm),
+              child: Row(
+                children: [
+                  TempoCover(
+                    url: thumbnails.thumbnail(track.id).toString(),
+                    accent: track.accent,
+                    size: TempoTokens.size.upNextCover,
                   ),
-                ),
+                  SizedBox(width: sp.sm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.caption.copyWith(color: c.textSecondary),
+                        ),
+                        Text(
+                          track.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.titleSmall.copyWith(color: c.text),
+                        ),
+                        Text(
+                          track.artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.bodySmall.copyWith(color: c.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    Icons.queue_music_rounded,
+                    color: c.textSecondary,
+                    size: TempoTokens.size.icon,
+                  ),
+                ],
               ),
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

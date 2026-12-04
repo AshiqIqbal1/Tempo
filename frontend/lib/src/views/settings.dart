@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:frontend/src/audio/eq_store.dart';
 import 'package:frontend/src/data/library_repository.dart';
 import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/services/server_config.dart';
@@ -10,7 +11,6 @@ import 'package:frontend/src/views/connect_server.dart';
 import 'package:frontend/src/widgets/equalizer.dart';
 import 'package:frontend/src/widgets/settings_group.dart';
 import 'package:frontend/src/widgets/state_views.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 /// Settings: Equalizer, Appearance, the library scan and the server, in
 /// grouped cards.
@@ -33,10 +33,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
   /// "Off", or "On · Rock": what the Equalizer sheet saved.
   Future<void> _loadEqualizer() async {
-    final prefs = await SharedPreferences.getInstance();
-    final on = prefs.getBool('eq_enabled') ?? false;
-    final preset = prefs.getString('eq_preset') ?? 'Flat';
-    if (mounted) setState(() => _equalizer = on ? 'On · $preset' : 'Off');
+    final saved = await ref.read(eqStoreProvider).load();
+    if (mounted) {
+      setState(
+        () => _equalizer = saved.enabled ? 'On · ${saved.preset}' : 'Off',
+      );
+    }
   }
 
   Future<void> _openEqualizer() async {

@@ -78,7 +78,7 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
     }
 
     return AccentScope(
-      accent: accentFor(_accentHexOf(tracks)),
+      accent: watchAccentResolver(ref)(_accentHexOf(tracks)),
       child: Scaffold(body: SafeArea(bottom: false, child: body)),
     );
   }
