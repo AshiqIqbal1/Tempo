@@ -42,7 +42,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text(_emptyText), findsNothing);
-    expect(find.text('First Song'), findsOneWidget);
+    expect(find.text('Album One'), findsOneWidget, reason: 'Recently added');
   });
 
   testWidgets('Refresh on the empty state shows progress and any failure', (
@@ -92,7 +92,8 @@ void main() {
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
 
-      expect(find.text('First Song'), findsOneWidget);
+      expect(find.text('Library'), findsWidgets);
+      expect(find.text('Album One'), findsOneWidget, reason: 'Recently added');
       expect(find.text('Retry'), findsNothing);
     },
   );
@@ -120,8 +121,15 @@ void main() {
       ..json('GET', '/tracks/shuffle', [
         {'id': 1},
         {'title': 'dropped, no id'},
+      ])
+      ..json('GET', '/tracks', [
+        {'id': 1},
+        {'title': 'dropped, no id'},
       ]);
     await pumpTempo(tester, server: server, savedServerUrl: _saved);
+    await tester.pumpAndSettle();
+    // The song list is on its own screen, opened from the Browse row.
+    await tester.tap(find.byKey(const Key('browse-songs')));
     await tester.pumpAndSettle();
 
     expect(find.text('Unknown Title'), findsOneWidget);
@@ -133,7 +141,9 @@ void main() {
   testWidgets('Shuffle on an unreachable server shows the error', (
     tester,
   ) async {
-    final server = FakeServer()..healthyWithMusic();
+    final server = FakeServer()
+      ..healthyWithMusic()
+      ..json('GET', '/tracks', [track(1, 'First Song')]);
     final handler = FakeAudioHandler();
     await pumpTempo(
       tester,
@@ -141,6 +151,8 @@ void main() {
       handler: handler,
       savedServerUrl: _saved,
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('browse-songs')));
     await tester.pumpAndSettle();
 
     server.down = true;

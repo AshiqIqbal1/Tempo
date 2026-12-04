@@ -11,7 +11,11 @@ import 'package:frontend/src/widgets/state_view.dart';
 import 'package:frontend/src/widgets/state_views.dart';
 
 class PlaylistsView extends ConsumerStatefulWidget {
-  const PlaylistsView({super.key});
+  const PlaylistsView({super.key, this.showBack = false});
+
+  /// Shows a back arrow, for a list opened from another screen. The tab has
+  /// none.
+  final bool showBack;
 
   @override
   ConsumerState<PlaylistsView> createState() => _PlaylistsViewState();
@@ -146,7 +150,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
     if (value.hasValue) return _list(context, value.requireValue);
     return Column(
       children: [
-        const _Header(),
+        _Header(showBack: widget.showBack),
         Expanded(
           child: asyncView(
             value,
@@ -168,7 +172,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
     if (playlists.isEmpty) {
       return Column(
         children: [
-          const _Header(),
+          _Header(showBack: widget.showBack),
           Expanded(
             child: TempoStateView(
               icon: Icons.queue_music_rounded,
@@ -213,7 +217,11 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
       child: CustomScrollView(
         slivers: [
           SliverToBoxAdapter(
-            child: _Header(count: playlists.length, onAdd: _showCreateDialog),
+            child: _Header(
+              count: playlists.length,
+              onAdd: _showCreateDialog,
+              showBack: widget.showBack,
+            ),
           ),
           SliverPadding(
             padding: EdgeInsets.only(
@@ -246,10 +254,11 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
 /// "3 playlists" in small capitals above the screen title, and the add
 /// button at the end of the row. [count] is null until the list is known.
 class _Header extends StatelessWidget {
-  const _Header({this.count, this.onAdd});
+  const _Header({this.count, this.onAdd, this.showBack = false});
 
   final int? count;
   final VoidCallback? onAdd;
+  final bool showBack;
 
   @override
   Widget build(BuildContext context) {
@@ -259,7 +268,7 @@ class _Header extends StatelessWidget {
     final n = count;
     final add = onAdd;
 
-    return Padding(
+    final header = Padding(
       padding: EdgeInsets.fromLTRB(
         TempoTokens.size.gutter,
         sp.xs,
@@ -300,6 +309,22 @@ class _Header extends StatelessWidget {
             ),
         ],
       ),
+    );
+
+    if (!showBack) return header;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: sp.xs),
+          child: IconButton(
+            tooltip: 'Back',
+            onPressed: () => Navigator.maybePop(context),
+            icon: const Icon(Icons.arrow_back_rounded),
+          ),
+        ),
+        header,
+      ],
     );
   }
 }

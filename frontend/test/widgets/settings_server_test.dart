@@ -10,6 +10,22 @@ import '../support/fakes.dart';
 const _old = 'http://192.168.1.10:8081';
 const _new = 'http://10.0.0.2:8081';
 
+/// The Library plays from its Start listening card (the hero), which starts a
+/// shuffled mix of the library.
+Finder _heroPlay() => find.descendant(
+  of: find.byKey(const Key('library-hero')),
+  matching: find.byIcon(Icons.play_arrow_rounded),
+);
+
+/// An album as the server lists it, for the Library's Recently added row.
+Map<String, Object?> _album(String name) => {
+  'album': name,
+  'artist': 'Artist One',
+  'track_count': 7,
+  'year': 2020,
+  'first_track_id': 1,
+};
+
 Future<void> _openSettings(WidgetTester tester) async {
   await tester.tap(
     find.descendant(
@@ -59,7 +75,7 @@ void main() {
     expect(prefs.getString(serverUrlPrefsKey), _new);
     expect(find.text('Connect to server'), findsNothing);
     // Back on the library of the new server.
-    expect(find.text('First Song'), findsOneWidget);
+    expect(find.text('Album One'), findsOneWidget);
     expect(server.requestsTo('/tracks/shuffle').last.url.origin, _new);
     for (final r in server.requests) {
       expect(r.url.origin, _new);
@@ -71,6 +87,12 @@ void main() {
     tester,
   ) async {
     final server = FakeServer()..healthyWithMusic();
+    server.on('GET', '/albums', (request) {
+      if (request.url.origin == _new) {
+        return FakeResponse([_album('New Album')]);
+      }
+      return FakeResponse([_album('Old Album')]);
+    });
     server.on('GET', '/tracks/shuffle', (request) {
       if (request.url.origin == _new) {
         return FakeResponse([
@@ -81,7 +103,7 @@ void main() {
     });
     await pumpTempo(tester, server: server, savedServerUrl: _old);
     await tester.pumpAndSettle();
-    expect(find.text('Old Song'), findsOneWidget);
+    expect(find.text('Old Album'), findsOneWidget);
 
     await _connectTo(tester, _new);
     await tester.pump();
@@ -91,17 +113,22 @@ void main() {
     // The new server is still answering: a spinner, not the old list.
     expect(find.text('Connect to server'), findsNothing);
     expect(find.byType(LoadingView), findsOneWidget);
-    expect(find.text('Old Song'), findsNothing);
+    expect(find.text('Old Album'), findsNothing);
 
     await tester.pumpAndSettle();
-    expect(find.text('New Song'), findsOneWidget);
-    expect(find.text('Old Song'), findsNothing);
+    expect(find.text('New Album'), findsOneWidget);
+    expect(find.text('Old Album'), findsNothing);
   });
 
   testWidgets(
     'a library that fails on the new server shows the error, not old tracks',
     (tester) async {
       final server = FakeServer()..healthyWithMusic();
+      server.on('GET', '/albums', (request) {
+        return request.url.origin == _new
+            ? const FakeResponse('failed', status: 500)
+            : FakeResponse([_album('Old Album')]);
+      });
       server.on(
         'GET',
         '/tracks/shuffle',
@@ -111,12 +138,12 @@ void main() {
       );
       await pumpTempo(tester, server: server, savedServerUrl: _old);
       await tester.pumpAndSettle();
-      expect(find.text('Old Song'), findsOneWidget);
+      expect(find.text('Old Album'), findsOneWidget);
 
       await _connectTo(tester, _new);
       await tester.pumpAndSettle();
 
-      expect(find.text('Old Song'), findsNothing);
+      expect(find.text('Old Album'), findsNothing);
       expect(find.text('Could not load library'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
     },
@@ -159,7 +186,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(handler.serverChanges, [Uri.parse(_old)]);
 
-      await tester.tap(find.text('First Song'));
+      await tester.tap(_heroPlay());
       await tester.pumpAndSettle();
       expect(handler.hasQueue, isTrue);
 
@@ -186,7 +213,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('First Song'));
+    await tester.tap(_heroPlay());
     await tester.pumpAndSettle();
 
     final urls = tester

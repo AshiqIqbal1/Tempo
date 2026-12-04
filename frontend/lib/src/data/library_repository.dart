@@ -18,6 +18,17 @@ class LibraryRepository {
     query: {'limit': '$limit'},
   );
 
+  /// One page of the whole library in id order, from the released `/tracks`
+  /// route. A page shorter than [limit] is the last one.
+  Future<List<TrackModel>> tracksPage({
+    required int offset,
+    required int limit,
+  }) => _api.getList(
+    '/tracks',
+    TrackModel.tryParse,
+    query: {'limit': '$limit', 'offset': '$offset'},
+  );
+
   Future<List<TrackModel>> search(String query, {int limit = 30}) =>
       _api.getList(
         '/tracks/search',
