@@ -1,24 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:frontend/src/audio/eq_store.dart';
 import 'package:frontend/src/services/service.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-
-// Preset EQ profiles: name → [band gains in dB]
-// 5-band: 60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz
-const _presets = <String, List<double>>{
-  'Flat': [0, 0, 0, 0, 0],
-  'Bass Boost': [6, 4, 0, 0, 0],
-  'Treble Boost': [0, 0, 0, 4, 6],
-  'Rock': [5, 3, -1, 3, 5],
-  'Pop': [-1, 2, 5, 2, -1],
-  'Jazz': [4, 2, -1, 2, 4],
-  'Classical': [4, 2, 0, 2, 4],
-  'Hip Hop': [5, 4, 0, 1, 3],
-  'R&B': [3, 5, 2, -1, 3],
-  'Electronic': [5, 3, 0, 2, 5],
-  'Vocal': [-2, 0, 4, 3, -1],
-};
 
 class EqualizerSheet extends ConsumerStatefulWidget {
   const EqualizerSheet({super.key});
@@ -42,26 +26,19 @@ class _EqualizerSheetState extends ConsumerState<EqualizerSheet> {
 
   Future<void> _loadState() async {
     final eq = ref.read(audioHandlerProvider).equalizer;
-    final prefs = await SharedPreferences.getInstance();
-    _activePreset = prefs.getString('eq_preset') ?? 'Flat';
-    _enabled = prefs.getBool('eq_enabled') ?? false;
+    final s = await ref.read(eqStoreProvider).load();
+    _activePreset = s.preset;
+    _enabled = s.enabled;
+    _gains = List.of(s.gains);
 
     try {
       _params = await eq.parameters.timeout(const Duration(seconds: 3));
     } catch (_) {
-      // no audio session yet — will apply when track plays
+      // no audio session yet - the saved settings are applied when playback starts
     }
 
     if (_enabled) {
       await eq.setEnabled(true);
-    }
-
-    // Load saved gains
-    final saved = prefs.getStringList('eq_gains');
-    if (saved != null && saved.length == 5) {
-      _gains = saved.map((s) => double.tryParse(s) ?? 0).toList();
-    } else {
-      _gains = List.of(_presets[_activePreset] ?? [0, 0, 0, 0, 0]);
     }
 
     _applyGains();
@@ -77,15 +54,18 @@ class _EqualizerSheetState extends ConsumerState<EqualizerSheet> {
     }
   }
 
-  Future<void> _saveState() async {
-    final prefs = await SharedPreferences.getInstance();
-    prefs.setBool('eq_enabled', _enabled);
-    prefs.setString('eq_preset', _activePreset);
-    prefs.setStringList('eq_gains', _gains.map((g) => g.toString()).toList());
-  }
+  Future<void> _saveState() => ref
+      .read(eqStoreProvider)
+      .save(
+        EqSettings(
+          enabled: _enabled,
+          preset: _activePreset,
+          gains: List.of(_gains),
+        ),
+      );
 
   void _selectPreset(String name) {
-    final gains = _presets[name];
+    final gains = eqPresets[name];
     if (gains == null) return;
     setState(() {
       _activePreset = name;
@@ -146,10 +126,10 @@ class _EqualizerSheetState extends ConsumerState<EqualizerSheet> {
             height: 36,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              itemCount: _presets.length,
+              itemCount: eqPresets.length,
               separatorBuilder: (_, _) => const SizedBox(width: 8),
               itemBuilder: (context, i) {
-                final name = _presets.keys.elementAt(i);
+                final name = eqPresets.keys.elementAt(i);
                 final active = name == _activePreset;
                 return GestureDetector(
                   onTap: () => _selectPreset(name),
@@ -205,8 +185,8 @@ class _EqualizerSheetState extends ConsumerState<EqualizerSheet> {
                           _activePreset = 'Custom';
                         });
                         _params?.bands[i].setGain(v);
-                        _saveState();
                       },
+                      onChangeEnd: (_) => _saveState(),
                     ),
                   );
                 }),
@@ -223,12 +203,14 @@ class _BandSlider extends StatelessWidget {
   final int freqHz;
   final bool enabled;
   final ValueChanged<double> onChanged;
+  final ValueChanged<double> onChangeEnd;
 
   const _BandSlider({
     required this.gain,
     required this.freqHz,
     required this.enabled,
     required this.onChanged,
+    required this.onChangeEnd,
   });
 
   String _formatFreq(int hz) {
@@ -272,6 +254,7 @@ class _BandSlider extends StatelessWidget {
                 min: -15,
                 max: 15,
                 onChanged: enabled ? onChanged : null,
+                onChangeEnd: enabled ? onChangeEnd : null,
               ),
             ),
           ),

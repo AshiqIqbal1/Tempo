@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:frontend/src/audio/handler.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:frontend/src/services/service.dart';
+import 'package:frontend/src/views/album_detail.dart';
 import 'package:frontend/src/views/artist_detail.dart';
 import 'package:frontend/src/widgets/add_to_playlist.dart';
 import 'package:http/http.dart' as http;
@@ -244,7 +245,7 @@ class _LibraryState extends ConsumerState<Library> {
                             onTap: () => Navigator.push(
                               context,
                               MaterialPageRoute(
-                                builder: (_) => const _AlbumBrowser(),
+                                builder: (_) => const AlbumBrowser(),
                               ),
                             ),
                             child: Container(
@@ -651,13 +652,13 @@ class _ArtistBrowserState extends State<_ArtistBrowser> {
   }
 }
 
-class _AlbumBrowser extends StatefulWidget {
-  const _AlbumBrowser();
+class AlbumBrowser extends StatefulWidget {
+  const AlbumBrowser({super.key});
   @override
-  State<_AlbumBrowser> createState() => _AlbumBrowserState();
+  State<AlbumBrowser> createState() => _AlbumBrowserState();
 }
 
-class _AlbumBrowserState extends State<_AlbumBrowser> {
+class _AlbumBrowserState extends State<AlbumBrowser> {
   List<Map<String, dynamic>> _albums = [];
   bool _loading = true;
 
@@ -731,9 +732,9 @@ class _AlbumBrowserState extends State<_AlbumBrowser> {
                     onTap: () => Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (_) => ArtistDetailView(
+                        builder: (_) => AlbumDetailView(
+                          album: a['album'] as String,
                           artist: a['artist'] as String,
-                          trackCount: a['track_count'] as int,
                         ),
                       ),
                     ),

@@ -10,6 +10,7 @@ class QueueSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final handler = ref.read(audioHandlerProvider);
+    final upcoming = handler.upcomingEntries;
 
     return Container(
       height: MediaQuery.of(context).size.height * 0.7,
@@ -44,7 +45,7 @@ class QueueSheet extends ConsumerWidget {
                 ),
                 const Spacer(),
                 Text(
-                  '${handler.upcomingTracks.length} upcoming',
+                  '${upcoming.length} upcoming',
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.4),
                     fontSize: 13,
@@ -79,10 +80,10 @@ class QueueSheet extends ConsumerWidget {
           // Upcoming
           Expanded(
             child: ListView.builder(
-              itemCount: handler.upcomingTracks.length,
+              itemCount: upcoming.length,
               itemBuilder: (context, index) {
-                final track = handler.upcomingTracks[index];
-                final queueIndex = (handler.currentIndex ?? 0) + 1 + index;
+                final track = upcoming[index].track;
+                final queueIndex = upcoming[index].index;
                 return _QueueTile(
                   track: track,
                   isPlaying: false,
