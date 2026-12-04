@@ -10,11 +10,20 @@ import '../support/fakes.dart';
 const _saved = 'http://192.168.1.10:8081';
 
 Future<FakeServer> _browse(WidgetTester tester) async {
-  final server = FakeServer()..healthyWithMusic();
+  final server = FakeServer()
+    ..healthyWithMusic()
+    ..json('GET', '/tracks', [track(1, 'First Song'), track(2, 'Second Song')]);
   await pumpTempo(tester, server: server, savedServerUrl: _saved);
   await tester.pumpAndSettle();
-  expect(find.text('First Song'), findsOneWidget);
+  expect(find.text('Album One'), findsOneWidget, reason: 'Recently added');
   return server;
+}
+
+/// Opens the Songs list from the Browse row of the Library.
+Future<void> _openSongs(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('browse-songs')));
+  await tester.pumpAndSettle();
+  expect(find.text('First Song'), findsOneWidget);
 }
 
 Future<void> _tab(WidgetTester tester, String label) async {
@@ -35,34 +44,45 @@ void _expectRetry(WidgetTester tester) {
 
 void main() {
   group('server goes down while browsing', () {
-    testWidgets('Artists shows an error with Retry, and Retry recovers', (
+    // The Library's Artists and Albums rows load those lists first, so the
+    // full pages open on what is already loaded, without a new request.
+    testWidgets('Artists keeps the loaded list when the server goes down', (
       tester,
     ) async {
       final server = await _browse(tester);
       server.down = true;
-      await tester.tap(find.text('Artists'));
-      await tester.pumpAndSettle();
-      _expectRetry(tester);
-
-      server.down = false;
-      await tester.tap(find.text('Retry'));
+      await tester.tap(find.text('All'));
       await tester.pumpAndSettle();
       expect(find.text('Artist One'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Albums shows an error with Retry, and Retry recovers', (
+    testWidgets('Albums keeps the loaded list when the server goes down', (
       tester,
     ) async {
       final server = await _browse(tester);
       server.down = true;
-      await tester.tap(find.text('Albums'));
+      await tester.tap(find.text('See all'));
+      await tester.pumpAndSettle();
+      expect(find.text('Album One'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Songs shows an error with Retry, and Retry recovers', (
+      tester,
+    ) async {
+      final server = await _browse(tester);
+      server.down = true;
+      await tester.tap(find.byKey(const Key('browse-songs')));
       await tester.pumpAndSettle();
       _expectRetry(tester);
 
       server.down = false;
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
-      expect(find.text('Album One'), findsOneWidget);
+      expect(find.text('First Song'), findsOneWidget);
     });
 
     testWidgets('Search shows an error with Retry, and Retry recovers', (
@@ -81,18 +101,17 @@ void main() {
       expect(find.text('First Song'), findsWidgets);
     });
 
-    testWidgets('Playlists shows an error with Retry, and Retry recovers', (
+    // The Library's Browse row loads the playlists first, so the tab shows
+    // them without a new request.
+    testWidgets('Playlists keeps the loaded list when the server goes down', (
       tester,
     ) async {
       final server = await _browse(tester);
       server.down = true;
       await _tab(tester, 'Playlists');
-      _expectRetry(tester);
-
-      server.down = false;
-      await tester.tap(find.text('Retry'));
-      await tester.pumpAndSettle();
       expect(find.text('Road Trip'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('Artist detail shows an error with Retry, and Retry recovers', (
@@ -191,6 +210,7 @@ void main() {
       tester,
     ) async {
       final server = await _browse(tester);
+      await _openSongs(tester);
       server.down = true;
       await tester.tap(find.text('Daily Mix'));
       await tester.pump();
@@ -203,6 +223,7 @@ void main() {
       tester,
     ) async {
       final server = await _browse(tester);
+      await _openSongs(tester);
       server.down = true;
       await tester.longPress(find.text('First Song'));
       await tester.pump();
@@ -215,6 +236,7 @@ void main() {
       tester,
     ) async {
       final server = await _browse(tester);
+      await _openSongs(tester);
       server.json('POST', '/playlists/1/tracks', 'failed', status: 500);
       await tester.longPress(find.text('First Song'));
       await tester.pumpAndSettle();

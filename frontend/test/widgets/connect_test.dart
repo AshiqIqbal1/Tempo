@@ -40,7 +40,7 @@ void main() {
     expect(prefs.getString(serverUrlPrefsKey), 'http://192.168.1.10:8081');
     expect(find.text('Connect to server'), findsNothing);
     expect(find.text('Library'), findsWidgets);
-    expect(find.text('First Song'), findsOneWidget);
+    expect(find.text('Album One'), findsOneWidget);
     expect(server.requestsTo('/health').single.url.host, '192.168.1.10');
     expect(handler.serverChanges.last, Uri.parse('http://192.168.1.10:8081'));
     expect(tester.takeException(), isNull);
@@ -173,7 +173,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Connect to server'), findsNothing);
-    expect(find.text('First Song'), findsOneWidget);
+    expect(find.text('Album One'), findsOneWidget);
     expect(
       server.requestsTo('/tracks/shuffle').single.url.host,
       '192.168.1.10',
@@ -202,7 +202,7 @@ void main() {
 
     expect(prefs.getString(serverUrlPrefsKey), 'https://music.example.com');
     expect(find.text('Connected to https://music.example.com'), findsOneWidget);
-    expect(find.text('First Song'), findsOneWidget);
+    expect(find.text('Album One'), findsOneWidget);
     expect(
       server.requestsTo('/tracks/shuffle').single.url.origin,
       'https://music.example.com',

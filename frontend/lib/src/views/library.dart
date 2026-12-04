@@ -5,12 +5,12 @@ import 'package:frontend/src/api/media_urls.dart';
 import 'package:frontend/src/audio/handler.dart';
 import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/models/library.dart';
-import 'package:frontend/src/models/track.dart';
 import 'package:frontend/src/services/service.dart';
 import 'package:frontend/src/theme/theme.dart';
 import 'package:frontend/src/views/album_detail.dart';
 import 'package:frontend/src/views/artist_detail.dart';
-import 'package:frontend/src/widgets/add_to_playlist.dart';
+import 'package:frontend/src/views/playlists.dart';
+import 'package:frontend/src/views/songs.dart';
 import 'package:frontend/src/widgets/buttons.dart';
 import 'package:frontend/src/widgets/cover.dart';
 import 'package:frontend/src/widgets/format.dart';
@@ -18,7 +18,6 @@ import 'package:frontend/src/widgets/page_header.dart';
 import 'package:frontend/src/widgets/section_header.dart';
 import 'package:frontend/src/widgets/state_view.dart';
 import 'package:frontend/src/widgets/state_views.dart';
-import 'package:frontend/src/widgets/track_row.dart';
 import 'package:frontend/src/widgets/wash.dart';
 
 /// "Good morning", "Good afternoon" or "Good evening" for [now].
@@ -29,6 +28,13 @@ String greetingFor(DateTime now) {
   return 'Good evening';
 }
 
+/// How many albums and artists the Library's rows load and show. The list
+/// screens behind See all and All hold the rest.
+const _rowPageSize = 20;
+
+/// The Library, as in S01-B: the greeting and title, the Continue listening
+/// hero, a Browse row (Albums, Songs, Playlists), Recently added covers and
+/// the Artists circles. Songs holds Shuffle and the mixes.
 class Library extends ConsumerStatefulWidget {
   const Library({super.key});
 
@@ -38,53 +44,36 @@ class Library extends ConsumerStatefulWidget {
 
 class _LibraryState extends ConsumerState<Library> {
   static const _dailyMixLength = 50;
-  static const _shuffleAllLength = 500;
 
   final _emptyRefresh = GlobalKey<RefreshIndicatorState>();
 
-  AutoDisposeFutureProvider<List<TrackModel>> get _tracks =>
-      libraryTracksProvider(ref.read(currentServerProvider));
-
+  /// Reloads what the Library shows. The rows are reloaded with it.
   Future<void> _refresh() async {
+    final server = ref.read(currentServerProvider);
+    ref.invalidate(albumsProvider(server));
+    ref.invalidate(artistsProvider(server));
+    ref.invalidate(playlistsProvider(server));
     try {
-      final _ = await ref.refresh(_tracks.future);
+      final _ = await ref.refresh(libraryTracksProvider(server).future);
     } catch (e) {
       if (mounted) showErrorSnackBar(context, e);
     }
-  }
-
-  Future<void> _loadMix(TempoAudioHandler handler, int count) async {
-    try {
-      final tracks = await ref
-          .read(libraryRepositoryProvider)
-          .shuffledTracks(limit: count);
-      if (tracks.isNotEmpty) await handler.loadQueue(tracks, 0);
-    } catch (e) {
-      if (mounted) showErrorSnackBar(context, e);
-    }
-  }
-
-  void _play(TempoAudioHandler handler, List<TrackModel> tracks, int index) {
-    const window = 25;
-    final start = (index - window).clamp(0, tracks.length);
-    final end = (index + window + 1).clamp(0, tracks.length);
-    handler.loadQueue(tracks.sublist(start, end), index - start);
   }
 
   @override
   Widget build(BuildContext context) {
     final handler = ref.read(audioHandlerProvider);
-    final thumbnails = ref.watch(mediaUrlsProvider);
+    final server = ref.watch(currentServerProvider);
     final c = context.colors;
 
     return Scaffold(
       body: asyncView(
-        ref.watch(libraryTracksProvider(ref.watch(currentServerProvider))),
+        ref.watch(libraryTracksProvider(server)),
         error: (error) => SafeArea(
           child: ErrorView(
             title: 'Could not load library',
             error: error,
-            onRetry: () => ref.invalidate(_tracks),
+            onRetry: () => ref.invalidate(libraryTracksProvider(server)),
           ),
         ),
         data: (tracks) {
@@ -119,37 +108,18 @@ class _LibraryState extends ConsumerState<Library> {
               onRefresh: _refresh,
               child: CustomScrollView(
                 slivers: [
-                  SliverToBoxAdapter(child: _Heading(handler: handler)),
+                  const SliverToBoxAdapter(child: _Heading()),
                   SliverToBoxAdapter(
                     child: _Hero(
                       handler: handler,
                       mixLength: _dailyMixLength,
-                      onStartMix: () => _loadMix(handler, _dailyMixLength),
+                      onStartMix: () =>
+                          playShuffledMix(context, ref, _dailyMixLength),
                     ),
                   ),
-                  SliverToBoxAdapter(
-                    child: _Mixes(
-                      onDaily: () => _loadMix(handler, _dailyMixLength),
-                      onDiscovery: () => _loadMix(handler, 30),
-                      onLongPlay: () => _loadMix(handler, 100),
-                    ),
-                  ),
-                  const SliverToBoxAdapter(child: _BrowseTiles()),
-                  SliverToBoxAdapter(
-                    child: _SongsHeader(
-                      count: tracks.length,
-                      onShuffle: () => _loadMix(handler, _shuffleAllLength),
-                    ),
-                  ),
-                  SliverSafeArea(
-                    top: false,
-                    sliver: _SongList(
-                      tracks: tracks,
-                      handler: handler,
-                      thumbnails: thumbnails,
-                      onPlay: (i) => _play(handler, tracks, i),
-                    ),
-                  ),
+                  const SliverToBoxAdapter(child: _BrowseRow()),
+                  const SliverToBoxAdapter(child: _RecentlyAdded()),
+                  const SliverToBoxAdapter(child: _ArtistsRow()),
                   SliverToBoxAdapter(
                     child: SizedBox(height: TempoTokens.space.xxl),
                   ),
@@ -165,9 +135,7 @@ class _LibraryState extends ConsumerState<Library> {
 
 /// The greeting and the big "Library" title.
 class _Heading extends StatelessWidget {
-  const _Heading({required this.handler});
-
-  final TempoAudioHandler handler;
+  const _Heading();
 
   @override
   Widget build(BuildContext context) {
@@ -359,160 +327,69 @@ class _Hero extends StatelessWidget {
   }
 }
 
-class _Mixes extends StatelessWidget {
-  const _Mixes({
-    required this.onDaily,
-    required this.onDiscovery,
-    required this.onLongPlay,
-  });
-
-  final VoidCallback onDaily;
-  final VoidCallback onDiscovery;
-  final VoidCallback onLongPlay;
-
-  @override
-  Widget build(BuildContext context) {
-    final gap = SizedBox(width: TempoTokens.space.sm);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SectionHeader(title: "Today's mixes"),
-        SizedBox(
-          height: TempoTokens.size.cardCover,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.symmetric(horizontal: TempoTokens.size.gutter),
-            children: [
-              _MixCard(
-                title: 'Daily Mix',
-                subtitle: 'Your favourites shuffled',
-                icon: Icons.shuffle_rounded,
-                onTap: onDaily,
-              ),
-              gap,
-              _MixCard(
-                title: 'Discovery',
-                subtitle: 'Random deep cuts',
-                icon: Icons.explore_rounded,
-                onTap: onDiscovery,
-              ),
-              gap,
-              _MixCard(
-                title: 'Long Play',
-                subtitle: '100 track marathon',
-                icon: Icons.all_inclusive_rounded,
-                onTap: onLongPlay,
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
+void _open(BuildContext context, Widget page) {
+  Navigator.push(context, MaterialPageRoute(builder: (_) => page));
 }
 
-class _MixCard extends StatelessWidget {
-  const _MixCard({
-    required this.title,
-    required this.subtitle,
-    required this.icon,
-    required this.onTap,
-  });
-
-  final String title;
-  final String subtitle;
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    const t = TempoTokens.type;
-    const sp = TempoTokens.space;
-    final c = context.colors;
-    final accent = context.accent.color;
-    return Semantics(
-      button: true,
-      child: Material(
-        color: c.surface1,
-        borderRadius: TempoTokens.radius.cardAll,
-        clipBehavior: Clip.antiAlias,
-        child: Ink(
-          width: TempoTokens.size.cardCover,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                accent.withValues(alpha: TempoTokens.wash.tintSoft),
-                accent.withValues(alpha: TempoTokens.wash.transparent),
-              ],
-            ),
-          ),
-          child: InkWell(
-            onTap: onTap,
-            child: Padding(
-              padding: EdgeInsets.all(sp.md),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(icon, color: accent, size: TempoTokens.size.iconMedium),
-                  const Spacer(),
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.cardTitle.copyWith(color: c.text),
-                  ),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.caption.copyWith(color: c.textSecondary),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+/// Groups digits in threes: 1200 is "1,200".
+String _grouped(int n) {
+  final digits = n.abs().toString();
+  final out = StringBuffer(n < 0 ? '-' : '');
+  for (var i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) out.write(',');
+    out.write(digits[i]);
   }
+  return out.toString();
 }
 
-/// The Artists and Albums doors.
-class _BrowseTiles extends StatelessWidget {
-  const _BrowseTiles();
+/// The Browse row: Albums, Songs and Playlists. Each opens its full list.
+/// The counts show where they are cheap: the album and playlist lists are
+/// already loaded for the rows below, and songs have no count without the
+/// whole library.
+class _BrowseRow extends ConsumerWidget {
+  const _BrowseRow();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final server = ref.watch(currentServerProvider);
+    final albums = ref.watch(albumsProvider(server)).valueOrNull;
+    final playlists = ref.watch(playlistsProvider(server)).valueOrNull;
     final gap = SizedBox(width: TempoTokens.space.sm);
     return Padding(
-      padding: EdgeInsets.only(
-        left: TempoTokens.size.gutter,
-        top: TempoTokens.space.lg,
-        right: TempoTokens.size.gutter,
+      padding: EdgeInsets.fromLTRB(
+        TempoTokens.size.gutter,
+        TempoTokens.space.md,
+        TempoTokens.size.gutter,
+        0,
       ),
       child: Row(
         children: [
           Expanded(
             child: _BrowseTile(
-              label: 'Artists',
-              icon: Icons.person_rounded,
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const _ArtistBrowser()),
-              ),
+              keyName: 'browse-albums',
+              icon: Icons.album_rounded,
+              label: 'Albums',
+              count: albums?.length,
+              onTap: () => _open(context, const AlbumBrowser()),
             ),
           ),
           gap,
           Expanded(
             child: _BrowseTile(
-              label: 'Albums',
-              icon: Icons.album_rounded,
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const AlbumBrowser()),
-              ),
+              keyName: 'browse-songs',
+              icon: Icons.music_note_rounded,
+              label: 'Songs',
+              onTap: () => _open(context, const SongsBrowser()),
+            ),
+          ),
+          gap,
+          Expanded(
+            child: _BrowseTile(
+              keyName: 'browse-playlists',
+              icon: Icons.queue_music_rounded,
+              label: 'Playlists',
+              count: playlists?.length,
+              onTap: () => _open(context, const PlaylistsView(showBack: true)),
             ),
           ),
         ],
@@ -523,46 +400,63 @@ class _BrowseTiles extends StatelessWidget {
 
 class _BrowseTile extends StatelessWidget {
   const _BrowseTile({
-    required this.label,
+    required this.keyName,
     required this.icon,
+    required this.label,
     required this.onTap,
+    this.count,
   });
 
-  final String label;
+  final String keyName;
   final IconData icon;
+  final String label;
+  final int? count;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    const t = TempoTokens.type;
+    const sp = TempoTokens.space;
     final c = context.colors;
+    final n = count;
     return Semantics(
       button: true,
+      label: n == null ? label : '$label, ${_grouped(n)}',
+      excludeSemantics: true,
       child: Material(
         color: c.surface1,
         borderRadius: TempoTokens.radius.cardAll,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
+          key: Key(keyName),
           onTap: onTap,
           child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: TempoTokens.size.fieldHeight,
-            ),
+            constraints: BoxConstraints(minHeight: TempoTokens.size.rowHeight),
             child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: TempoTokens.space.md),
-              child: Row(
+              padding: EdgeInsets.all(sp.sm),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(icon, color: context.accent.color),
-                  SizedBox(width: TempoTokens.space.sm),
-                  Expanded(
-                    child: Text(
-                      label,
+                  Icon(
+                    icon,
+                    color: context.accent.color,
+                    size: TempoTokens.size.icon,
+                  ),
+                  SizedBox(height: sp.xs),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.titleSmall.copyWith(color: c.text),
+                  ),
+                  if (n != null)
+                    Text(
+                      _grouped(n),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TempoTokens.type.titleSmall.copyWith(
-                        color: c.text,
-                      ),
+                      style: t.caption.copyWith(color: c.textSecondary),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -573,96 +467,312 @@ class _BrowseTile extends StatelessWidget {
   }
 }
 
-class _SongsHeader extends StatelessWidget {
-  const _SongsHeader({required this.count, required this.onShuffle});
+/// [dp] of text space, grown with the system font size so a large font
+/// still fits under the covers.
+double _textSpace(BuildContext context, double dp) =>
+    dp * MediaQuery.textScalerOf(context).scale(1);
 
-  final int count;
-  final VoidCallback onShuffle;
+/// The first 20 albums as large covers, with See all. Hidden when the
+/// library has no albums. The album list is the released `/albums` route,
+/// which has no added dates and no paging: see the pull request.
+class _RecentlyAdded extends ConsumerWidget {
+  const _RecentlyAdded();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final server = ref.watch(currentServerProvider);
+    final albumsOnServer = albumsProvider(server);
+    final value = ref.watch(albumsOnServer);
+    if (value.hasValue && value.requireValue.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final albums = (value.valueOrNull ?? const <AlbumSummary>[])
+        .take(_rowPageSize)
+        .toList();
+    final thumbnails = ref.watch(mediaUrlsProvider);
+    final gutter = TempoTokens.size.gutter;
+    final height =
+        TempoTokens.size.cardCover +
+        TempoTokens.space.sm +
+        _textSpace(context, TempoTokens.size.listRow);
+
+    final Widget body;
+    if (value.hasError && !value.hasValue) {
+      body = _RowError(
+        message: 'Could not load albums',
+        onRetry: () => ref.invalidate(albumsOnServer),
+      );
+    } else if (!value.hasValue) {
+      body = SizedBox(
+        key: const Key('recent-loading'),
+        height: height,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.symmetric(horizontal: gutter),
+          children: [
+            for (var i = 0; i < 3; i++)
+              Padding(
+                padding: EdgeInsets.only(right: TempoTokens.space.md),
+                child: SizedBox(
+                  width: TempoTokens.size.cardCover,
+                  child: AspectRatio(
+                    aspectRatio: 1,
+                    child: TempoCover(
+                      url: null,
+                      radius: TempoTokens.radius.cardAll,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    } else {
+      body = SizedBox(
+        height: height,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.symmetric(horizontal: gutter),
+          itemCount: albums.length,
+          separatorBuilder: (_, _) => SizedBox(width: TempoTokens.space.md),
+          itemBuilder: (context, i) =>
+              _AlbumCard(album: albums[i], thumbnails: thumbnails),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionHeader(
+          title: 'Recently added',
+          actionLabel: 'See all',
+          onAction: () => _open(context, const AlbumBrowser()),
+        ),
+        body,
+      ],
+    );
+  }
+}
+
+class _AlbumCard extends StatelessWidget {
+  const _AlbumCard({required this.album, required this.thumbnails});
+
+  final AlbumSummary album;
+  final MediaUrls thumbnails;
 
   @override
   Widget build(BuildContext context) {
     const t = TempoTokens.type;
     final c = context.colors;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        TempoTokens.size.gutter,
-        TempoTokens.space.lg,
-        TempoTokens.size.gutter,
-        TempoTokens.space.xs,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    'All songs',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.titleMedium.copyWith(color: c.text),
+    final id = album.firstTrackId;
+    return Semantics(
+      button: true,
+      label: '${album.title}, ${album.artist}',
+      excludeSemantics: true,
+      child: SizedBox(
+        width: TempoTokens.size.cardCover,
+        child: InkWell(
+          key: Key('recent-album-${id ?? 'none'}'),
+          borderRadius: TempoTokens.radius.cardAll,
+          onTap: () => _open(
+            context,
+            AlbumDetailView(album: album.title, artist: album.artist),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: TempoTokens.radius.cardAll,
+                  boxShadow: TempoTokens.shadow.cover,
+                ),
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: TempoCover(
+                    url: id == null
+                        ? null
+                        : thumbnails.thumbnail(id).toString(),
+                    accent: album.accent,
+                    radius: TempoTokens.radius.cardAll,
                   ),
                 ),
-                Text(
-                  countLabel(count, 'track'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.bodySmall.copyWith(color: c.textSecondary),
-                ),
-              ],
-            ),
+              ),
+              SizedBox(height: TempoTokens.space.sm),
+              Text(
+                album.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.cardTitle.copyWith(color: c.text),
+              ),
+              Text(
+                album.artist,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.bodySmall.copyWith(color: c.textSecondary),
+              ),
+            ],
           ),
-          SizedBox(width: TempoTokens.space.sm),
-          PillButton(
-            label: 'Shuffle',
-            icon: Icons.shuffle_rounded,
-            onPressed: onShuffle,
-          ),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _SongList extends StatelessWidget {
-  const _SongList({
-    required this.tracks,
-    required this.handler,
-    required this.thumbnails,
-    required this.onPlay,
-  });
+/// The first 20 artists as round images, with All. Hidden when there are no
+/// artists.
+class _ArtistsRow extends ConsumerWidget {
+  const _ArtistsRow();
 
-  final List<TrackModel> tracks;
-  final TempoAudioHandler handler;
-  final MediaUrls thumbnails;
-  final ValueChanged<int> onPlay;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final server = ref.watch(currentServerProvider);
+    final artistsOnServer = artistsProvider(server);
+    final value = ref.watch(artistsOnServer);
+    if (value.hasValue && value.requireValue.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final artists = (value.valueOrNull ?? const <ArtistSummary>[])
+        .take(_rowPageSize)
+        .toList();
+    final gutter = TempoTokens.size.gutter;
+    final height =
+        TempoTokens.size.artistCircle +
+        TempoTokens.space.sm +
+        _textSpace(context, TempoTokens.space.lg);
+
+    final Widget body;
+    if (value.hasError && !value.hasValue) {
+      body = _RowError(
+        message: 'Could not load artists',
+        onRetry: () => ref.invalidate(artistsOnServer),
+      );
+    } else if (!value.hasValue) {
+      body = SizedBox(
+        key: const Key('artists-loading'),
+        height: height,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.symmetric(horizontal: gutter),
+          children: [
+            for (var i = 0; i < 4; i++)
+              SizedBox(
+                width: TempoTokens.size.artistCircle + TempoTokens.space.md,
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: TempoCover(
+                    url: null,
+                    circle: true,
+                    size: TempoTokens.size.artistCircle,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    } else {
+      body = SizedBox(
+        height: height,
+        child: ListView.builder(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.symmetric(horizontal: gutter),
+          itemCount: artists.length,
+          itemBuilder: (context, i) => _ArtistCircle(artist: artists[i]),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionHeader(
+          title: 'Artists',
+          actionLabel: 'All',
+          onAction: () => _open(context, const ArtistBrowser()),
+        ),
+        body,
+      ],
+    );
+  }
+}
+
+class _ArtistCircle extends StatelessWidget {
+  const _ArtistCircle({required this.artist});
+
+  final ArtistSummary artist;
 
   @override
   Widget build(BuildContext context) {
-    // One listener for the whole list, not one per row.
-    return StreamBuilder<MediaItem?>(
-      stream: handler.mediaItem,
-      initialData: handler.mediaItem.valueOrNull,
-      builder: (context, snap) {
-        final playingId = snap.data?.id;
-        return SliverList(
-          delegate: SliverChildBuilderDelegate((context, index) {
-            final track = tracks[index];
-            return TrackRow(
-              key: ValueKey(track.id),
-              title: track.title,
-              subtitle: track.artist,
-              coverUrl: thumbnails.thumbnail(track.id).toString(),
-              coverAccent: track.accent,
-              playing: playingId == track.id.toString(),
-              onTap: () => onPlay(index),
-              onLongPress: () => showAddToPlaylistDialog(context, track),
-            );
-          }, childCount: tracks.length),
-        );
-      },
+    const t = TempoTokens.type;
+    final c = context.colors;
+    final name = artist.name;
+    return Semantics(
+      button: true,
+      label: '$name, ${countLabel(artist.trackCount, 'track')}',
+      excludeSemantics: true,
+      child: SizedBox(
+        width: TempoTokens.size.artistCircle + TempoTokens.space.md,
+        child: InkWell(
+          key: Key('artist-circle-$name'),
+          customBorder: const CircleBorder(),
+          onTap: () => _open(
+            context,
+            ArtistDetailView(artist: name, trackCount: artist.trackCount),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TempoCover(
+                url: null,
+                circle: true,
+                size: TempoTokens.size.artistCircle,
+              ),
+              SizedBox(height: TempoTokens.space.sm),
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: t.bodySmall.copyWith(color: c.text),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A row's own error: the rest of the Library still shows.
+class _RowError extends StatelessWidget {
+  const _RowError({required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: TempoTokens.size.gutter,
+        vertical: TempoTokens.space.sm,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TempoTokens.type.bodySmall.copyWith(
+                color: context.colors.textSecondary,
+              ),
+            ),
+          ),
+          TextButton(onPressed: onRetry, child: const Text('Retry')),
+        ],
+      ),
     );
   }
 }
@@ -698,8 +808,9 @@ Widget? _browseState<T>(
   );
 }
 
-class _ArtistBrowser extends ConsumerWidget {
-  const _ArtistBrowser();
+/// Every artist, opened from All.
+class ArtistBrowser extends ConsumerWidget {
+  const ArtistBrowser({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -820,6 +931,7 @@ class _ArtistRow extends StatelessWidget {
   }
 }
 
+/// Every album in a two column grid, opened from See all and Albums.
 class AlbumBrowser extends ConsumerWidget {
   const AlbumBrowser({super.key});
 
