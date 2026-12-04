@@ -7,6 +7,7 @@ import 'package:frontend/src/data/playlist_repository.dart';
 import 'package:frontend/src/models/library.dart';
 import 'package:frontend/src/models/playlist.dart';
 import 'package:frontend/src/models/track.dart';
+import 'package:frontend/src/models/waveform.dart';
 import 'package:frontend/src/services/server_config.dart';
 import 'package:http/http.dart' as http;
 
@@ -95,3 +96,40 @@ final playlistsProvider = FutureProvider.autoDispose
     .family<List<PlaylistModel>, Uri>(
       (ref, server) => PlaylistRepository(_apiFor(ref, server)).playlists(),
     );
+
+/// How long the full player waits before asking again for a waveform the
+/// server is still analysing.
+final waveformPollIntervalProvider = Provider<Duration>(
+  (ref) => const Duration(seconds: 2),
+);
+
+/// How many times the full player asks for one waveform before it gives up
+/// and keeps the plain seek bar. About two minutes at the default interval.
+final waveformPollAttemptsProvider = Provider<int>((ref) => 60);
+
+/// The waveform of one track on one server. While the server is analysing
+/// the track it asks again, so the waveform replaces the seek bar as soon as
+/// the peaks exist. Any failure to get one is [Waveform.unavailable], so the
+/// player keeps its seek bar.
+final trackWaveformProvider = FutureProvider.autoDispose
+    .family<Waveform, ({Uri server, int trackId})>((ref, key) async {
+      final repo = LibraryRepository(_apiFor(ref, key.server));
+      final interval = ref.watch(waveformPollIntervalProvider);
+      final attempts = ref.watch(waveformPollAttemptsProvider);
+
+      var disposed = false;
+      ref.onDispose(() => disposed = true);
+
+      for (var asked = 1; ; asked++) {
+        final Waveform w;
+        try {
+          w = await repo.waveform(key.trackId);
+        } on Object {
+          return Waveform.unavailable;
+        }
+        if (w.status != WaveformStatus.pending) return w;
+        if (asked >= attempts || disposed) return w;
+        await Future<void>.delayed(interval);
+        if (disposed) return w;
+      }
+    });
