@@ -20,8 +20,8 @@ void main() {
     await tester.pump(const Duration(seconds: 4)); // params wait times out
     await tester.pumpAndSettle();
 
-    final slider = find.byType(Slider).first;
-    final gesture = await tester.startGesture(tester.getCenter(slider));
+    final zone = find.byKey(const Key('eq-band-0'));
+    final gesture = await tester.startGesture(tester.getCenter(zone));
     for (var i = 1; i <= 6; i++) {
       await gesture.moveBy(const Offset(0, -10));
       await tester.pump();

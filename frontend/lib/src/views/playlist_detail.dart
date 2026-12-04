@@ -1,14 +1,20 @@
 import 'package:audio_service/audio_service.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:frontend/src/api/api_exception.dart';
-import 'package:frontend/src/audio/handler.dart';
 import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/models/playlist.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:frontend/src/services/service.dart';
+import 'package:frontend/src/theme/theme.dart';
+import 'package:frontend/src/widgets/buttons.dart';
+import 'package:frontend/src/widgets/cover.dart';
+import 'package:frontend/src/widgets/format.dart';
+import 'package:frontend/src/widgets/page_header.dart';
+import 'package:frontend/src/widgets/state_view.dart';
 import 'package:frontend/src/widgets/state_views.dart';
+import 'package:frontend/src/widgets/track_row.dart';
+import 'package:frontend/src/widgets/wash.dart';
 
 class PlaylistDetailView extends ConsumerStatefulWidget {
   final PlaylistModel playlist;
@@ -176,240 +182,260 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
   Widget build(BuildContext context) {
     final handler = ref.read(audioHandlerProvider);
     final thumbnails = ref.watch(mediaUrlsProvider);
-    final error = _error;
     final loadMoreError = _loadMoreError;
 
+    if (_loading || _error != null || _tracks.isEmpty) {
+      return Scaffold(body: _stateBody(context));
+    }
+
+    const sp = TempoTokens.space;
+    const z = TempoTokens.size;
     return Scaffold(
       body: CustomScrollView(
         controller: _scrollController,
         slivers: [
-          SliverAppBar(
-            backgroundColor: const Color(0xFF0A0A0A),
-            surfaceTintColor: Colors.transparent,
-            pinned: true,
-            expandedHeight: 100,
-            leading: IconButton(
-              icon: const Icon(Icons.arrow_back, color: Colors.white),
-              onPressed: () => Navigator.pop(context),
-            ),
-            flexibleSpace: FlexibleSpaceBar(
-              titlePadding: const EdgeInsets.only(left: 56, bottom: 16),
-              title: Text(
-                widget.playlist.name,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              background: const ColoredBox(color: Color(0xFF0A0A0A)),
+          SliverToBoxAdapter(
+            child: _Hero(
+              playlist: widget.playlist,
+              coverUrls: [
+                for (final track in _tracks.take(4))
+                  thumbnails.thumbnail(track.id).toString(),
+              ],
+              count: _count,
+              onPlay: _playing ? null : () => _play(0),
             ),
           ),
-          if (_loading)
-            const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (error != null)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: ErrorView(
-                title: 'Could not load playlist',
-                error: error,
-                onRetry: _retry,
-              ),
-            )
-          else if (_tracks.isEmpty)
-            SliverFillRemaining(
-              child: Center(
-                child: Text(
-                  'No tracks in this playlist',
-                  style: TextStyle(color: Colors.white.withValues(alpha: 0.4)),
-                ),
-              ),
-            )
-          else ...[
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 16, 8),
-                child: Row(
-                  children: [
-                    Text(
-                      '$_count tracks',
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.4),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const Spacer(),
-                    TextButton.icon(
-                      onPressed: _playing ? null : () => _play(0),
-                      icon: const Icon(Icons.play_arrow, size: 18),
-                      label: const Text('Play All'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: Colors.white.withValues(alpha: 0.7),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            SliverList(
-              delegate: SliverChildBuilderDelegate((context, index) {
-                if (index >= _tracks.length) {
-                  if (loadMoreError != null) {
+          StreamBuilder<MediaItem?>(
+            stream: handler.mediaItem,
+            initialData: handler.mediaItem.valueOrNull,
+            builder: (context, snap) {
+              final currentId = snap.data?.id;
+              return SliverList(
+                delegate: SliverChildBuilderDelegate((context, index) {
+                  if (index >= _tracks.length) {
+                    if (loadMoreError != null) {
+                      return _LoadMoreError(
+                        error: loadMoreError,
+                        onRetry: _loadMore,
+                      );
+                    }
                     return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Column(
-                        children: [
-                          Text(
-                            describeError(loadMoreError),
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.4),
-                              fontSize: 13,
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: _loadMore,
-                            child: const Text('Retry'),
-                          ),
-                        ],
-                      ),
+                      padding: EdgeInsets.symmetric(vertical: sp.lg),
+                      child: const Center(child: CircularProgressIndicator()),
                     );
                   }
-                  return const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
-                    child: Center(child: CircularProgressIndicator()),
+                  final track = _tracks[index];
+                  return Dismissible(
+                    key: ValueKey('playlist_${track.id}'),
+                    direction: DismissDirection.endToStart,
+                    background: Container(
+                      alignment: Alignment.centerRight,
+                      padding: EdgeInsets.only(right: z.gutter),
+                      color: context.colors.danger,
+                      child: Icon(
+                        Icons.delete_rounded,
+                        color: context.colors.onAccentDark,
+                      ),
+                    ),
+                    confirmDismiss: (_) => _remove(track),
+                    child: TrackRow(
+                      title: track.title,
+                      subtitle: track.artist,
+                      coverUrl: thumbnails.thumbnail(track.id).toString(),
+                      coverAccent: track.accent,
+                      playing: currentId == track.id.toString(),
+                      onTap: () => _play(index),
+                    ),
                   );
-                }
-                final track = _tracks[index];
-                return Dismissible(
-                  key: ValueKey('playlist_${track.id}'),
-                  direction: DismissDirection.endToStart,
-                  background: Container(
-                    alignment: Alignment.centerRight,
-                    padding: const EdgeInsets.only(right: 20),
-                    color: Colors.red.withValues(alpha: 0.3),
-                    child: const Icon(Icons.delete, color: Colors.white),
-                  ),
-                  confirmDismiss: (_) => _remove(track),
-                  child: _PlaylistTrackTile(
-                    track: track,
-                    index: index,
-                    handler: handler,
-                    thumbnailUrl: thumbnails.thumbnail(track.id).toString(),
-                    onTap: () => _play(index),
-                  ),
-                );
-              }, childCount: _tracks.length + (_hasMore ? 1 : 0)),
-            ),
-          ],
-          const SliverToBoxAdapter(child: SizedBox(height: 96)),
+                }, childCount: _tracks.length + (_hasMore ? 1 : 0)),
+              );
+            },
+          ),
+          SliverToBoxAdapter(child: SizedBox(height: sp.lg)),
         ],
+      ),
+    );
+  }
+
+  /// Loading, error and empty: the name under the back button, over the
+  /// accent wash, with the message filling the rest of the screen.
+  Widget _stateBody(BuildContext context) {
+    final error = _error;
+    final Widget content;
+    if (_loading) {
+      content = const Center(
+        child: CircularProgressIndicator(semanticsLabel: 'Loading tracks'),
+      );
+    } else if (error != null) {
+      content = ErrorView(
+        title: "Can't load this playlist",
+        error: error,
+        onRetry: _retry,
+      );
+    } else {
+      content = const TempoStateView(
+        icon: Icons.queue_music_rounded,
+        title: 'No tracks yet',
+        body: 'Songs you add to this playlist will show up here.',
+      );
+    }
+
+    return AccentWash.header(
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            PageHeader(
+              title: widget.playlist.name,
+              onBack: () => Navigator.pop(context),
+            ),
+            Expanded(child: content),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _PlaylistTrackTile extends StatelessWidget {
-  final TrackModel track;
-  final int index;
-  final TempoAudioHandler handler;
-  final String thumbnailUrl;
-  final VoidCallback onTap;
-
-  const _PlaylistTrackTile({
-    required this.track,
-    required this.index,
-    required this.handler,
-    required this.thumbnailUrl,
-    required this.onTap,
+/// The top of a loaded playlist: back button, a 2 by 2 mosaic of the first
+/// four covers, the name and count, and the play button. The accent wash is
+/// drawn behind it and scrolls away with it.
+class _Hero extends StatelessWidget {
+  const _Hero({
+    required this.playlist,
+    required this.coverUrls,
+    required this.count,
+    required this.onPlay,
   });
+
+  final PlaylistModel playlist;
+
+  /// Thumbnails of the first four tracks, for the mosaic.
+  final List<String> coverUrls;
+  final int count;
+  final VoidCallback? onPlay;
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<MediaItem?>(
-      stream: handler.mediaItem,
-      builder: (context, snap) {
-        final isPlaying = snap.data?.id == track.id.toString();
-        return InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 32,
-                  child: isPlaying
-                      ? const Icon(
-                          Icons.equalizer_rounded,
-                          color: Colors.greenAccent,
-                          size: 18,
-                        )
-                      : Text(
-                          '${index + 1}',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.25),
-                            fontSize: 13,
-                          ),
-                        ),
-                ),
-                const SizedBox(width: 8),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: SizedBox(
-                    width: 52,
-                    height: 52,
-                    child: CachedNetworkImage(
-                      imageUrl: thumbnailUrl,
-                      fit: BoxFit.cover,
-                      memCacheWidth: 256,
-                      memCacheHeight: 256,
-                      errorWidget: (_, _, _) => Container(
-                        color: Colors.white.withValues(alpha: 0.05),
-                        child: const Icon(
-                          Icons.music_note,
-                          color: Colors.white24,
-                          size: 24,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+    const t = TempoTokens.type;
+    const r = TempoTokens.radius;
+    const z = TempoTokens.size;
+    const sp = TempoTokens.space;
+    final c = context.colors;
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        // Fixed height, so it fades out below the header, behind the rows.
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: z.washHeight,
+          child: AccentWash.header(child: const SizedBox.shrink()),
+        ),
+        SafeArea(
+          bottom: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                height: z.appBarHeight,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: sp.xs),
+                  child: Row(
                     children: [
-                      Text(
-                        track.title,
-                        maxLines: 1,
-                        style: TextStyle(
-                          color: isPlaying ? Colors.greenAccent : Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        track.artist,
-                        maxLines: 1,
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.5),
-                          fontSize: 13,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                      IconButton(
+                        tooltip: 'Back',
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.arrow_back_rounded),
                       ),
                     ],
                   ),
                 ),
-              ],
+              ),
+              SizedBox(height: sp.xs),
+              Center(
+                child: DecoratedBox(
+                  key: const Key('playlist-mosaic-frame'),
+                  decoration: BoxDecoration(
+                    borderRadius: r.heroAll,
+                    boxShadow: TempoTokens.shadow.coverLarge,
+                  ),
+                  child: TempoMosaic(
+                    urls: coverUrls,
+                    size: z.mosaicLarge,
+                    radius: r.heroAll,
+                  ),
+                ),
+              ),
+              SizedBox(height: sp.md),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: z.gutter),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              playlist.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.titleLarge.copyWith(color: c.text),
+                            ),
+                          ),
+                          Text(
+                            countLabel(count, 'track'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.bodySmall.copyWith(color: c.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(width: sp.sm),
+                    PlayFab(onPressed: onPlay, semanticLabel: 'Play all'),
+                  ],
+                ),
+              ),
+              SizedBox(height: sp.xs),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Shown in place of the next page when it failed to load: the reason and a
+/// Retry button.
+class _LoadMoreError extends StatelessWidget {
+  const _LoadMoreError({required this.error, required this.onRetry});
+
+  final Object error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    const sp = TempoTokens.space;
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: sp.sm),
+      child: Column(
+        children: [
+          Text(
+            describeError(error),
+            textAlign: TextAlign.center,
+            style: TempoTokens.type.bodySmall.copyWith(
+              color: context.colors.textSecondary,
             ),
           ),
-        );
-      },
+          SizedBox(height: sp.xs),
+          PillButton(label: 'Retry', primary: false, onPressed: onRetry),
+        ],
+      ),
     );
   }
 }

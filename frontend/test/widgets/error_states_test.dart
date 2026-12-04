@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/src/widgets/nav_bar.dart';
 import 'package:frontend/src/models/playlist.dart';
 import 'package:frontend/src/views/artist_detail.dart';
 import 'package:frontend/src/views/playlist_detail.dart';
@@ -17,7 +18,12 @@ Future<FakeServer> _browse(WidgetTester tester) async {
 }
 
 Future<void> _tab(WidgetTester tester, String label) async {
-  await tester.tap(find.widgetWithText(NavigationDestination, label));
+  await tester.tap(
+    find.descendant(
+      of: find.byType(TempoNavBar),
+      matching: find.bySemanticsLabel(label),
+    ),
+  );
   await tester.pumpAndSettle();
 }
 
@@ -226,7 +232,7 @@ void main() {
       final server = await _browse(tester);
       await _tab(tester, 'Settings');
       server.down = true;
-      await tester.tap(find.text('Rescan Library'));
+      await tester.tap(find.text('Rescan library'));
       await tester.pump();
       await tester.pump();
       expect(find.text('Could not reach the server'), findsOneWidget);
@@ -239,7 +245,7 @@ void main() {
         final server = await _browse(tester);
         await _tab(tester, 'Playlists');
         server.json('GET', '/playlists', 'failed', status: 503);
-        await tester.tap(find.byIcon(Icons.add));
+        await tester.tap(find.byIcon(Icons.add_rounded).first);
         await tester.pumpAndSettle();
         await tester.enterText(find.byType(TextField), 'New one');
         await tester.tap(find.text('Create'));
@@ -263,7 +269,7 @@ void main() {
         final server = await _browse(tester);
         await _tab(tester, 'Playlists');
         server.down = true;
-        await tester.tap(find.byIcon(Icons.add));
+        await tester.tap(find.byIcon(Icons.add_rounded).first);
         await tester.pumpAndSettle();
         await tester.enterText(find.byType(TextField), 'New one');
         await tester.tap(find.text('Create'));

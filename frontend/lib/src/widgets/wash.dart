@@ -1,0 +1,94 @@
+import 'package:flutter/material.dart';
+import 'package:frontend/src/theme/theme.dart';
+
+/// A gradient wash from the screen's accent, drawn behind [child].
+///
+/// It is only ever a gradient: no cover image is blurred or stretched to
+/// make a background.
+class AccentWash extends StatelessWidget {
+  /// A wash that fades from the accent at the top of the screen to nothing
+  /// over [height] (default: the standard wash height).
+  const AccentWash.header({
+    super.key,
+    required this.child,
+    this.height,
+    this.strength,
+  }) : _player = false;
+
+  /// The full-screen player background: accent at the top, dimmer accent
+  /// near the middle, then the page colour.
+  const AccentWash.player({super.key, required this.child})
+    : height = null,
+      strength = null,
+      _player = true;
+
+  final Widget child;
+  final double? height;
+
+  /// Opacity of the accent at the very top. Defaults to the medium wash.
+  final double? strength;
+  final bool _player;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = context.accent.color;
+    const wash = TempoTokens.wash;
+    final bg = context.colors.bg;
+
+    if (_player) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color.alphaBlend(
+                    accent.withValues(alpha: wash.playerTop),
+                    bg,
+                  ),
+                  Color.alphaBlend(
+                    accent.withValues(alpha: wash.playerMid),
+                    bg,
+                  ),
+                  bg,
+                ],
+                stops: [0, wash.playerMidStop, 1],
+              ),
+            ),
+          ),
+          child,
+        ],
+      );
+    }
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: height ?? TempoTokens.size.washHeight,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    accent.withValues(alpha: strength ?? wash.medium),
+                    accent.withValues(alpha: wash.transparent),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        child,
+      ],
+    );
+  }
+}

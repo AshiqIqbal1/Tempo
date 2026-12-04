@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/src/widgets/buttons.dart';
 
 import '../support/fakes.dart';
 
-const _emptyText =
-    'No music yet. Add files to your music folder and run a scan.';
+const _emptyText = 'Your library is empty';
 const _saved = 'http://192.168.1.10:8081';
 
 void main() {
@@ -126,7 +126,7 @@ void main() {
 
     expect(find.text('Unknown Title'), findsOneWidget);
     expect(find.text('Unknown Artist'), findsOneWidget);
-    expect(find.text('1 tracks'), findsOneWidget);
+    expect(find.text('1 track'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -144,7 +144,7 @@ void main() {
     await tester.pumpAndSettle();
 
     server.down = true;
-    await tester.tap(find.widgetWithText(TextButton, 'Shuffle'));
+    await tester.tap(find.widgetWithText(PillButton, 'Shuffle'));
     await tester.pumpAndSettle();
 
     expect(find.text('Could not reach the server'), findsOneWidget);

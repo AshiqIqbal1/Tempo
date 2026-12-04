@@ -1,216 +1,218 @@
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:frontend/src/services/service.dart';
+import 'package:frontend/src/theme/theme.dart';
+import 'package:frontend/src/widgets/sheet_handle.dart';
+import 'package:frontend/src/widgets/track_row.dart';
 
+/// The queue: what is playing and what comes next. Tap a song to jump to it,
+/// swipe it away to take it out of the queue.
 class QueueSheet extends ConsumerWidget {
   const QueueSheet({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final handler = ref.read(audioHandlerProvider);
-    final upcoming = handler.upcomingEntries;
     final thumbnails = ref.watch(mediaUrlsProvider);
+    const t = TempoTokens.type;
+    const sp = TempoTokens.space;
+    final c = context.colors;
+    final height =
+        MediaQuery.of(context).size.height *
+        TempoTokens.size.queueSheetFraction;
 
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.7,
-      decoration: const BoxDecoration(
-        color: Color(0xFF141414),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 8, bottom: 4),
-            child: Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
+    return Material(
+      type: MaterialType.transparency,
+      child: SizedBox(
+        height: height,
+        child: DecoratedBox(
+          key: const Key('queue-sheet'),
+          decoration: BoxDecoration(
+            color: c.surface1,
+            borderRadius: TempoTokens.radius.sheetTop,
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-            child: Row(
-              children: [
-                const Text(
-                  'Queue',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
+          child: StreamBuilder<MediaItem?>(
+            stream: handler.mediaItem,
+            initialData: handler.mediaItem.valueOrNull,
+            builder: (context, _) {
+              final current = handler.currentTrack;
+              final upcoming = handler.upcomingEntries;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Center(child: SheetHandle()),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      TempoTokens.size.gutter,
+                      sp.sm,
+                      TempoTokens.size.gutter,
+                      sp.xs,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: Text(
+                              'Queue',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.titleMedium.copyWith(color: c.text),
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${upcoming.length} upcoming',
+                          style: t.bodySmall.copyWith(color: c.textSecondary),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                const Spacer(),
-                Text(
-                  '${upcoming.length} upcoming',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.4),
-                    fontSize: 13,
+                  if (current != null) ...[
+                    _SectionLabel('Now playing'),
+                    Padding(
+                      key: const Key('queue-now-playing'),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: sp.sm,
+                        vertical: sp.xxs,
+                      ),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Color.alphaBlend(
+                            context.accent.color.withValues(
+                              alpha: TempoTokens.wash.tintSoft,
+                            ),
+                            c.surface1,
+                          ),
+                          borderRadius: TempoTokens.radius.cardAll,
+                        ),
+                        child: TrackRow(
+                          title: current.title,
+                          subtitle: current.artist,
+                          coverUrl: thumbnails.thumbnail(current.id).toString(),
+                          coverAccent: current.accent,
+                          playing: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                  _SectionLabel('Next up'),
+                  Expanded(
+                    child: upcoming.isEmpty
+                        ? Center(
+                            child: Text(
+                              'Nothing up next',
+                              style: t.body.copyWith(color: c.textSecondary),
+                            ),
+                          )
+                        : ListView.builder(
+                            itemCount: upcoming.length,
+                            itemBuilder: (context, index) {
+                              final track = upcoming[index].track;
+                              final queueIndex = upcoming[index].index;
+                              return _QueueRow(
+                                track: track,
+                                thumbnailUrl: thumbnails
+                                    .thumbnail(track.id)
+                                    .toString(),
+                                onTap: () {
+                                  handler.skipToIndex(queueIndex);
+                                  Navigator.pop(context);
+                                },
+                                onRemove: () =>
+                                    handler.removeFromQueue(queueIndex),
+                              );
+                            },
+                          ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              );
+            },
           ),
-          // Now playing
-          if (handler.currentTrack case final current?)
-            _QueueTile(
-              track: current,
-              thumbnailUrl: thumbnails.thumbnail(current.id).toString(),
-              isPlaying: true,
-              onTap: () {},
-              onDismiss: null,
-            ),
-          Divider(color: Colors.white.withValues(alpha: 0.1), height: 1),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Next up',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.5),
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
-          // Upcoming
-          Expanded(
-            child: ListView.builder(
-              itemCount: upcoming.length,
-              itemBuilder: (context, index) {
-                final track = upcoming[index].track;
-                final queueIndex = upcoming[index].index;
-                return _QueueTile(
-                  track: track,
-                  thumbnailUrl: thumbnails.thumbnail(track.id).toString(),
-                  isPlaying: false,
-                  onTap: () {
-                    handler.skipToIndex(queueIndex);
-                    Navigator.pop(context);
-                  },
-                  onDismiss: () => handler.removeFromQueue(queueIndex),
-                );
-              },
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _QueueTile extends StatelessWidget {
-  final TrackModel track;
-  final String thumbnailUrl;
-  final bool isPlaying;
-  final VoidCallback onTap;
-  final VoidCallback? onDismiss;
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
 
-  const _QueueTile({
-    required this.track,
-    required this.thumbnailUrl,
-    required this.isPlaying,
-    required this.onTap,
-    this.onDismiss,
-  });
+  final String text;
 
   @override
   Widget build(BuildContext context) {
-    final child = InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        child: Row(
-          children: [
-            if (isPlaying)
-              const Padding(
-                padding: EdgeInsets.only(right: 8),
-                child: Icon(
-                  Icons.equalizer,
-                  color: Colors.greenAccent,
-                  size: 18,
-                ),
-              ),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: SizedBox(
-                width: 44,
-                height: 44,
-                child: CachedNetworkImage(
-                  imageUrl: thumbnailUrl,
-                  fit: BoxFit.cover,
-                  memCacheWidth: 88,
-                  memCacheHeight: 88,
-                  errorWidget: (_, _, _) => Container(
-                    color: Colors.white.withValues(alpha: 0.05),
-                    child: const Icon(
-                      Icons.music_note,
-                      color: Colors.white24,
-                      size: 18,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    track.title,
-                    maxLines: 1,
-                    style: TextStyle(
-                      color: isPlaying ? Colors.greenAccent : Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  Text(
-                    track.artist,
-                    maxLines: 1,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.4),
-                      fontSize: 12,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (!isPlaying)
-              Icon(
-                Icons.drag_handle,
-                color: Colors.white.withValues(alpha: 0.2),
-                size: 20,
-              ),
-          ],
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        TempoTokens.size.gutter,
+        TempoTokens.space.sm,
+        TempoTokens.size.gutter,
+        TempoTokens.space.xxs,
+      ),
+      child: Text(
+        text.toUpperCase(),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TempoTokens.type.label.copyWith(
+          color: context.colors.textSecondary,
         ),
       ),
     );
+  }
+}
 
-    if (onDismiss != null) {
-      return Dismissible(
-        key: ValueKey('queue_${track.id}'),
-        direction: DismissDirection.endToStart,
-        background: Container(
-          alignment: Alignment.centerRight,
-          padding: const EdgeInsets.only(right: 20),
-          color: Colors.red.withValues(alpha: 0.3),
-          child: const Icon(Icons.delete, color: Colors.white),
+class _QueueRow extends StatelessWidget {
+  const _QueueRow({
+    required this.track,
+    required this.thumbnailUrl,
+    required this.onTap,
+    required this.onRemove,
+  });
+
+  final TrackModel track;
+  final String thumbnailUrl;
+  final VoidCallback onTap;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Dismissible(
+      key: ValueKey('queue_${track.id}'),
+      direction: DismissDirection.endToStart,
+      background: ColoredBox(
+        key: const Key('queue-remove-bg'),
+        color: c.danger,
+        child: Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: Padding(
+            padding: EdgeInsets.only(right: TempoTokens.size.gutter),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.delete_rounded, color: c.onAccentDark),
+                SizedBox(width: TempoTokens.space.xs),
+                Text(
+                  'Remove',
+                  style: TempoTokens.type.chip.copyWith(color: c.onAccentDark),
+                ),
+              ],
+            ),
+          ),
         ),
-        onDismissed: (_) => onDismiss?.call(),
-        child: child,
-      );
-    }
-    return child;
+      ),
+      onDismissed: (_) => onRemove(),
+      child: TrackRow(
+        title: track.title,
+        subtitle: track.artist,
+        coverUrl: thumbnailUrl,
+        coverAccent: track.accent,
+        trailing: Icon(Icons.drag_indicator_rounded, color: c.textTertiary),
+        onTap: onTap,
+      ),
+    );
   }
 }

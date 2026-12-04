@@ -243,6 +243,11 @@ Future<SharedPreferences> pumpTempo(
     savedServerUrl == null ? {} : {serverUrlPrefsKey: savedServerUrl},
   );
   final prefs = await SharedPreferences.getInstance();
+  // Tall enough that the Library's song list, below the hero, mixes and
+  // browse tiles, is on screen.
+  tester.view.physicalSize = const Size(800, 1200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
