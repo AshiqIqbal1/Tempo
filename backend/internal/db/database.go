@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 	"modernc.org/sqlite"
@@ -121,7 +122,12 @@ func (db *DB) Close() error {
 }
 
 func (db *DB) inTx(fn func(tx *sql.Tx) error) error {
-	tx, err := db.write.Begin()
+	return db.inTxCtx(context.Background(), fn)
+}
+
+// inTxCtx runs fn in one write transaction. Canceling ctx rolls it back.
+func (db *DB) inTxCtx(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	tx, err := db.write.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -173,19 +179,21 @@ func (db *DB) queryTracks(query string, args ...any) ([]models.Track, error) {
 }
 
 // NewTrack is a track to store together with its cover art (Art is nil if it
-// has none) and the names of the playlists it joins.
+// has none) and the names of the playlists it joins. Size and MtimeNs describe
+// the file when it was read (its length in bytes and modification time in
+// nanoseconds since the Unix epoch); a scan compares them with the file to
+// decide whether to read it again.
 type NewTrack struct {
 	models.Track
 	Art, Thumbnail []byte
 	Playlists      []string
+	Size, MtimeNs  int64
 }
 
-// HasTrack reports whether a track with this path is stored.
-func (db *DB) HasTrack(path string) (bool, error) {
-	var stored bool
-	err := db.read.QueryRow("SELECT EXISTS (SELECT 1 FROM tracks WHERE path = ?)", path).Scan(&stored)
-	return stored, err
-}
+// notMissing keeps a query to tracks whose file a scan can still find. A
+// missing track is hidden from every list, search and stream, but its row, its
+// id and its playlist entries are kept.
+const notMissing = "missing_since IS NULL"
 
 // InsertTrack stores t unless a track with the same path already exists. The
 // track, its art and its entries in t.Playlists (created if missing) are
@@ -201,10 +209,10 @@ func (db *DB) InsertTrack(t NewTrack) (id int64, created bool, err error) {
 			return err
 		}
 		if err := tx.QueryRow(`
-			INSERT INTO tracks (title, artist, album, path, year, duration)
-			VALUES (?, ?, ?, ?, ?, ?)
+			INSERT INTO tracks (title, artist, album, path, year, duration, size, mtime_ns, scanned_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			RETURNING id
-		`, t.Title, t.Artist, t.Album, t.Path, t.Year, t.Duration).Scan(&id); err != nil {
+		`, t.Title, t.Artist, t.Album, t.Path, t.Year, t.Duration, t.Size, t.MtimeNs, time.Now().Unix()).Scan(&id); err != nil {
 			return err
 		}
 		if t.Art != nil {
@@ -237,6 +245,7 @@ func (db *DB) GetTracks(limit int, offset int) ([]models.Track, error) {
 	return db.queryTracks(`
 		SELECT id, title, artist, album, path, year, duration
 		FROM tracks
+		WHERE `+notMissing+`
 		ORDER BY id
 		LIMIT ? OFFSET ?
 	`, limit, offset)
@@ -246,6 +255,7 @@ func (db *DB) GetRandomTracks(limit int) ([]models.Track, error) {
 	return db.queryTracks(`
 		SELECT id, title, artist, album, path, year, duration
 		FROM tracks
+		WHERE `+notMissing+`
 		ORDER BY RANDOM()
 		LIMIT ?
 	`, limit)
@@ -257,7 +267,7 @@ func (db *DB) SearchTracks(query string, limit int) ([]models.Track, error) {
 	return db.queryTracks(`
 		SELECT id, title, artist, album, path, year, duration
 		FROM tracks
-		WHERE title LIKE ? ESCAPE '\' OR artist LIKE ? ESCAPE '\' OR album LIKE ? ESCAPE '\'
+		WHERE `+notMissing+` AND (title LIKE ? ESCAPE '\' OR artist LIKE ? ESCAPE '\' OR album LIKE ? ESCAPE '\')
 		ORDER BY
 			CASE WHEN title LIKE ? ESCAPE '\' THEN 0
 			     WHEN artist LIKE ? ESCAPE '\' THEN 1
@@ -272,7 +282,7 @@ func (db *DB) GetTrack(id int64) (*models.Track, error) {
 	err := db.read.QueryRow(`
 		SELECT id, title, artist, album, path, year, duration
 		FROM tracks
-		WHERE id = ?
+		WHERE id = ? AND `+notMissing+`
 	`, id).Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.Path, &track.Year, &track.Duration)
 	if err != nil {
 		return nil, err
@@ -282,7 +292,9 @@ func (db *DB) GetTrack(id int64) (*models.Track, error) {
 
 func (db *DB) GetArt(trackID int64) ([]byte, error) {
 	var data []byte
-	err := db.read.QueryRow("SELECT data FROM art WHERE track_id = ?", trackID).Scan(&data)
+	err := db.read.QueryRow(`
+		SELECT a.data FROM art a JOIN tracks t ON t.id = a.track_id
+		WHERE a.track_id = ? AND t.`+notMissing, trackID).Scan(&data)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +303,9 @@ func (db *DB) GetArt(trackID int64) ([]byte, error) {
 
 func (db *DB) GetThumbnail(trackID int64) ([]byte, error) {
 	var thumbnail []byte
-	err := db.read.QueryRow("SELECT thumbnail FROM art WHERE track_id = ?", trackID).Scan(&thumbnail)
+	err := db.read.QueryRow(`
+		SELECT a.thumbnail FROM art a JOIN tracks t ON t.id = a.track_id
+		WHERE a.track_id = ? AND t.`+notMissing, trackID).Scan(&thumbnail)
 	if err != nil {
 		return nil, err
 	}
@@ -327,9 +341,10 @@ func ensurePlaylist(tx *sql.Tx, name string) (int64, error) {
 
 func (db *DB) GetPlaylists() ([]models.Playlist, error) {
 	rows, err := db.read.Query(`
-		SELECT p.id, p.name, COUNT(pt.track_id) as track_count
+		SELECT p.id, p.name, COUNT(t.id) as track_count
 		FROM playlists p
 		LEFT JOIN playlist_tracks pt ON p.id = pt.playlist_id
+		LEFT JOIN tracks t ON t.id = pt.track_id AND t.` + notMissing + `
 		GROUP BY p.id
 		ORDER BY p.name
 	`)
@@ -348,7 +363,7 @@ func (db *DB) GetPlaylistTracks(playlistID int64, limit, offset int) ([]models.T
 		SELECT t.id, t.title, t.artist, t.album, t.path, t.year, t.duration
 		FROM tracks t
 		JOIN playlist_tracks pt ON t.id = pt.track_id
-		WHERE pt.playlist_id = ?
+		WHERE pt.playlist_id = ? AND t.`+notMissing+`
 		ORDER BY pt.position
 		LIMIT ? OFFSET ?
 	`, playlistID, limit, offset)
@@ -413,6 +428,7 @@ func (db *DB) GetAlbums() ([]models.AlbumGroup, error) {
 	rows, err := db.read.Query(`
 		SELECT album, artist, COUNT(*) as track_count, MAX(year) as year, MIN(id) as first_track_id
 		FROM tracks
+		WHERE ` + notMissing + `
 		GROUP BY album, artist
 		ORDER BY album
 	`)
@@ -441,14 +457,14 @@ func (db *DB) GetTracksByArtist(artist string) ([]models.Track, error) {
 	}
 	return db.queryTracks(`
 		SELECT id, title, artist, album, path, year, duration
-		FROM tracks WHERE artist IN (?`+strings.Repeat(",?", len(tags)-1)+`) ORDER BY album, title
+		FROM tracks WHERE `+notMissing+` AND artist IN (?`+strings.Repeat(",?", len(tags)-1)+`) ORDER BY album, title
 	`, tags...)
 }
 
 func (db *DB) GetTracksByAlbum(album, artist string) ([]models.Track, error) {
 	return db.queryTracks(`
 		SELECT id, title, artist, album, path, year, duration
-		FROM tracks WHERE album = ? AND artist = ? ORDER BY id
+		FROM tracks WHERE `+notMissing+` AND album = ? AND artist = ? ORDER BY id
 	`, album, artist)
 }
 
@@ -456,9 +472,10 @@ func (db *DB) GetTracksByAlbum(album, artist string) ([]models.Track, error) {
 func (db *DB) GetPlaylistByName(name string) (*models.Playlist, error) {
 	var p models.Playlist
 	err := db.read.QueryRow(`
-		SELECT p.id, p.name, COUNT(pt.track_id)
+		SELECT p.id, p.name, COUNT(t.id)
 		FROM playlists p
 		LEFT JOIN playlist_tracks pt ON p.id = pt.playlist_id
+		LEFT JOIN tracks t ON t.id = pt.track_id AND t.`+notMissing+`
 		WHERE p.name = ? AND p.kind = 'system'
 		GROUP BY p.id
 	`, name).Scan(&p.ID, &p.Name, &p.TrackCount)
@@ -492,6 +509,6 @@ func (db *DB) PlaylistIsSystem(id int64) (bool, error) {
 
 func (db *DB) TrackExists(id int64) (bool, error) {
 	var exists bool
-	err := db.read.QueryRow("SELECT EXISTS(SELECT 1 FROM tracks WHERE id = ?)", id).Scan(&exists)
+	err := db.read.QueryRow("SELECT EXISTS(SELECT 1 FROM tracks WHERE id = ? AND "+notMissing+")", id).Scan(&exists)
 	return exists, err
 }

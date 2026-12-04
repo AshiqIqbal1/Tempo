@@ -16,7 +16,7 @@ COPY . ./
 RUN go build -trimpath -ldflags="-s -w" -o /out/tempo ./cmd/server
 
 FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
-# taglib reads tags, ffmpeg (ffprobe) reads durations and is kept for planned transcoding
+# taglib reads tags and durations; ffmpeg and ffprobe are for transcoding
 RUN apk add --no-cache taglib ffmpeg ca-certificates \
     && adduser -D -H -u 10001 tempo \
     && mkdir /data /music \

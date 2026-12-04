@@ -26,6 +26,11 @@ import (
 // -ldflags "-X main.version=<version>".
 var version = "dev"
 
+// scanStopTimeout is how long shutdown waits for a running scan to stop between
+// two transactions. With the 8 s the HTTP server gets (api.ShutdownTimeout) it
+// keeps the whole shutdown under Docker's 10 s stop grace period.
+const scanStopTimeout = 1500 * time.Millisecond
+
 func main() {
 	// "tempo admin ..." is the way back in for an admin who lost their
 	// password. It never starts the server.
@@ -82,6 +87,12 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 		return err
 	}
 
+	// One manager owns the only scan goroutine. The startup scan, POST /scan and
+	// any later trigger (a file watcher, a schedule) all go through it.
+	scans := scanner.NewManager(ctx, func(ctx context.Context, p *scanner.Progress) (scanner.Summary, error) {
+		return scanner.Scan(ctx, cfg.MusicDir, database, scanner.Options{Progress: p, Logger: logger})
+	}, logger)
+
 	transcoder, err := transcode.New(tcCfg)
 	if err != nil {
 		// Originals stay playable; only quality requests lose transcoding.
@@ -106,7 +117,7 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 		MusicDir:       cfg.MusicDir,
 		Version:        version,
 		Logger:         logger,
-		Scan:           func(context.Context) error { return scanner.Scan(cfg.MusicDir, database) },
+		Scans:          scans,
 		Context:        ctx,
 		Transcoder:     transcoder,
 		Waveforms:      waveforms,
@@ -124,11 +135,26 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 	warnPlainHTTP(logger, ln.Addr().String())
 
 	// Scan in the background so the API is available immediately.
-	if err := router.StartScan("startup"); err != nil {
+	if _, _, err := scans.Start("startup"); err != nil {
 		logger.Warn("startup scan skipped", "error", err)
 	}
 
-	return api.Serve(ctx, api.NewServer(cfg.Addr(), router, logger), ln, logger, api.ShutdownTimeout)
+	serveErr := api.Serve(ctx, api.NewServer(cfg.Addr(), router, logger), ln, logger, api.ShutdownTimeout)
+
+	// Serve returns after a signal (ctx is canceled) or when the server fails.
+	// Either way, stop the scan between two transactions and let it finish the
+	// one it is in before the database closes.
+	stop()
+	stopCtx, cancel := context.WithTimeout(context.Background(), scanStopTimeout)
+	defer cancel()
+	if err := scans.Wait(stopCtx); err != nil {
+		logger.Warn("the scan did not stop in time; exiting without closing the database", "error", err)
+		return serveErr
+	}
+	if err := database.Close(); err != nil {
+		logger.Warn("closing the database", "error", err)
+	}
+	return serveErr
 }
 
 // isTerminal reports whether f is an interactive terminal. /dev/null is a

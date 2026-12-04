@@ -92,10 +92,10 @@ func playlistRows(t *testing.T, conn *sql.DB) []playlistRow {
 	return out
 }
 
-func countRows(t *testing.T, conn *sql.DB, query string) int {
+func countRows(t *testing.T, conn *sql.DB, query string, args ...any) int {
 	t.Helper()
 	var n int
-	if err := conn.QueryRow(query).Scan(&n); err != nil {
+	if err := conn.QueryRow(query, args...).Scan(&n); err != nil {
 		t.Fatalf("%s: %v", query, err)
 	}
 	return n
@@ -715,8 +715,8 @@ func TestMigrateV3AddsAccountsAndKeepsEveryPlaylist(t *testing.T) {
 	if got := pragmaString(t, rawDB(t, path+".pre-v4.bak"), "user_version"); got != "3" {
 		t.Errorf("pre-v4 backup user_version = %q, want 3", got)
 	}
-	if got := pragmaString(t, conn, "user_version"); got != "4" {
-		t.Errorf("user_version = %q, want 4", got)
+	if got := pragmaString(t, conn, "user_version"); got != strconv.Itoa(latestVersion()) {
+		t.Errorf("user_version = %q, want %d", got, latestVersion())
 	}
 	assertNoForeignKeyViolations(t, conn)
 	assertListIndexes(t, conn)

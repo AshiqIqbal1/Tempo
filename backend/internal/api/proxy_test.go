@@ -10,9 +10,9 @@ import (
 )
 
 func withTrustedProxies(prefixes ...string) envOption {
-	return func(o *Options) {
+	return func(c *envConfig) {
 		for _, p := range prefixes {
-			o.TrustedProxies = append(o.TrustedProxies, netip.MustParsePrefix(p))
+			c.TrustedProxies = append(c.TrustedProxies, netip.MustParsePrefix(p))
 		}
 	}
 }

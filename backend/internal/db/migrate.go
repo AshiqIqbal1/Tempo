@@ -27,6 +27,7 @@ var migrations = []migration{
 	{2, "indexes for artist, album and playlist track lists", migrateV2},
 	{3, "waveform peaks per track", migrateV3},
 	{4, "accounts, sessions, invites and playlist ownership", migrateV4},
+	{5, "scan state on tracks: size, mtime, scanned_at, missing_since", migrateV5},
 }
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
@@ -368,4 +369,21 @@ func migrateV4(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// migrateV5 adds what an incremental scan needs to know about each track. size
+// and mtime_ns describe the file as it was when it was last read, so a scan can
+// skip a file that has not changed. Rows from before this migration get zeros,
+// which never match a real file, so the first scan reads each of them once.
+// scanned_at is the Unix time of that read. missing_since is the Unix time at
+// which a scan stopped finding the file (NULL while the file exists). A track
+// that is missing is hidden but kept, so its playlist entries survive and come
+// back with the file.
+func migrateV5(ctx context.Context, tx *sql.Tx) error {
+	return execAll(ctx, tx,
+		`ALTER TABLE tracks ADD COLUMN size INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE tracks ADD COLUMN mtime_ns INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE tracks ADD COLUMN scanned_at INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE tracks ADD COLUMN missing_since INTEGER`,
+	)
 }

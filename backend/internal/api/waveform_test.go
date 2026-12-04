@@ -20,15 +20,15 @@ import (
 // withWaveformDecoder builds the analyser over the env's own store, with
 // decode in place of ffmpeg.
 func withWaveformDecoder(decode waveform.DecodeFunc, opts ...waveform.Option) envOption {
-	return func(o *Options) {
-		store := o.Store.(waveform.Store)
-		o.Waveforms = waveform.New(context.Background(), store, "ffmpeg",
+	return func(c *envConfig) {
+		store := c.Store.(waveform.Store)
+		c.Waveforms = waveform.New(context.Background(), store, "ffmpeg",
 			append([]waveform.Option{waveform.WithDecoder(decode)}, opts...)...)
 	}
 }
 
 func withWaveforms(a *waveform.Analyzer) envOption {
-	return func(o *Options) { o.Waveforms = a }
+	return func(c *envConfig) { c.Waveforms = a }
 }
 
 func peaksOf(v byte) []byte {
