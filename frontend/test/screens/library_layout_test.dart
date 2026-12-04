@@ -495,6 +495,22 @@ void main() {
       );
     }, server: LibraryServer());
 
+    testWithServer(
+      'a landscape phone reflows without overflow and still reaches Artists',
+      (tester, server) async {
+        server
+          ..albums = libraryAlbums(8)
+          ..artists = libraryArtists(8);
+        await open(tester, server, width: 740, height: 360);
+        expect(tester.takeException(), isNull);
+        expect(find.text('Albums'), findsWidgets);
+        await scrollTo(tester, find.text('Artists'));
+        expect(find.text('Artists'), findsWidgets);
+        expect(tester.takeException(), isNull);
+      },
+      server: LibraryServer(),
+    );
+
     testWithServer('the empty library still shows the empty state', (
       tester,
       server,
