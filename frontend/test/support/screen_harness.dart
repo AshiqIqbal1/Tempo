@@ -13,6 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/main.dart';
 import 'package:frontend/src/api/media_urls.dart';
 import 'package:frontend/src/audio/handler.dart';
+import 'package:frontend/src/audio/stream_quality.dart';
+import 'package:frontend/src/audio/stream_quality_providers.dart';
 import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:frontend/src/services/server_config.dart';
@@ -498,10 +500,15 @@ class FakeWallpaper implements WallpaperAccentSource {
 /// Production [TempoApp] (theme, accent scope) around [home], with a fake
 /// audio handler, synthetic covers, in-memory Appearance and no wallpaper
 /// colour unless [wallpaper] gives one.
+///
+/// [network] is what the phone's connection reports over time (Wi-Fi unless
+/// a test says otherwise). [streaming] holds the C5 quality choices.
 Widget host(
   Widget home, {
   FakeHandler? handler,
   AppearanceStorage? appearance,
+  StreamingStorage? streaming,
+  Stream<NetworkKind>? network,
   WallpaperAccentSource wallpaper = const FakeWallpaper(null),
 }) {
   return ProviderScope(
@@ -509,6 +516,12 @@ Widget host(
       audioHandlerProvider.overrideWithValue(handler ?? FakeHandler()),
       appearanceStorageProvider.overrideWithValue(
         appearance ?? MemoryAppearanceStorage(),
+      ),
+      streamingStorageProvider.overrideWithValue(
+        streaming ?? MemoryStreamingStorage(),
+      ),
+      networkKindProvider.overrideWith(
+        (ref) => network ?? Stream.value(NetworkKind.wifi),
       ),
       wallpaperAccentSourceProvider.overrideWithValue(wallpaper),
       serverUrlProvider.overrideWith(_TestServerUrl.new),

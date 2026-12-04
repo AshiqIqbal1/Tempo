@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:audio_service/audio_service.dart';
 import 'package:frontend/src/api/media_urls.dart';
 import 'package:frontend/src/audio/eq_store.dart';
+import 'package:frontend/src/audio/stream_quality.dart';
 import 'package:frontend/src/models/track.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -79,6 +80,16 @@ class TempoAudioHandler extends BaseAudioHandler
   bool get hasQueue => _tracks.isNotEmpty;
 
   MediaUrls? _urls;
+
+  StreamQuality _quality = StreamQuality.original;
+
+  /// The quality new tracks are streamed at.
+  StreamQuality get streamQuality => _quality;
+
+  /// Sets the quality for queues built from now on, and for tracks added to
+  /// a queue. A queue already loaded keeps the quality it was built with, so
+  /// a network change never reloads or interrupts the track that is playing.
+  void setStreamQuality(StreamQuality quality) => _quality = quality;
 
   MediaUrls get _media {
     final urls = _urls;
@@ -206,7 +217,7 @@ class TempoAudioHandler extends BaseAudioHandler
     );
 
     final sources = tracks
-        .map((t) => AudioSource.uri(_media.stream(t.id)))
+        .map((t) => AudioSource.uri(_media.stream(t.id, quality: _quality)))
         .toList();
     try {
       await _player.setAudioSources(
@@ -273,7 +284,7 @@ class TempoAudioHandler extends BaseAudioHandler
   Future<void> appendToQueue(List<TrackModel> newTracks) async {
     _tracks.addAll(newTracks);
     final sources = newTracks
-        .map((t) => AudioSource.uri(_media.stream(t.id)))
+        .map((t) => AudioSource.uri(_media.stream(t.id, quality: _quality)))
         .toList();
     _player.addAudioSources(sources);
   }

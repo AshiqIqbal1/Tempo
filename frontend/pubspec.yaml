@@ -44,6 +44,7 @@ dependencies:
   audio_session: ^0.1.21
   flutter_riverpod: ^2.6.1
   dynamic_color: ^2.1.0
+  connectivity_plus: ^7.3.2
 
 dev_dependencies:
   flutter_test:

@@ -14,6 +14,9 @@ class FakeAudioPlatform extends JustAudioPlatform {
   /// Stream URLs that cannot be opened.
   final failing = <String>{};
 
+  /// The stream URLs of every load, in the order the player asked for them.
+  final loadedUrls = <List<String>>[];
+
   /// While set and not completed, loads wait for it.
   Completer<void>? loadGate;
 
@@ -61,7 +64,7 @@ class FakePlatformPlayer extends AudioPlayerPlatform {
 
   final FakeAudioPlatform _platform;
   final _events = StreamController<PlaybackEventMessage>.broadcast();
-  List<String> _urls = const [];
+  List<String> _urls = [];
   int? _index;
   var _state = ProcessingStateMessage.idle;
   int? _errorCode;
@@ -123,6 +126,7 @@ class FakePlatformPlayer extends AudioPlayerPlatform {
       for (final child in playlist.children)
         (child as UriAudioSourceMessage).uri,
     ];
+    _platform.loadedUrls.add(List.of(_urls));
     _index = request.initialIndex ?? 0;
     _state = ProcessingStateMessage.loading;
     _errorCode = null;
@@ -140,6 +144,17 @@ class FakePlatformPlayer extends AudioPlayerPlatform {
     final error = _open(_index!);
     if (error != null) throw error;
     return LoadResponse(duration: const Duration(minutes: 3));
+  }
+
+  @override
+  Future<ConcatenatingInsertAllResponse> concatenatingInsertAll(
+    ConcatenatingInsertAllRequest request,
+  ) async {
+    _urls.insertAll(request.index, [
+      for (final child in request.children)
+        (child as UriAudioSourceMessage).uri,
+    ]);
+    return ConcatenatingInsertAllResponse();
   }
 
   @override

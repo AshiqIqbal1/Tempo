@@ -35,6 +35,7 @@ If your phone and server aren't on the same network (or your WiFi has AP isolati
 - Landscape support
 - Manual library rescan from Settings
 - Settings > Appearance: accent colour source, pure black background, and whether the colour glides between songs
+- Settings > Streaming quality: one choice for mobile data (default Medium) and one for Wi-Fi (default Original)
 
 ## Quick start
 
@@ -77,7 +78,7 @@ On `SIGTERM` (for example `docker stop`) the server stops accepting connections 
 
 ### Streaming quality
 
-Add `?quality=` to a stream URL to save mobile data. The server transcodes to Opus in Ogg with ffmpeg (already in the Docker image) and keeps your original files untouched.
+The app asks for a quality that matches the network a queue was built on, chosen under Settings > Streaming quality (Medium on mobile data and Original on Wi-Fi by default; the choices are kept across restarts). Other clients can add `?quality=` to a stream URL to save mobile data. The server transcodes to Opus in Ogg with ffmpeg (already in the Docker image) and keeps your original files untouched.
 
 | `quality` | Result |
 |---|---|
@@ -165,7 +166,7 @@ backend/
 
 frontend/lib/src/
 ├── api/                       # HTTP client, errors, server URL checks
-├── audio/handler.dart         # playback engine
+├── audio/                     # playback engine, streaming quality by network
 ├── data/                      # repositories and data providers
 ├── models/                    # track, playlist, artist, album
 ├── theme/                     # design tokens, theme, accent, appearance settings

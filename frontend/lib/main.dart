@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:frontend/src/audio/handler.dart';
+import 'package:frontend/src/audio/stream_quality.dart';
+import 'package:frontend/src/audio/stream_quality_providers.dart';
 import 'package:frontend/src/services/server_config.dart';
 import 'package:frontend/src/services/service.dart';
 import 'package:frontend/src/theme/appearance.dart';
@@ -47,6 +49,9 @@ Future<void> main() async {
         appearanceStorageProvider.overrideWithValue(
           PrefsAppearanceStorage(prefs),
         ),
+        streamingStorageProvider.overrideWithValue(
+          PrefsStreamingStorage(prefs),
+        ),
       ],
       child: const TempoApp(),
     ),
@@ -74,12 +79,42 @@ class TempoApp extends ConsumerWidget {
           : Duration.zero,
       // Every route, sheet and dialog sits under the accent of what is
       // playing, and the system bars follow the background.
-      builder: (context, child) => _SystemBars(
-        child: NowPlayingAccentScope(child: child ?? const SizedBox.shrink()),
+      builder: (context, child) => _StreamQualitySync(
+        child: _SystemBars(
+          child: NowPlayingAccentScope(child: child ?? const SizedBox.shrink()),
+        ),
       ),
       home: home ?? const ServerGate(),
     );
   }
+}
+
+/// Tells the audio handler the stream quality in force, now and whenever it
+/// changes (a new choice, or the phone moves between Wi-Fi and mobile data).
+/// A queue takes the quality when it is built; a change does not reach a
+/// queue already playing.
+class _StreamQualitySync extends ConsumerStatefulWidget {
+  const _StreamQualitySync({required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<_StreamQualitySync> createState() => _StreamQualitySyncState();
+}
+
+class _StreamQualitySyncState extends ConsumerState<_StreamQualitySync> {
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual<StreamQuality>(
+      effectiveStreamQualityProvider,
+      (_, quality) => ref.read(audioHandlerProvider).setStreamQuality(quality),
+      fireImmediately: true,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// Transparent status bar and a navigation bar in the background colour, so

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:frontend/src/audio/eq_store.dart';
+import 'package:frontend/src/audio/stream_quality_providers.dart';
 import 'package:frontend/src/data/library_repository.dart';
 import 'package:frontend/src/data/providers.dart';
 import 'package:frontend/src/services/server_config.dart';
@@ -8,6 +9,7 @@ import 'package:frontend/src/theme/appearance_providers.dart';
 import 'package:frontend/src/theme/theme.dart';
 import 'package:frontend/src/views/appearance.dart';
 import 'package:frontend/src/views/connect_server.dart';
+import 'package:frontend/src/views/streaming_quality.dart';
 import 'package:frontend/src/widgets/equalizer.dart';
 import 'package:frontend/src/widgets/settings_group.dart';
 import 'package:frontend/src/widgets/state_views.dart';
@@ -49,6 +51,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       builder: (_) => const EqualizerSheet(),
     );
     if (mounted) _loadEqualizer();
+  }
+
+  void _openStreaming() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const StreamingQualityPage()),
+    );
   }
 
   void _openAppearance() {
@@ -93,6 +101,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final c = context.colors;
     final source = ref.watch(appearanceProvider.select((a) => a.accentSource));
     final server = ref.watch(serverUrlProvider);
+    final streaming = ref.watch(streamingSettingsProvider);
 
     return ListView(
       children: [
@@ -125,6 +134,15 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               title: 'Equalizer',
               subtitle: _equalizer,
               onTap: _openEqualizer,
+            ),
+            SettingsRow(
+              key: const Key('settings-row-streaming'),
+              icon: Icons.data_usage_rounded,
+              title: 'Streaming quality',
+              subtitle:
+                  'Mobile ${streaming.mobile.label} · '
+                  'Wi-Fi ${streaming.wifi.label}',
+              onTap: _openStreaming,
             ),
           ],
         ),

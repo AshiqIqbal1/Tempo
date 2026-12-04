@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/src/api/media_urls.dart';
 import 'package:frontend/src/api/server_url.dart';
+import 'package:frontend/src/audio/stream_quality.dart';
 
 void main() {
   group('normalizeServerUrl', () {
@@ -85,8 +86,8 @@ void main() {
     test('builds stream, art and thumbnail URLs from the saved server', () {
       final urls = MediaUrls(Uri.parse('http://192.168.1.10:8081'));
       expect(
-        urls.stream(7).toString(),
-        'http://192.168.1.10:8081/tracks/7/stream',
+        urls.stream(7, quality: StreamQuality.original).toString(),
+        'http://192.168.1.10:8081/tracks/7/stream?quality=original',
       );
       expect(urls.art(7).toString(), 'http://192.168.1.10:8081/tracks/7/art');
       expect(
@@ -98,9 +99,31 @@ void main() {
     test('keeps a sub-path base', () {
       final urls = MediaUrls(Uri.parse('https://example.com/tempo'));
       expect(
-        urls.stream(3).toString(),
-        'https://example.com/tempo/tracks/3/stream',
+        urls.stream(3, quality: StreamQuality.medium).toString(),
+        'https://example.com/tempo/tracks/3/stream?quality=medium',
       );
+    });
+
+    test('every quality is sent as its query value', () {
+      final urls = MediaUrls(Uri.parse('http://tempo.test:8081'));
+      for (final q in StreamQuality.values) {
+        expect(urls.stream(1, quality: q).queryParameters, {
+          'quality': q.apiValue,
+        }, reason: q.name);
+      }
+    });
+
+    test('a stream asks for Original unless told otherwise', () {
+      final urls = MediaUrls(Uri.parse('http://tempo.test:8081'));
+      expect(
+        urls.stream(2).toString(),
+        'http://tempo.test:8081/tracks/2/stream?quality=original',
+      );
+    });
+
+    test('art URLs carry no quality', () {
+      final urls = MediaUrls(Uri.parse('http://tempo.test:8081'));
+      expect(urls.art(2).toString(), 'http://tempo.test:8081/tracks/2/art');
     });
   });
 }
