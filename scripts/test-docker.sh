@@ -234,7 +234,7 @@ t_compose_scan_and_stream() {
   done
   echo "tracks=$n"
   [ "$n" = 3 ] || return 1
-  # duration comes from taglib or ffprobe, must be non-zero
+  # duration comes from taglib, must be non-zero
   curl -s "${auth[@]}" "$base/tracks" | grep -q -E '"duration": ?[1-9]' || { echo "no durations"; return 1; }
   # Range request on a stream
   local id headers len

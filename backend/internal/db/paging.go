@@ -141,7 +141,7 @@ func (db *DB) ListTracks(after string, limit int) (models.Page[models.Track], er
 }
 
 func tracksQuery(afterID int64, limit int) (string, []any) {
-	return `SELECT ` + trackColumns + ` FROM tracks WHERE id > ? ORDER BY id LIMIT ?`, []any{afterID, limit}
+	return `SELECT ` + trackColumns + ` FROM tracks WHERE ` + notMissing + ` AND id > ? ORDER BY id LIMIT ?`, []any{afterID, limit}
 }
 
 // albumKey is the sort key of an album: the pair that identifies it.
@@ -185,9 +185,9 @@ func (db *DB) ListAlbums(after string, limit int) (models.Page[models.AlbumGroup
 // the index, so nothing is sorted and only the page's rows are read.
 func albumsQuery(after *albumKey, limit int) (string, []any) {
 	var args []any
-	where := ""
+	where := " WHERE " + notMissing
 	if after != nil {
-		where = " WHERE (album, artist) > (?, ?)"
+		where += " AND (album, artist) > (?, ?)"
 		args = append(args, after.album, after.artist)
 	}
 	return `SELECT album, artist, COUNT(*), MAX(year), MIN(id) FROM tracks` + where +
@@ -251,7 +251,7 @@ func (db *DB) ListArtists(search, after string, limit int) (models.Page[models.A
 // artistCounts counts tracks per lead artist. Grouping by the tag first lets
 // SQLite read the artist index alone.
 func (db *DB) artistCounts() (map[string]int, error) {
-	rows, err := db.read.Query("SELECT artist, COUNT(*) FROM tracks GROUP BY artist")
+	rows, err := db.read.Query("SELECT artist, COUNT(*) FROM tracks WHERE " + notMissing + " GROUP BY artist")
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +332,7 @@ func artistTagsQuery(name string) (string, []any) {
 		if i > 0 {
 			sb.WriteString(" UNION ALL ")
 		}
-		sb.WriteString("SELECT DISTINCT artist FROM tracks WHERE artist >= ?")
+		sb.WriteString("SELECT DISTINCT artist FROM tracks WHERE " + notMissing + " AND artist >= ?")
 		args = append(args, r.lo)
 		if r.hi != "" {
 			sb.WriteString(" AND artist < ?")
@@ -401,12 +401,12 @@ func artistTracksQuery(tags []string, after *artistTrackKey, limit int) (string,
 			if i > 0 {
 				sb.WriteString(" UNION ALL ")
 			}
-			sb.WriteString("SELECT " + trackColumns + " FROM tracks WHERE artist = ?" + keyset)
+			sb.WriteString("SELECT " + trackColumns + " FROM tracks WHERE " + notMissing + " AND artist = ?" + keyset)
 			args = append(args, tag)
 			addKey()
 		}
 	} else {
-		sb.WriteString("SELECT " + trackColumns + " FROM tracks WHERE artist IN (?" + strings.Repeat(", ?", len(tags)-1) + ")" + keyset)
+		sb.WriteString("SELECT " + trackColumns + " FROM tracks WHERE " + notMissing + " AND artist IN (?" + strings.Repeat(", ?", len(tags)-1) + ")" + keyset)
 		for _, tag := range tags {
 			args = append(args, tag)
 		}
@@ -442,7 +442,7 @@ func (db *DB) ListAlbumTracks(album, artist, after string, limit int) (models.Pa
 }
 
 func albumTracksQuery(album, artist string, afterID int64, limit int) (string, []any) {
-	return `SELECT ` + trackColumns + ` FROM tracks WHERE album = ? AND artist = ? AND id > ? ORDER BY id LIMIT ?`,
+	return `SELECT ` + trackColumns + ` FROM tracks WHERE ` + notMissing + ` AND album = ? AND artist = ? AND id > ? ORDER BY id LIMIT ?`,
 		[]any{album, artist, afterID, limit}
 }
 
@@ -506,7 +506,7 @@ func playlistTracksQuery(playlistID int64, after *playlistKey, limit int) (strin
 	return `SELECT t.id, t.title, t.artist, t.album, t.path, t.year, t.duration, pt.position
 		FROM playlist_tracks pt
 		JOIN tracks t ON t.id = pt.track_id
-		WHERE pt.playlist_id = ?` + where + `
+		WHERE pt.playlist_id = ? AND t.` + notMissing + where + `
 		ORDER BY pt.position, pt.track_id
 		LIMIT ?`, append(args, limit)
 }

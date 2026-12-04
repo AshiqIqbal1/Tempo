@@ -6,12 +6,12 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/scanner"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/transcode"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/waveform"
 )
@@ -73,9 +73,15 @@ type Store interface {
 	RedeemInvite(codeHash []byte, username, passwordHash string, now time.Time) (models.User, error)
 }
 
-// ScanFunc indexes the music folder. Its context is the server's root context,
-// which is canceled at shutdown.
-type ScanFunc func(ctx context.Context) error
+// Scans runs library scans, one at a time. *scanner.Manager implements it.
+type Scans interface {
+	// Start starts a scan unless one is running, and returns the status of the
+	// running scan and whether this call started it. It returns
+	// scanner.ErrShuttingDown once the server is stopping.
+	Start(trigger string) (status scanner.Status, started bool, err error)
+	// Status returns the status of the current scan, or of the last one.
+	Status() scanner.Status
+}
 
 // Options configures the HTTP API.
 type Options struct {
@@ -85,9 +91,12 @@ type Options struct {
 	MusicDir string
 	Version  string
 	Logger   *slog.Logger
-	Scan     ScanFunc
+	// Scans runs the library scans that POST /scan requests and GET /scan
+	// reports on. It owns the only scan goroutine, so the startup scan and every
+	// other trigger go through it too. It is required.
+	Scans Scans
 	// Context is the server's root context. It is canceled when the server
-	// starts shutting down; background work started by handlers derives from it.
+	// starts shutting down.
 	Context context.Context
 	// Transcoder serves ?quality= streams. It may be nil, in which case every
 	// stream is the original file. The router closes it as soon as Context is
@@ -110,14 +119,13 @@ type Options struct {
 	TrustedProxies []netip.Prefix
 }
 
-// Router is the API's http.Handler. It also runs library scans, one at a time,
-// for both POST /scan and the scan at startup.
+// Router is the API's http.Handler.
 type Router struct {
 	store    Store
 	musicDir string
 	version  string
 	logger   *slog.Logger
-	scan     ScanFunc
+	scans    Scans
 	baseCtx  context.Context
 	mux      *http.ServeMux
 
@@ -133,9 +141,6 @@ type Router struct {
 	trustedProxies []netip.Prefix
 	routes         []string // every registered pattern; the tests check each one is protected
 	adminRoutes    []string // the patterns only admins may call
-
-	scanMu   sync.Mutex
-	scanning bool
 }
 
 // handlerFunc is an HTTP handler that reports failure by returning an error,
@@ -150,7 +155,7 @@ func NewRouter(opts Options) *Router {
 		musicDir: opts.MusicDir,
 		version:  opts.Version,
 		logger:   opts.Logger,
-		scan:     opts.Scan,
+		scans:    opts.Scans,
 		baseCtx:  opts.Context,
 		mux:      http.NewServeMux(),
 
@@ -233,6 +238,7 @@ func NewRouter(opts Options) *Router {
 	a.handleBoth("DELETE /playlists/{id}", a.deletePlaylist)
 
 	a.adminBoth("POST /scan", a.triggerScan)
+	a.adminBoth("GET /scan", a.scanStatus)
 	a.adminBoth("GET /users", a.listUsers)
 	a.adminBoth("POST /users", a.createUser)
 	a.adminBoth("PATCH /users/{id}", a.updateUser)

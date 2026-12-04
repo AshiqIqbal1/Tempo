@@ -15,7 +15,7 @@ I built Tempo because I wanted something simple that plays my own music files wi
 
 ## How it works
 
-The backend scans your music folder, pulls out metadata and album art using taglib + ffprobe, and stores everything in SQLite. It serves tracks over a simple REST API. The Flutter app connects to it and handles playback — background audio, notification controls, the whole thing.
+The backend scans your music folder, pulls out metadata, duration and album art using taglib, and stores everything in SQLite. Rescans are incremental, so only new and changed files are read. It serves tracks over a simple REST API. The Flutter app connects to it and handles playback: background audio, notification controls, the whole thing.
 
 If your phone and server aren't on the same network (or your WiFi has AP isolation), Tailscale works perfectly.
 
@@ -63,6 +63,18 @@ Server starts on `:8081`. Scans in background — API available immediately.
 ```bash
 docker compose logs tempo | grep 'Setup code'
 ```
+
+### Library scans
+
+The server scans `MUSIC_DIR` when it starts, and whenever an admin asks, from the app's Settings screen or with `POST /scan`. Only one scan runs at a time; asking while one runs just reports it.
+
+- **Incremental.** A scan remembers each file's size and modification time and reads only files that are new or changed, so a rescan of an unchanged library takes well under a second per few thousand files. Edited tags, durations and covers reach the library on the next scan and the track keeps its id.
+- **Deleted files.** A track whose file is gone is marked missing: it disappears from lists, search and playlists, but its playlist entries are kept. If a file comes back at the same path, the track returns with the same id. Moving or renaming a file is not recognised: the old path goes missing and the new path is a new track.
+- **Safety guards.** If `MUSIC_DIR` itself is missing, cannot be read, or holds no audio files while the library has tracks (a drive mounted at `MUSIC_DIR` that is not mounted, say), the scan fails and marks nothing missing; the server log names the folder and the OS error. Tracks inside a subfolder the scan could not read are left alone. A subfolder that can be read but is empty is not protected: if a drive mounted at a subfolder of `MUSIC_DIR` is unmounted and leaves an empty folder behind, its tracks are marked missing and hidden from lists and search. They come back with the same ids once the folder is populated again. A symlink whose target has gone is treated like an unavailable drive: its track is kept rather than marked missing.
+- **Bad files.** Empty or corrupt files with an audio extension are skipped, counted as unreadable in the scan summary, and tried again on the next scan.
+- **Stopping.** `SIGTERM` stops a running scan between two database writes. Whatever was stored is complete, and the next scan finishes the rest.
+
+`GET /scan` (admin only) reports the scan that is running, or the last one: its state (`idle`, `running`, `completed`, `failed` or `canceled`), what started it, when, a short error if it failed (the details are in the server log), and counts of files seen, unchanged, added, updated, restored, missing and unreadable.
 
 ### Configuration
 
@@ -194,9 +206,9 @@ The APK is then signed with the machine-specific debug key and must not be distr
 
 | | |
 |---|---|
-| **Backend** | Go, SQLite (modernc.org/sqlite), taglib, ffprobe, Docker |
+| **Backend** | Go, SQLite (modernc.org/sqlite), taglib, ffmpeg, Docker |
 | **Frontend** | Flutter, Riverpod, audio_service, just_audio, bundled Inter and Space Grotesk fonts |
-| **Metadata** | taglib (C bindings) for tags, ffprobe for accurate duration |
+| **Metadata** | taglib (C bindings) for tags and duration |
 | **Audio** | Background playback, notification controls, gapless queue |
 
 ## Project layout
@@ -261,7 +273,8 @@ Every route needs a session token (see [Accounts and signing in](#accounts-and-s
 | POST | `/playlists/{id}/tracks` | Add a track: `{"track_id":1}` |
 | DELETE | `/playlists/{id}/tracks/{trackId}` | Remove a track from a playlist |
 | DELETE | `/playlists/{id}` | Delete a playlist |
-| POST | `/scan` | Admin only: trigger rescan |
+| POST | `/scan` | Admin only. Start an incremental scan, or report the one already running: `{"status":"scan started"\|"already scanning","scan":{...}}` |
+| GET | `/scan` | Admin only. Status of the running scan, or the last one: `{"scan":{"state":"running","trigger":"api","started_at":"...","summary":{"seen":0,"unchanged":0,"added":0,"updated":0,"restored":0,"missing":0,"unreadable":0}}}` |
 
 `limit` is capped at 500. Track `path` values are relative to `MUSIC_DIR`. JSON responses over 1 KB are gzip-compressed when the client sends `Accept-Encoding: gzip`. Errors use one shape, with the status code set to match:
 
@@ -305,7 +318,7 @@ The app includes `network_security_config.xml` for cleartext HTTP on Android. Ta
 
 The server keeps its database at `DB_PATH` (`/data/tempo.db` in Docker). SQLite runs in WAL mode, so the data directory must be on a local disk, not on NFS or SMB. The server logs a warning at startup when it is on a network filesystem.
 
-When a new release changes the database schema, the server first copies the database to `tempo.db.pre-v<N>.bak` in the same directory, then upgrades it. If the copy or the upgrade fails (a full disk, for example), the server exits with an error and the database is left as it was.
+When a new release changes the database schema, the server first copies the database to `tempo.db.pre-v<N>.bak` in the same directory, then upgrades it. The upgrade that adds incremental scanning leaves every existing track without a stored file size and time, so the first scan after it reads each file once (and refreshes its tags, duration and cover); later scans skip unchanged files. If the copy or the upgrade fails (a full disk, for example), the server exits with an error and the database is left as it was.
 
 To go back to the previous release: stop the server, replace `tempo.db` with the backup, delete `tempo.db-wal` and `tempo.db-shm` if they exist, then start the previous release.
 

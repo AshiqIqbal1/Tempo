@@ -13,7 +13,7 @@ import (
 )
 
 func withTranscoder(m *transcode.Manager) envOption {
-	return func(o *Options) { o.Transcoder = m }
+	return func(c *envConfig) { c.Transcoder = m }
 }
 
 // addFLAC stores a stand-in FLAC file in the library and returns its track id

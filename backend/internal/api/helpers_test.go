@@ -21,6 +21,7 @@ import (
 	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/scanner"
 )
 
 const testVersion = "1.2.3-test"
@@ -147,6 +148,7 @@ type testEnv struct {
 	logs     *logBuffer
 	logger   *slog.Logger
 	opts     Options
+	scans    *scanner.Manager
 	handler  *Router
 	clock    *testClock
 	hasher   *spyHasher
@@ -158,17 +160,31 @@ type testEnv struct {
 	adminToken string
 }
 
-type envOption func(*Options)
-
-func withStore(wrap func(*db.DB) Store) envOption {
-	return func(o *Options) { o.Store = wrap(o.Store.(*db.DB)) }
+// envConfig is what envOptions change: the router options, and the function
+// the scan manager runs.
+type envConfig struct {
+	Options
+	scan scanner.RunFunc
 }
 
-func withScan(fn ScanFunc) envOption { return func(o *Options) { o.Scan = fn } }
+type envOption func(*envConfig)
 
-func withContext(ctx context.Context) envOption { return func(o *Options) { o.Context = ctx } }
+func withStore(wrap func(*db.DB) Store) envOption {
+	return func(c *envConfig) { c.Store = wrap(c.Store.(*db.DB)) }
+}
 
-func withSetupCode(code string) envOption { return func(o *Options) { o.SetupCode = code } }
+// withScan sets the function the scan manager runs.
+func withScan(fn func(context.Context) error) envOption {
+	return withScanRun(func(ctx context.Context, _ *scanner.Progress) (scanner.Summary, error) {
+		return scanner.Summary{}, fn(ctx)
+	})
+}
+
+func withScanRun(fn scanner.RunFunc) envOption { return func(c *envConfig) { c.scan = fn } }
+
+func withContext(ctx context.Context) envOption { return func(c *envConfig) { c.Context = ctx } }
+
+func withSetupCode(code string) envOption { return func(c *envConfig) { c.SetupCode = code } }
 
 // newEnv builds a router over a fresh SQLite database and an empty music
 // folder, with an admin account and a session for it.
@@ -193,25 +209,29 @@ func buildEnv(t *testing.T, withAdmin bool, opts ...envOption) *testEnv {
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	clock := newTestClock()
 	hasher := &spyHasher{Hasher: auth.NewHasher(testHashParams, 4)}
-	o := Options{
-		Store:    store,
-		MusicDir: musicDir,
-		Version:  testVersion,
-		Logger:   logger,
-		Scan:     func(context.Context) error { return nil },
-		Context:  context.Background(),
-		Hasher:   hasher,
-		Now:      clock.Now,
+	cfg := &envConfig{
+		Options: Options{
+			Store:    store,
+			MusicDir: musicDir,
+			Version:  testVersion,
+			Logger:   logger,
+			Context:  context.Background(),
+			Hasher:   hasher,
+			Now:      clock.Now,
+		},
+		scan: func(context.Context, *scanner.Progress) (scanner.Summary, error) { return scanner.Summary{}, nil },
 	}
 	for _, fn := range opts {
-		fn(&o)
+		fn(cfg)
 	}
-	e := &testEnv{t: t, musicDir: musicDir, dbPath: dbPath, store: store, logs: logs, logger: logger, opts: o,
-		clock: clock, hasher: hasher}
+	scans := scanner.NewManager(cfg.Context, cfg.scan, logger)
+	cfg.Scans = scans
+	e := &testEnv{t: t, musicDir: musicDir, dbPath: dbPath, store: store, logs: logs, logger: logger, opts: cfg.Options,
+		clock: clock, hasher: hasher, scans: scans}
 	if withAdmin {
 		e.admin, e.adminToken = e.newAccount(adminName, adminPassword, models.RoleAdmin)
 	}
-	e.handler = NewRouter(o)
+	e.handler = NewRouter(cfg.Options)
 	return e
 }
 
