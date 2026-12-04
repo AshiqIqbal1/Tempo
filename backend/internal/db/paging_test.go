@@ -339,6 +339,40 @@ func TestListArtistTracksMergesTagsInAlbumOrder(t *testing.T) {
 	}
 }
 
+// A tag's lead artist ignores leading whitespace of any kind, so these tags
+// open under "Ann" even though they do not start with it.
+func TestListArtistTracksMatchesTagsWithLeadingWhitespace(t *testing.T) {
+	database, _ := openTestDB(t)
+	artists := []string{
+		" Ann / Bob",
+		"\tAnn",
+		"\u00a0Ann feat. Cy",
+		"\u3000 Ann",
+		"\u2009Ann /Dee",
+		"Ann",
+		" Annie",      // a different artist
+		"\u00a0Bob",   // a different artist
+		"\u3000Annex", // a different artist
+	}
+	ids := seedTracks(t, database, len(artists), func(i int) models.Track {
+		return models.Track{Title: fmt.Sprintf("t%d", i), Artist: artists[i], Album: "Alpha"}
+	})
+	want := ids[:6]
+	got, _ := walk(t, 2, func(after string) (models.Page[models.Track], error) {
+		return database.ListArtistTracks("Ann", after, 2)
+	})
+	if !slices.Equal(trackIDs(got), want) {
+		t.Errorf("ids = %v, want %v", trackIDs(got), want)
+	}
+	legacy, err := database.GetTracksByArtist("Ann")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(trackIDs(legacy), want) {
+		t.Errorf("GetTracksByArtist ids = %v, want %v", trackIDs(legacy), want)
+	}
+}
+
 func TestListArtistTracksWithManyTags(t *testing.T) {
 	// Up to maxArtistTagTerms spellings are merged from the index, more are read
 	// with one IN query. Both give the same order and the same pages.
@@ -632,6 +666,11 @@ func checkQueryPlans(t *testing.T, database *DB) {
 		add(fmt.Sprintf("artist tracks, %d tags, first page", len(tags)), false, q, a)
 		q, a = artistTracksQuery(tags, &artistTrackKey{"Album 0100", "Track 01000", 1000}, 101)
 		add(fmt.Sprintf("artist tracks, %d tags, next page", len(tags)), false, q, a)
+	}
+
+	for _, name := range []string{"Artist 0100", "A", "\u00a0Artist", "\xff\xff"} {
+		q, a = artistTagsQuery(name)
+		add(fmt.Sprintf("artist tags of %q", name), false, q, a)
 	}
 
 	q, a = albumTracksQuery("Album 0100", "Artist 0050", 0, 101)

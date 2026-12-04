@@ -213,7 +213,7 @@ Under `/api/v1` every list answers one envelope:
 {"items":[{"album":"...","artist":"..."}],"next":"opaque-cursor"}
 ```
 
-`next` is `null` on the last page. Pass it back as `?after=` to get the following page. `?limit=` defaults to 100 and is capped at 500. There is no `offset`: a page deep in the list costs the same as the first, and rows added or removed between two requests never repeat or skip an item. A cursor that did not come from the same list is a 400.
+`next` is `null` on the last page. Pass it back as `?after=` to get the following page. `?limit=` defaults to 100 and is capped at 500. There is no `offset`: a page deep in the list costs the same as the first, and rows added or removed between two requests never repeat or skip an item. Two lists also do fixed work on every page: `/api/v1/artists` reads the whole artist index to merge tags under their lead artist, and `/api/v1/artists/tracks` first reads the artist tags that start with the name or with whitespace. A cursor that did not come from the same list is a 400.
 
 | List | Order |
 |------|-------|

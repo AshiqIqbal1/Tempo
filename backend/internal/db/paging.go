@@ -9,6 +9,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 )
@@ -266,9 +268,13 @@ func (db *DB) artistCounts() (map[string]int, error) {
 	return counts, rows.Err()
 }
 
-// artistTags returns the artist tags whose lead artist is name.
+// artistTags returns the artist tags whose lead artist is name. A tag's lead
+// artist is its text after leading whitespace, cut at the first separator, so
+// every such tag starts with name or with a whitespace character. Those ranges
+// of idx_tracks_artist are read, and the tags in them are matched exactly.
 func (db *DB) artistTags(name string) ([]string, error) {
-	rows, err := db.read.Query("SELECT DISTINCT artist FROM tracks")
+	query, args := artistTagsQuery(name)
+	rows, err := db.read.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +286,60 @@ func (db *DB) artistTags(name string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	slices.Sort(tags)
+	tags = slices.Compact(tags)
 	return slices.DeleteFunc(tags, func(tag string) bool { return PrimaryArtist(tag) != name }), nil
+}
+
+// tagRange holds the tags from lo up to but not including hi. An empty hi has
+// no upper bound.
+type tagRange struct{ lo, hi string }
+
+// leadingSpaceRanges hold every tag that starts with whitespace, as
+// strings.TrimSpace sees it: the empty tag and those starting with a byte up
+// to ' ', then one range for each non-ASCII whitespace character.
+var leadingSpaceRanges = func() []tagRange {
+	ranges := []tagRange{{"", "!"}}
+	for _, r16 := range unicode.White_Space.R16 {
+		for r := rune(r16.Lo); r <= rune(r16.Hi); r += rune(r16.Stride) {
+			if r >= utf8.RuneSelf {
+				ranges = append(ranges, prefixRange(string(r)))
+			}
+		}
+	}
+	return ranges
+}()
+
+// prefixRange is the range of the tags that start with prefix.
+func prefixRange(prefix string) tagRange {
+	for i := len(prefix) - 1; i >= 0; i-- {
+		if prefix[i] != 0xff {
+			return tagRange{prefix, prefix[:i] + string([]byte{prefix[i] + 1})}
+		}
+	}
+	return tagRange{prefix, ""}
+}
+
+// artistTagsQuery reads the distinct tags in each range from idx_tracks_artist.
+func artistTagsQuery(name string) (string, []any) {
+	ranges := leadingSpaceRanges
+	if name != "" {
+		ranges = append(slices.Clip(ranges), prefixRange(name))
+	}
+	var sb strings.Builder
+	var args []any
+	for i, r := range ranges {
+		if i > 0 {
+			sb.WriteString(" UNION ALL ")
+		}
+		sb.WriteString("SELECT DISTINCT artist FROM tracks WHERE artist >= ?")
+		args = append(args, r.lo)
+		if r.hi != "" {
+			sb.WriteString(" AND artist < ?")
+			args = append(args, r.hi)
+		}
+	}
+	return sb.String(), args
 }
 
 // artistTrackKey is the sort key of a track in an artist's list.

@@ -15,12 +15,8 @@ import (
 // page, which is an opaque string. next is null on the last page. There is no
 // offset, so a deep page costs the same as the first.
 
-const (
-	// defaultPageSize is the page size when the client sends no limit.
-	defaultPageSize = 100
-	// maxCursorLen bounds the after parameter. Real cursors are far shorter.
-	maxCursorLen = 2048
-)
+// defaultPageSize is the page size when the client sends no limit.
+const defaultPageSize = 100
 
 var errBadCursor = badRequest("The after parameter must be the next value from the previous page.")
 
@@ -30,11 +26,7 @@ func pageParams(q url.Values) (after string, limit int, err error) {
 	if err != nil {
 		return "", 0, err
 	}
-	after = q.Get("after")
-	if len(after) > maxCursorLen {
-		return "", 0, errBadCursor
-	}
-	return after, limit, nil
+	return q.Get("after"), limit, nil
 }
 
 // pageError maps a store error from a paginated list to an API error.
@@ -52,7 +44,6 @@ func singlePage[T any](items []T) models.Page[T] {
 
 // writeTrackPage sends a page of tracks with library-relative paths.
 func (a *Router) writeTrackPage(w http.ResponseWriter, r *http.Request, page models.Page[models.Track]) error {
-	page.Items = nonNil(page.Items)
 	for i := range page.Items {
 		page.Items[i].Path = a.publicPath(page.Items[i].Path)
 	}
@@ -101,7 +92,6 @@ func (a *Router) v1ListArtists(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return pageError(err)
 	}
-	page.Items = nonNil(page.Items)
 	return writeJSON(w, r, http.StatusOK, page)
 }
 
@@ -131,7 +121,6 @@ func (a *Router) v1ListAlbums(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return pageError(err)
 	}
-	page.Items = nonNil(page.Items)
 	return writeJSON(w, r, http.StatusOK, page)
 }
 
