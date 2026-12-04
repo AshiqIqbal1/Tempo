@@ -3,6 +3,8 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/main.dart' show tempoAudioServiceConfig;
+import 'package:xml/xml.dart';
 
 /// The Android launcher icon contract: option 11 (cover gradient mark raised
 /// 3.5 dp on a black tile) ships as real, alpha-carrying resources at every
@@ -11,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// `flutter test` runs with the package root (`frontend/`) as the working
 /// directory.
 const _res = 'android/app/src/main/res';
+const _androidNs = 'http://schemas.android.com/apk/res/android';
 
 const _densities = {
   'mdpi': 1.0,
@@ -192,34 +195,43 @@ void main() {
   });
 
   group('adaptive background and manifest layers', () {
-    final xml = File(
-      '$_res/mipmap-anydpi-v26/ic_launcher.xml',
-    ).readAsStringSync();
+    final root = XmlDocument.parse(
+      File('$_res/mipmap-anydpi-v26/ic_launcher.xml').readAsStringSync(),
+    ).rootElement;
+    String? layer(String name) =>
+        root.getElement(name)?.getAttribute('drawable', namespace: _androidNs);
 
     test(
       'declares background, foreground and monochrome with no extra inset',
       () {
-        expect(xml, contains('<background'));
-        expect(xml, contains('<foreground'));
-        expect(xml, contains('<monochrome'));
-        expect(xml, contains('@drawable/ic_launcher_monochrome'));
-        expect(
-          xml,
-          isNot(contains('android:inset')),
-          reason: 'artwork is already drawn on the 108 dp canvas',
-        );
+        expect(root.name.local, 'adaptive-icon');
+        expect(layer('background'), '@color/ic_launcher_background');
+        expect(layer('foreground'), '@drawable/ic_launcher_foreground');
+        expect(layer('monochrome'), '@drawable/ic_launcher_monochrome');
+        for (final name in ['background', 'foreground', 'monochrome']) {
+          expect(
+            root.getElement(name)!.childElements,
+            isEmpty,
+            reason: '$name is not wrapped in an inset',
+          );
+        }
       },
     );
 
     test('background is the black tile in light and dark', () {
-      final colors = File('$_res/values/colors.xml').readAsStringSync();
-      expect(colors, contains('name="ic_launcher_background">#000000<'));
+      Map<String, String> colors(String path) => {
+        for (final c in XmlDocument.parse(
+          File(path).readAsStringSync(),
+        ).rootElement.findElements('color'))
+          c.getAttribute('name')!: c.innerText.trim(),
+      };
+      expect(
+        colors('$_res/values/colors.xml')['ic_launcher_background'],
+        '#000000',
+      );
       final night = File('$_res/values-night/colors.xml');
       if (night.existsSync()) {
-        expect(
-          night.readAsStringSync(),
-          isNot(contains('ic_launcher_background')),
-        );
+        expect(colors(night.path), isNot(contains('ic_launcher_background')));
       }
     });
   });
@@ -291,12 +303,17 @@ void main() {
       });
     }
 
-    test('main.dart sets androidNotificationIcon to the drawable', () {
-      final main = File('lib/main.dart').readAsStringSync();
-      expect(
-        main,
-        contains("androidNotificationIcon: 'drawable/ic_stat_tempo'"),
-      );
+    test('the configured notification icon exists at every density', () {
+      final icon = tempoAudioServiceConfig.androidNotificationIcon;
+      expect(icon, startsWith('drawable/'));
+      final name = icon.substring('drawable/'.length);
+      for (final d in sizes.keys) {
+        expect(
+          File('$_res/drawable-$d/$name.png').existsSync(),
+          isTrue,
+          reason: '$icon missing in $d',
+        );
+      }
     });
   });
 
