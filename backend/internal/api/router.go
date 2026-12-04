@@ -9,6 +9,7 @@ import (
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/transcode"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/waveform"
 )
 
 // Store is the data access the HTTP layer needs. *db.DB implements it.
@@ -65,6 +66,9 @@ type Options struct {
 	// canceled, so shutdown kills running ffmpeg processes and removes their
 	// temporary files instead of waiting for those streams to drain.
 	Transcoder *transcode.Manager
+	// Waveforms serves GET /api/v1/tracks/{id}/waveform. It may be nil, in
+	// which case every track reports its waveform as unavailable.
+	Waveforms *waveform.Analyzer
 }
 
 // Router is the API's http.Handler. It also runs library scans, one at a time,
@@ -79,6 +83,7 @@ type Router struct {
 	mux      *http.ServeMux
 
 	transcoder *transcode.Manager
+	waveforms  *waveform.Analyzer
 
 	scanMu   sync.Mutex
 	scanning bool
@@ -101,6 +106,7 @@ func NewRouter(opts Options) *Router {
 		mux:      http.NewServeMux(),
 
 		transcoder: opts.Transcoder,
+		waveforms:  opts.Waveforms,
 	}
 	if a.logger == nil {
 		a.logger = slog.Default()
@@ -141,6 +147,9 @@ func NewRouter(opts Options) *Router {
 	a.handleV1("GET /albums/tracks", a.v1AlbumTracks)
 	a.handleV1("GET /playlists", a.v1ListPlaylists)
 	a.handleV1("GET /playlists/{id}/tracks", a.v1PlaylistTracks)
+
+	// New in /api/v1 only: the peak waveform of one track.
+	a.handleV1("GET /tracks/{id}/waveform", a.trackWaveform)
 
 	// Routes that are the same in both trees.
 	a.handleBoth("GET /health", a.health)

@@ -25,6 +25,7 @@ type migration struct {
 var migrations = []migration{
 	{1, "foreign keys on playlist entries, orphan entries removed", migrateV1},
 	{2, "indexes for artist, album and playlist track lists", migrateV2},
+	{3, "waveform peaks per track", migrateV3},
 }
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
@@ -275,5 +276,20 @@ func migrateV2(ctx context.Context, tx *sql.Tx) error {
 		`CREATE INDEX idx_tracks_artist ON tracks(artist, album, title)`,
 		`CREATE INDEX idx_tracks_album_artist ON tracks(album, artist)`,
 		`CREATE INDEX idx_playlist_tracks_position ON playlist_tracks(playlist_id, position, track_id)`,
+	)
+}
+
+// migrateV3 adds the waveform analysis of each track. A row exists once a
+// track has been analysed, whether or not it succeeded, and is removed with
+// its track.
+func migrateV3(ctx context.Context, tx *sql.Tx) error {
+	return execAll(ctx, tx,
+		`CREATE TABLE waveforms (
+			track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+			size     INTEGER NOT NULL,
+			mtime    INTEGER NOT NULL,
+			peaks    BLOB,
+			failure  TEXT NOT NULL DEFAULT ''
+		)`,
 	)
 }
