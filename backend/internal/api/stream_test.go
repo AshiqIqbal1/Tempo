@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 )
 
@@ -183,14 +184,16 @@ func TestArtContentType(t *testing.T) {
 	e := newEnv(t)
 	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 64)...)
 	jpg := append([]byte{0xFF, 0xD8, 0xFF, 0xE0}, make([]byte, 64)...)
-	pngID := e.addTrack(models.Track{Title: "png"})
-	jpgID := e.addTrack(models.Track{Title: "jpg"})
-	if err := e.store.InsertArt(pngID, png, jpg); err != nil {
-		t.Fatal(err)
+	withArt := func(title string, art, thumb []byte) int64 {
+		tr := models.Track{Title: title, Artist: "Artist", Album: "Album", Path: filepath.Join(e.musicDir, title+".mp3")}
+		id, _, err := e.store.InsertTrack(db.NewTrack{Track: tr, Art: art, Thumbnail: thumb})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
 	}
-	if err := e.store.InsertArt(jpgID, jpg, jpg); err != nil {
-		t.Fatal(err)
-	}
+	pngID := withArt("png", png, jpg)
+	jpgID := withArt("jpg", jpg, jpg)
 	for target, want := range map[string]string{
 		fmt.Sprintf("/tracks/%d/art", pngID):           "image/png",
 		fmt.Sprintf("/tracks/%d/art", jpgID):           "image/jpeg",

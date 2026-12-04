@@ -15,7 +15,7 @@ profile.cov
 go.work
 go.work.sum
 .env
-backend/tempo.db
+backend/tempo.db*
 backend/transcode-cache/
 
 # Flutter

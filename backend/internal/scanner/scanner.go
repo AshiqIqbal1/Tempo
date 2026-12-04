@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"bytes"
+	"cmp"
 	"image"
 	"image/jpeg"
 	"io/fs"
@@ -42,149 +43,92 @@ func getDuration(path string) float64 {
 	return d
 }
 
-func Scan(dir string, database *db.DB) error {
-	yearTracks := make(map[int][]int64)
-	audiobookFolders := map[string]bool{"Piranesi": true, "ProjectHailMary": true}
-	var audiobookTrackIDs []int64
+var (
+	audioExts        = map[string]bool{".mp3": true, ".flac": true, ".m4a": true, ".m4b": true, ".ogg": true, ".opus": true}
+	audiobookFolders = map[string]bool{"Piranesi": true, "ProjectHailMary": true}
 
-	err := filepath.Walk(dir, func(path string, info fs.FileInfo, err error) error {
-		if err != nil {
-			return nil
-		}
-		if info.IsDir() {
-			return nil
-		}
-
-		ext := strings.ToLower(filepath.Ext(path))
-		validExts := map[string]bool{".mp3": true, ".flac": true, ".m4a": true, ".m4b": true, ".ogg": true, ".opus": true}
-		if !validExts[ext] {
-			return nil
-		}
-
-		// Use taglib for metadata (handles all formats)
-		tlFile, err := taglib.Read(path)
-		if err != nil {
-			// taglib can't read — add with filename + ffprobe duration
-			base := filepath.Base(path)
-			title := strings.TrimSuffix(base, filepath.Ext(base))
-			fallback := models.Track{
-				Title:    title,
-				Artist:   "Unknown Artist",
-				Album:    "Unknown Album",
-				Path:     path,
-				Duration: getDuration(path),
-			}
-			id, _ := database.InsertTrack(fallback)
-			if id > 0 {
-				rel, _ := filepath.Rel(dir, path)
-				parts := strings.Split(rel, string(filepath.Separator))
-				if len(parts) > 1 && audiobookFolders[parts[0]] {
-					audiobookTrackIDs = append(audiobookTrackIDs, id)
-				}
-			}
-			return nil
-		}
-
-		newTrack := models.Track{
-			Title:    tlFile.Title(),
-			Artist:   tlFile.Artist(),
-			Album:    tlFile.Album(),
-			Path:     path,
-			Year:     tlFile.Year(),
-			Duration: getDuration(path),
-		}
-		tlFile.Close()
-
-		// Fallback to filename if metadata is empty
-		if newTrack.Title == "" {
-			base := filepath.Base(path)
-			newTrack.Title = strings.TrimSuffix(base, filepath.Ext(base))
-		}
-		if newTrack.Artist == "" {
-			newTrack.Artist = "Unknown Artist"
-		}
-		if newTrack.Album == "" {
-			newTrack.Album = "Unknown Album"
-		}
-
-		id, err := database.InsertTrack(newTrack)
-		if err != nil || id == 0 {
-			return nil
-		}
-
-		// Track year for auto-playlists
-		if newTrack.Year > 0 {
-			yearTracks[newTrack.Year] = append(yearTracks[newTrack.Year], id)
-		}
-
-		// Check if audiobook
-		rel, _ := filepath.Rel(dir, path)
-		parts := strings.Split(rel, string(filepath.Separator))
-		if len(parts) > 1 && audiobookFolders[parts[0]] {
-			audiobookTrackIDs = append(audiobookTrackIDs, id)
-		}
-
-		// Use dhowden/tag for picture extraction (taglib wrapper doesn't support pictures)
-		file, err := os.Open(path)
-		if err == nil {
-			defer file.Close()
-			meta, err := tag.ReadFrom(file)
-			if err == nil {
-				pic := meta.Picture()
-				if pic != nil {
-					thumb, err := _GenerateThumbnail(pic.Data)
-					if err == nil {
-						database.InsertArt(id, pic.Data, thumb)
-					}
-				}
-			}
-		}
-
-		return nil
-	})
-
-	if err != nil {
-		return err
-	}
-
-	// Auto-create playlists by 5-year ranges
-	ranges := [][3]any{
+	// Auto playlists by 5-year ranges
+	yearPlaylists = []struct {
+		from, to int
+		name     string
+	}{
 		{2021, 2026, "2021-2026"},
 	}
+)
 
-	for _, r := range ranges {
-		lo := r[0].(int)
-		hi := r[1].(int)
-		name := r[2].(string)
-		var ids []int64
-		for year, trackIDs := range yearTracks {
-			if year >= lo && year <= hi {
-				ids = append(ids, trackIDs...)
-			}
+// Scan stores every audio file under dir that is not stored yet. Each new
+// file is written with its cover and its auto playlist entries in one
+// transaction, so an interrupted scan loses nothing the next scan cannot add.
+func Scan(dir string, database *db.DB) error {
+	return filepath.Walk(dir, func(path string, info fs.FileInfo, err error) error {
+		if err != nil || info.IsDir() || !audioExts[strings.ToLower(filepath.Ext(path))] {
+			return nil
 		}
-		if len(ids) == 0 {
-			continue
+		if stored, err := database.HasTrack(path); err == nil && stored {
+			return nil
 		}
-		playlistID, err := database.CreatePlaylist(name)
-		if err != nil || playlistID == 0 {
-			continue
+		if _, _, err := database.InsertTrack(readTrack(dir, path)); err != nil {
+			log.Printf("scanner: storing %s: %v", path, err)
 		}
-		for _, trackID := range ids {
-			database.AddTrackToPlaylist(playlistID, trackID)
-		}
-		log.Printf("created playlist %q with %d tracks", name, len(ids))
+		return nil
+	})
+}
+
+// readTrack reads the tags, duration and cover of the file at path and
+// works out the auto playlists it belongs to.
+func readTrack(dir, path string) db.NewTrack {
+	base := filepath.Base(path)
+	t := db.NewTrack{Track: models.Track{
+		Title:  strings.TrimSuffix(base, filepath.Ext(base)),
+		Artist: "Unknown Artist",
+		Album:  "Unknown Album",
+		Path:   path,
+	}}
+	// Use taglib for metadata (handles all formats). If it cannot read the
+	// file, keep the filename and look no further for a cover.
+	if tl, err := taglib.Read(path); err == nil {
+		t.Title = cmp.Or(tl.Title(), t.Title)
+		t.Artist = cmp.Or(tl.Artist(), t.Artist)
+		t.Album = cmp.Or(tl.Album(), t.Album)
+		t.Year = tl.Year()
+		tl.Close()
+		t.Art, t.Thumbnail = readCover(path)
 	}
+	t.Duration = getDuration(path)
 
-	// Create Audiobooks playlist
-	if len(audiobookTrackIDs) > 0 {
-		playlistID, err := database.CreatePlaylist("Audiobooks")
-		if err == nil && playlistID > 0 {
-			for _, trackID := range audiobookTrackIDs {
-				database.AddTrackToPlaylist(playlistID, trackID)
-			}
-			log.Printf("created playlist %q with %d tracks", "Audiobooks", len(audiobookTrackIDs))
+	for _, r := range yearPlaylists {
+		if t.Year >= r.from && t.Year <= r.to {
+			t.Playlists = append(t.Playlists, r.name)
 		}
 	}
+	rel, _ := filepath.Rel(dir, path)
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) > 1 && audiobookFolders[parts[0]] {
+		t.Playlists = append(t.Playlists, "Audiobooks")
+	}
+	return t
+}
 
-	return nil
+// readCover returns the cover embedded in the file at path and its
+// thumbnail, or nils if it has none that decodes.
+func readCover(path string) (art, thumb []byte) {
+	// Use dhowden/tag for picture extraction (taglib wrapper doesn't support pictures)
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, nil
+	}
+	defer file.Close()
+	meta, err := tag.ReadFrom(file)
+	if err != nil {
+		return nil, nil
+	}
+	pic := meta.Picture()
+	if pic == nil {
+		return nil, nil
+	}
+	thumb, err = _GenerateThumbnail(pic.Data)
+	if err != nil {
+		return nil, nil
+	}
+	return pic.Data, thumb
 }

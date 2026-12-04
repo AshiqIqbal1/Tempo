@@ -1,11 +1,18 @@
 package api
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
 )
 
-var errPlaylistNotFound = notFound("Playlist not found.")
+var (
+	errPlaylistNotFound = notFound("Playlist not found.")
+	errPlaylistExists   = &apiError{status: http.StatusConflict, code: "conflict", message: "A playlist with this name already exists."}
+)
 
 func (a *Router) listPlaylists(w http.ResponseWriter, r *http.Request) error {
 	playlists, err := a.store.GetPlaylists()
@@ -26,6 +33,9 @@ func (a *Router) createPlaylist(w http.ResponseWriter, r *http.Request) error {
 		return badRequest("The playlist name must not be empty.")
 	}
 	id, err := a.store.CreatePlaylist(body.Name)
+	if errors.Is(err, db.ErrPlaylistExists) {
+		return errPlaylistExists
+	}
 	if err != nil {
 		return internalError(err)
 	}
@@ -83,7 +93,12 @@ func (a *Router) addToPlaylist(w http.ResponseWriter, r *http.Request) error {
 	if !exists {
 		return notFound("Track not found.")
 	}
-	if err := a.store.AddTrackToPlaylist(playlistID, *body.TrackID); err != nil {
+	err = a.store.AddTrackToPlaylist(playlistID, *body.TrackID)
+	if errors.Is(err, sql.ErrNoRows) {
+		// The playlist or track was deleted after the checks above.
+		return notFound("The playlist or the track no longer exists.")
+	}
+	if err != nil {
 		return internalError(err)
 	}
 	w.WriteHeader(http.StatusNoContent)

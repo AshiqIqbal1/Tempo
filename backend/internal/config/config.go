@@ -109,10 +109,6 @@ func checkMusicDir(dir string) error {
 }
 
 func checkDBPath(path string) error {
-	// SQLite URIs and in-memory databases are passed through unchecked.
-	if strings.HasPrefix(path, "file:") || path == ":memory:" {
-		return nil
-	}
 	if info, err := os.Stat(path); err == nil && info.IsDir() {
 		return fmt.Errorf("DB_PATH %q is a directory: point it at a database file such as %s", path, filepath.Join(path, "tempo.db"))
 	}
