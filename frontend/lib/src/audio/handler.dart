@@ -38,6 +38,21 @@ class QueueEntry {
   const QueueEntry(this.index, this.track);
 }
 
+/// The song the player will actually play after [current], given the repeat
+/// [loop] mode. [upcoming] is what follows [current] in play order and
+/// [first] is where the play order starts, which repeat all wraps back to.
+QueueEntry? nextToPlay(
+  LoopMode loop,
+  QueueEntry? current,
+  List<QueueEntry> upcoming,
+  QueueEntry? first,
+) {
+  if (current == null) return null;
+  if (loop == LoopMode.one) return current;
+  if (upcoming.isNotEmpty) return upcoming.first;
+  return loop == LoopMode.all ? first : null;
+}
+
 enum ErrorAction { skip, stop }
 
 const _maxConsecutiveFailures = 3;
@@ -318,6 +333,25 @@ class TempoAudioHandler extends BaseAudioHandler
       for (final i in indices)
         if (i < _tracks.length) QueueEntry(i, _tracks[i]),
     ];
+  }
+
+  /// The song the player will play first, in play order (shuffle aware).
+  QueueEntry? get firstEntry {
+    final order = _player.effectiveIndices;
+    if (order.isEmpty || order.first >= _tracks.length) return null;
+    return QueueEntry(order.first, _tracks[order.first]);
+  }
+
+  /// The song that plays after the current one under repeat [loop].
+  QueueEntry? nextEntry(LoopMode loop) {
+    final index = currentIndex;
+    final track = currentTrack;
+    return nextToPlay(
+      loop,
+      index == null || track == null ? null : QueueEntry(index, track),
+      upcomingEntries,
+      firstEntry,
+    );
   }
 
   void skipToIndex(int index) {

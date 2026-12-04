@@ -22,6 +22,31 @@ final _urls = MediaUrls(Uri.parse('http://tempo.test:8081'));
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  group('nextToPlay', () {
+    final a = QueueEntry(0, trackModel(1));
+    final b = QueueEntry(1, trackModel(2));
+    final c = QueueEntry(2, trackModel(3));
+
+    test('repeat off is the first upcoming song, or nothing', () {
+      expect(nextToPlay(LoopMode.off, a, [b, c], a), b);
+      expect(nextToPlay(LoopMode.off, c, [], a), isNull);
+    });
+    test('repeat one is the current song', () {
+      expect(nextToPlay(LoopMode.one, a, [b, c], a), a);
+      expect(nextToPlay(LoopMode.one, c, [], a), c);
+    });
+    test('repeat all wraps to the start of the play order', () {
+      expect(nextToPlay(LoopMode.all, a, [b, c], a), b);
+      expect(nextToPlay(LoopMode.all, c, [], a), a);
+      expect(nextToPlay(LoopMode.all, a, [], a), a);
+    });
+    test('nothing without a current song', () {
+      for (final m in LoopMode.values) {
+        expect(nextToPlay(m, null, [], null), isNull);
+      }
+    });
+  });
+
   group('upcomingIndices', () {
     test('sequential order when shuffle is off', () {
       expect(upcomingIndices([0, 1, 2, 3], 1), [2, 3]);
