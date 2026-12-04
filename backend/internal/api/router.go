@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/transcode"
 )
 
 // Store is the data access the HTTP layer needs. *db.DB implements it.
@@ -48,6 +49,11 @@ type Options struct {
 	// Context is the server's root context. It is canceled when the server
 	// starts shutting down; background work started by handlers derives from it.
 	Context context.Context
+	// Transcoder serves ?quality= streams. It may be nil, in which case every
+	// stream is the original file. The router closes it as soon as Context is
+	// canceled, so shutdown kills running ffmpeg processes and removes their
+	// temporary files instead of waiting for those streams to drain.
+	Transcoder *transcode.Manager
 }
 
 // Router is the API's http.Handler. It also runs library scans, one at a time,
@@ -60,6 +66,8 @@ type Router struct {
 	scan     ScanFunc
 	baseCtx  context.Context
 	mux      *http.ServeMux
+
+	transcoder *transcode.Manager
 
 	scanMu   sync.Mutex
 	scanning bool
@@ -80,6 +88,8 @@ func NewRouter(opts Options) *Router {
 		scan:     opts.Scan,
 		baseCtx:  opts.Context,
 		mux:      http.NewServeMux(),
+
+		transcoder: opts.Transcoder,
 	}
 	if a.logger == nil {
 		a.logger = slog.Default()
@@ -89,6 +99,13 @@ func NewRouter(opts Options) *Router {
 	}
 	if a.version == "" {
 		a.version = "dev"
+	}
+	if a.transcoder != nil {
+		context.AfterFunc(a.baseCtx, func() {
+			if err := a.transcoder.Close(); err != nil {
+				a.logger.Warn("stopping the transcoder", "error", err)
+			}
+		})
 	}
 
 	a.handle("GET /health", a.health)

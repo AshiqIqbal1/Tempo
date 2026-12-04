@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/AshiqIqbal1/Tempo/backend/internal/config"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/scanner"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/transcode"
 )
 
 // version is reported by GET /health. Release builds set it with
@@ -22,7 +25,9 @@ var version = "dev"
 
 func main() {
 	cfg, err := config.Load(os.Getenv)
-	if err != nil {
+	// Transcodes are cached next to the database unless configured otherwise.
+	tcCfg, tcErr := transcode.ConfigFromEnv(dataDir(cfg.DBPath), os.Getenv)
+	if err := errors.Join(err, tcErr); err != nil {
 		fmt.Fprintf(os.Stderr, "tempo: invalid configuration:\n  - %s\n",
 			strings.ReplaceAll(err.Error(), "\n", "\n  - "))
 		os.Exit(2)
@@ -30,13 +35,13 @@ func main() {
 	logger := newLogger(cfg)
 	slog.SetDefault(logger) // also routes the standard log package through slog
 
-	if err := run(cfg, logger); err != nil {
+	if err := run(cfg, tcCfg, logger); err != nil {
 		logger.Error("server failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(cfg config.Config, logger *slog.Logger) error {
+func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 	// The root context is canceled on SIGINT or SIGTERM. A second signal
 	// kills the process immediately.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -51,13 +56,29 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("open database %q: %w", cfg.DBPath, err)
 	}
 
+	transcoder, err := transcode.New(tcCfg)
+	if err != nil {
+		// Originals stay playable; only quality requests lose transcoding.
+		logger.Warn("transcoding disabled, quality requests will get the original file", "error", err)
+		transcoder = nil
+	}
+	// The router stops the transcoder as soon as ctx is canceled. Closing it
+	// again here waits until ffmpeg has exited and its temporary files are
+	// gone, and also covers an early return.
+	defer func() {
+		if err := transcoder.Close(); err != nil {
+			logger.Warn("stopping the transcoder", "error", err)
+		}
+	}()
+
 	router := api.NewRouter(api.Options{
-		Store:    database,
-		MusicDir: cfg.MusicDir,
-		Version:  version,
-		Logger:   logger,
-		Scan:     func(context.Context) error { return scanner.Scan(cfg.MusicDir, database) },
-		Context:  ctx,
+		Store:      database,
+		MusicDir:   cfg.MusicDir,
+		Version:    version,
+		Logger:     logger,
+		Scan:       func(context.Context) error { return scanner.Scan(cfg.MusicDir, database) },
+		Context:    ctx,
+		Transcoder: transcoder,
 	})
 
 	ln, err := net.Listen("tcp", cfg.Addr())
@@ -73,6 +94,16 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	}
 
 	return api.Serve(ctx, api.NewServer(cfg.Addr(), router, logger), ln, logger, api.ShutdownTimeout)
+}
+
+// dataDir is the folder that holds the database file. DB_PATH may be a plain
+// path or a SQLite "file:" URI; an in-memory database uses the working folder.
+func dataDir(dbPath string) string {
+	p, _, _ := strings.Cut(strings.TrimPrefix(dbPath, "file:"), "?")
+	if p == "" || p == ":memory:" {
+		return "."
+	}
+	return filepath.Dir(p)
 }
 
 func newLogger(cfg config.Config) *slog.Logger {
