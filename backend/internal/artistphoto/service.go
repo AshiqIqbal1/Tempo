@@ -243,6 +243,13 @@ func (s *Service) fresh(rec models.ArtistPhoto, now time.Time) bool {
 
 // Status reports the setting, the run and how many artists have a photo.
 func (s *Service) Status() (Status, error) {
+	// Read the run state before the records. A run that has ended by then has
+	// saved everything, so the counts below are final. Reading it after would
+	// let a run finish in between and report old counts as a finished run.
+	s.mu.Lock()
+	running, lastRunAt, lastError := s.running, s.lastRunAt, s.lastError
+	s.mu.Unlock()
+
 	targets, err := s.store.ArtistPhotoTargets(minTracks)
 	if err != nil {
 		return Status{}, err
@@ -270,9 +277,7 @@ func (s *Service) Status() (Status, error) {
 			st.Pending++
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st.Running, st.LastRunAt, st.LastError = s.running, s.lastRunAt, s.lastError
+	st.Running, st.LastRunAt, st.LastError = running, lastRunAt, lastError
 	return st, nil
 }
 
