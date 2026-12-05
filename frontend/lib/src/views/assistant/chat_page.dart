@@ -9,7 +9,7 @@ import 'package:tempo/src/assistant/chat_state.dart';
 import 'package:tempo/src/assistant/dictation.dart';
 import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/theme/theme.dart';
-import 'package:tempo/src/views/assistant/chat_cards.dart';
+import 'package:tempo/src/views/assistant/chat_messages.dart';
 import 'package:tempo/src/views/assistant/voice_page.dart';
 
 const _examples = [
@@ -218,7 +218,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           itemBuilder: (context, i) {
                             final index = lastIndex - i;
                             final message = chat.messages[index];
-                            return _MessageView(
+                            return ChatMessageView(
                               key: ValueKey(message.id),
                               message: message,
                               isLast: index == lastIndex,
@@ -233,6 +233,12 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                               onDiscard: (draftId) =>
                                   _chat.discardDraft(message.id, draftId),
                               onRetry: () => unawaited(_chat.retry()),
+                              onNone: () => unawaited(_submit('None of these')),
+                              onSearchAll: (query) {},
+                              onSongsLike: (query) =>
+                                  unawaited(_submit('Songs like $query')),
+                              onUseSearch: widget.onUseSearch,
+                              onCommand: (text) => unawaited(_chat.send(text)),
                             );
                           },
                         ),
@@ -520,148 +526,6 @@ class _Notice extends StatelessWidget {
           ),
           ?action,
         ],
-      ),
-    );
-  }
-}
-
-class _MessageView extends StatelessWidget {
-  const _MessageView({
-    super.key,
-    required this.message,
-    required this.isLast,
-    required this.busy,
-    required this.undoableId,
-    required this.onPlay,
-    required this.onUndo,
-    required this.onSave,
-    required this.onDiscard,
-    required this.onRetry,
-  });
-
-  final ChatMessage message;
-  final bool isLast;
-  final bool busy;
-  final String? undoableId;
-  final PlayCards onPlay;
-  final void Function(String actionId) onUndo;
-  final void Function(String draftId) onSave;
-  final void Function(String draftId) onDiscard;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    const t = TempoTokens.type;
-    const sp = TempoTokens.space;
-    final mine = message.role == ChatRole.user;
-    final accent = context.accent.color;
-    final step = message.step;
-    final error = message.error;
-    final working = !mine && !message.finished;
-
-    final bubble = message.text.isEmpty
-        ? null
-        : DecoratedBox(
-            decoration: BoxDecoration(
-              color: mine ? accent.withValues(alpha: 0.24) : c.surface2,
-              borderRadius: TempoTokens.radius.cardAll,
-            ),
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: sp.md, vertical: sp.sm),
-              child: Text(message.text, style: t.body.copyWith(color: c.text)),
-            ),
-          );
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: sp.sm),
-      child: Align(
-        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: mine
-                ? MediaQuery.sizeOf(context).width * 0.8
-                : double.infinity,
-          ),
-          child: Column(
-            crossAxisAlignment: mine
-                ? CrossAxisAlignment.end
-                : CrossAxisAlignment.stretch,
-            children: [
-              if (bubble != null)
-                Align(
-                  alignment: mine
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
-                  child: bubble,
-                ),
-              if (working && (step != null || message.text.isEmpty))
-                Padding(
-                  padding: EdgeInsets.only(top: sp.xxs, left: sp.xs),
-                  child: Row(
-                    key: const Key('assistant-step'),
-                    children: [
-                      SizedBox.square(
-                        dimension: TempoTokens.size.iconSmall,
-                        child: CircularProgressIndicator(
-                          strokeWidth: TempoTokens.size.spinnerStroke,
-                        ),
-                      ),
-                      SizedBox(width: sp.xs),
-                      Flexible(
-                        child: Text(
-                          step ?? 'Thinking',
-                          style: t.bodySmall.copyWith(color: c.textSecondary),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              for (final block in message.cards)
-                CardsBlockView(block: block, onPlay: onPlay),
-              for (final draft in message.drafts)
-                DraftCardTile(
-                  draft: draft,
-                  onSave: () => onSave(draft.draftId),
-                  onDiscard: () => onDiscard(draft.draftId),
-                  onPlay: () => onPlay(draft.tracks, 0),
-                ),
-              ActionNotesView(
-                notes: message.actions,
-                undoableId: undoableId,
-                onUndo: onUndo,
-              ),
-              if (error != null)
-                Padding(
-                  padding: EdgeInsets.only(top: sp.xs),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: c.danger.withValues(alpha: 0.12),
-                      borderRadius: TempoTokens.radius.cardAll,
-                    ),
-                    child: Padding(
-                      padding: EdgeInsets.all(sp.sm),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            error.message,
-                            style: t.bodySmall.copyWith(color: c.text),
-                          ),
-                          if (error.retryable && isLast && !busy)
-                            TextButton(
-                              key: const Key('assistant-retry'),
-                              onPressed: onRetry,
-                              child: const Text('Try again'),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
       ),
     );
   }

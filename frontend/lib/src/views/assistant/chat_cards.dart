@@ -492,3 +492,29 @@ class ActionNotesView extends StatelessWidget {
     );
   }
 }
+
+/// The Now playing card: the song that started, with what was done to the
+/// queue and Undo inside it. [block] holds what started; [notes] are the
+/// reply's action notes, whose latest undoable one shows Undo.
+class NowPlayingCard extends StatelessWidget {
+  const NowPlayingCard({
+    super.key,
+    required this.block,
+    required this.notes,
+    required this.undoableId,
+    required this.onUndo,
+    required this.onPlay,
+  });
+
+  final CardsBlock block;
+  final List<ActionNote> notes;
+  final String? undoableId;
+  final void Function(String actionId) onUndo;
+  final PlayCards onPlay;
+
+  @override
+  Widget build(BuildContext context) {
+    // A stand-in: the card itself is built by the cards task.
+    return CardsBlockView(block: block, onPlay: onPlay);
+  }
+}

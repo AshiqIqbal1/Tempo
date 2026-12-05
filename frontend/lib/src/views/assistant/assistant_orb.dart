@@ -17,6 +17,7 @@ class AssistantOrb extends StatelessWidget {
     this.mood = AssistantOrbMood.idle,
     this.accent,
     this.level = 0,
+    this.still = false,
   });
 
   final double size;
@@ -25,6 +26,9 @@ class AssistantOrb extends StatelessWidget {
   /// The orb's colour. Defaults to the accent of the cover that is playing.
   final Color? accent;
   final double level;
+
+  /// Draw it without moving, such as for an old reply.
+  final bool still;
 
   @override
   Widget build(BuildContext context) {
