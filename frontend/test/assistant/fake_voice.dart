@@ -73,6 +73,32 @@ class FakeSpeechInput implements SpeechInput {
   bool get listening => _onHeard != null && _active;
   bool _active = false;
 
+  /// What the phone's recognizer does with the audio focus: it asks for it
+  /// when a listen starts, keeps it for the whole listen, and gives it back
+  /// when the listen ends, however it ends (the app cancels it, it finishes,
+  /// or it fails). Seen in the log of a Samsung A15 on Android 16.
+  void holdFocusWhileListening(FakeVoiceAudio audio) {
+    _audio = audio;
+  }
+
+  FakeVoiceAudio? _audio;
+  bool _holdingFocus = false;
+
+  void _takeFocus() {
+    final audio = _audio;
+    if (audio == null || _holdingFocus) return;
+    _holdingFocus = true;
+    // The real request arrives a moment after the listen call.
+    Timer.run(audio.takeAudio);
+  }
+
+  void _giveFocusBack() {
+    final audio = _audio;
+    if (audio == null || !_holdingFocus) return;
+    _holdingFocus = false;
+    Timer.run(audio.giveAudioBack);
+  }
+
   @override
   Future<bool> initialize() async {
     initializes++;
@@ -87,6 +113,7 @@ class FakeSpeechInput implements SpeechInput {
   }) async {
     listens++;
     _active = true;
+    _takeFocus();
     _onHeard = onHeard;
     _onEnd = onEnd;
     _onLevel = onLevel;
@@ -96,12 +123,14 @@ class FakeSpeechInput implements SpeechInput {
   Future<void> stop() async {
     stops++;
     _active = false;
+    _giveFocusBack();
   }
 
   @override
   Future<void> cancel() async {
     cancels++;
     _active = false;
+    _giveFocusBack();
   }
 
   // The callbacks are kept after a cancel on purpose: a real recognizer can
@@ -116,11 +145,18 @@ class FakeSpeechInput implements SpeechInput {
   void say(String text, {double confidence = 0.9}) {
     _onHeard?.call(SpeechHeard(text, isFinal: true, confidence: confidence));
     _onEnd?.call(SpeechEnd.finished);
+    _giveFocusBack();
   }
 
-  void heardNothing() => _onEnd?.call(SpeechEnd.nothingHeard);
+  void heardNothing() {
+    _onEnd?.call(SpeechEnd.nothingHeard);
+    _giveFocusBack();
+  }
 
-  void fail() => _onEnd?.call(SpeechEnd.failed);
+  void fail() {
+    _onEnd?.call(SpeechEnd.failed);
+    _giveFocusBack();
+  }
 }
 
 class FakeMic implements MicPermission {
@@ -155,7 +191,7 @@ class FakeMic implements MicPermission {
 class FakeVoiceAudio implements VoiceAudio {
   int begins = 0;
   int ends = 0;
-  final _lost = StreamController<void>.broadcast();
+  final _focus = StreamController<AudioFocusChange>.broadcast();
 
   @override
   Future<void> begin() async => begins++;
@@ -164,7 +200,16 @@ class FakeVoiceAudio implements VoiceAudio {
   Future<void> end() async => ends++;
 
   @override
-  Stream<void> get lost => _lost.stream;
+  Stream<AudioFocusChange> get focus => _focus.stream;
 
-  void takeAudio() => _lost.add(null);
+  /// Something takes the focus and will give it back: a call, or the phone's
+  /// own recognizer.
+  void takeAudio() => _focus.add(AudioFocusChange.lostForNow);
+
+  /// Something takes the focus and keeps it, such as another app that starts
+  /// playing.
+  void takeAudioForGood() => _focus.add(AudioFocusChange.lostForGood);
+
+  /// Whoever took the focus gives it back.
+  void giveAudioBack() => _focus.add(AudioFocusChange.regained);
 }
