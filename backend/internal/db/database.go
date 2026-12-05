@@ -166,7 +166,7 @@ func collect[T any](rows *sql.Rows, scan func(*sql.Rows) (T, error)) ([]T, error
 
 func scanTrack(rows *sql.Rows) (models.Track, error) {
 	var t models.Track
-	err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.Year, &t.Duration)
+	err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.Year, &t.Genre, &t.Duration)
 	return t, err
 }
 
@@ -209,10 +209,10 @@ func (db *DB) InsertTrack(t NewTrack) (id int64, created bool, err error) {
 			return err
 		}
 		if err := tx.QueryRow(`
-			INSERT INTO tracks (title, artist, album, path, year, duration, size, mtime_ns, scanned_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO tracks (title, artist, album, path, year, genre, duration, size, mtime_ns, scanned_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			RETURNING id
-		`, t.Title, t.Artist, t.Album, t.Path, t.Year, t.Duration, t.Size, t.MtimeNs, time.Now().Unix()).Scan(&id); err != nil {
+		`, t.Title, t.Artist, t.Album, t.Path, t.Year, t.Genre, t.Duration, t.Size, t.MtimeNs, time.Now().Unix()).Scan(&id); err != nil {
 			return err
 		}
 		if t.Art != nil {
@@ -243,7 +243,7 @@ func (db *DB) InsertTrack(t NewTrack) (id int64, created bool, err error) {
 
 func (db *DB) GetTracks(limit int, offset int) ([]models.Track, error) {
 	return db.queryTracks(`
-		SELECT id, title, artist, album, path, year, duration
+		SELECT id, title, artist, album, path, year, genre, duration
 		FROM tracks
 		WHERE `+notMissing+`
 		ORDER BY id
@@ -253,7 +253,7 @@ func (db *DB) GetTracks(limit int, offset int) ([]models.Track, error) {
 
 func (db *DB) GetRandomTracks(limit int) ([]models.Track, error) {
 	return db.queryTracks(`
-		SELECT id, title, artist, album, path, year, duration
+		SELECT id, title, artist, album, path, year, genre, duration
 		FROM tracks
 		WHERE `+notMissing+`
 		ORDER BY RANDOM()
@@ -265,7 +265,7 @@ func (db *DB) SearchTracks(query string, limit int) ([]models.Track, error) {
 	q := "%" + escapeLike(query) + "%"
 	prefix := escapeLike(query) + "%"
 	return db.queryTracks(`
-		SELECT id, title, artist, album, path, year, duration
+		SELECT id, title, artist, album, path, year, genre, duration
 		FROM tracks
 		WHERE `+notMissing+` AND (title LIKE ? ESCAPE '\' OR artist LIKE ? ESCAPE '\' OR album LIKE ? ESCAPE '\')
 		ORDER BY
@@ -280,10 +280,10 @@ func (db *DB) SearchTracks(query string, limit int) ([]models.Track, error) {
 func (db *DB) GetTrack(id int64) (*models.Track, error) {
 	var track models.Track
 	err := db.read.QueryRow(`
-		SELECT id, title, artist, album, path, year, duration
+		SELECT id, title, artist, album, path, year, genre, duration
 		FROM tracks
 		WHERE id = ? AND `+notMissing+`
-	`, id).Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.Path, &track.Year, &track.Duration)
+	`, id).Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.Path, &track.Year, &track.Genre, &track.Duration)
 	if err != nil {
 		return nil, err
 	}
@@ -365,7 +365,7 @@ func (db *DB) GetPlaylists(userID int64) ([]models.Playlist, error) {
 
 func (db *DB) GetPlaylistTracks(playlistID int64, limit, offset int) ([]models.Track, error) {
 	return db.queryTracks(`
-		SELECT t.id, t.title, t.artist, t.album, t.path, t.year, t.duration
+		SELECT t.id, t.title, t.artist, t.album, t.path, t.year, t.genre, t.duration
 		FROM tracks t
 		JOIN playlist_tracks pt ON t.id = pt.track_id
 		WHERE pt.playlist_id = ? AND t.`+notMissing+`
@@ -461,14 +461,14 @@ func (db *DB) GetTracksByArtist(artist string) ([]models.Track, error) {
 		tags[i] = name
 	}
 	return db.queryTracks(`
-		SELECT id, title, artist, album, path, year, duration
+		SELECT id, title, artist, album, path, year, genre, duration
 		FROM tracks WHERE `+notMissing+` AND artist IN (?`+strings.Repeat(",?", len(tags)-1)+`) ORDER BY album, title
 	`, tags...)
 }
 
 func (db *DB) GetTracksByAlbum(album, artist string) ([]models.Track, error) {
 	return db.queryTracks(`
-		SELECT id, title, artist, album, path, year, duration
+		SELECT id, title, artist, album, path, year, genre, duration
 		FROM tracks WHERE `+notMissing+` AND album = ? AND artist = ? ORDER BY id
 	`, album, artist)
 }

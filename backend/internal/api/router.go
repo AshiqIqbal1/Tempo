@@ -25,7 +25,8 @@ import (
 // methods return db.ErrUserExists, db.ErrSetupDone, db.ErrLastAdmin and
 // db.ErrInviteInvalid as their comments say, and sql.ErrNoRows for a missing
 // row. GetSession returns sql.ErrNoRows for a token that is unknown, expired
-// or belongs to a disabled user.
+// or belongs to a disabled user. RecordPlay returns sql.ErrNoRows when the
+// track does not exist.
 // The List methods are keyset-paginated: they return up to limit items after
 // the cursor, and db.ErrInvalidCursor for a cursor they did not make.
 type Store interface {
@@ -53,6 +54,7 @@ type Store interface {
 	RemoveTrackFromPlaylist(playlistID, trackID int64) error
 	DeletePlaylist(playlistID int64) error
 	PlaylistAccess(id, userID int64) (system bool, err error)
+	RecordPlay(p db.NewPlay) (int64, error)
 
 	CreateFirstAdmin(username, passwordHash string, now time.Time) (models.User, error)
 	CreateUser(username, passwordHash, role string, now time.Time) (models.User, error)
@@ -218,8 +220,10 @@ func NewRouter(opts Options) *Router {
 	a.handleV1("GET /playlists", a.v1ListPlaylists)
 	a.handleV1("GET /playlists/{id}/tracks", a.v1PlaylistTracks)
 
-	// New in /api/v1 only: the peak waveform of one track.
+	// New in /api/v1 only: the peak waveform of one track, and a play of one
+	// track by the signed-in user.
 	a.handleV1("GET /tracks/{id}/waveform", a.trackWaveform)
+	a.handleV1("POST /history/plays", a.recordPlay)
 
 	// Routes that are the same in both trees.
 	a.publicBoth("GET /health", a.health)

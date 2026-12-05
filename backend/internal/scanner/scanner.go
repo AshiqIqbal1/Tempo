@@ -474,6 +474,7 @@ func (s *scan) newTrack(r result) db.NewTrack {
 			Album:    cmp.Or(r.meta.Album, "Unknown Album"),
 			Path:     r.path,
 			Year:     r.meta.Year,
+			Genre:    r.meta.Genre,
 			Duration: r.meta.Duration,
 		},
 		Art:       r.meta.Art,

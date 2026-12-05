@@ -41,7 +41,7 @@ func (db *DB) ScanIndex(ctx context.Context) (map[string]ScanEntry, error) {
 
 // UpsertTracks stores tracks in one transaction and returns their ids in the
 // same order. A path that is already stored keeps its row and id and takes the
-// new tags, duration, size, mtime and cover, and a track that was missing is
+// new tags (genre included), duration, size, mtime and cover, and a track that was missing is
 // restored. A track whose file has no cover loses the cover it had. A track
 // whose row is new joins the playlists named in Playlists (created if missing).
 // A stored track never rejoins or leaves one, because people add tracks to
@@ -64,18 +64,18 @@ func (db *DB) UpsertTracks(ctx context.Context, tracks []NewTrack, scannedAt tim
 			case err == nil:
 				if _, err := tx.ExecContext(ctx, `
 					UPDATE tracks SET
-						title = ?, artist = ?, album = ?, year = ?, duration = ?,
+						title = ?, artist = ?, album = ?, year = ?, genre = ?, duration = ?,
 						size = ?, mtime_ns = ?, scanned_at = ?, missing_since = NULL
 					WHERE id = ?
-				`, t.Title, t.Artist, t.Album, t.Year, t.Duration, t.Size, t.MtimeNs, scannedAt.Unix(), id); err != nil {
+				`, t.Title, t.Artist, t.Album, t.Year, t.Genre, t.Duration, t.Size, t.MtimeNs, scannedAt.Unix(), id); err != nil {
 					return err
 				}
 			case errors.Is(err, sql.ErrNoRows):
 				if err := tx.QueryRowContext(ctx, `
-					INSERT INTO tracks (title, artist, album, path, year, duration, size, mtime_ns, scanned_at)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+					INSERT INTO tracks (title, artist, album, path, year, genre, duration, size, mtime_ns, scanned_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 					RETURNING id
-				`, t.Title, t.Artist, t.Album, t.Path, t.Year, t.Duration, t.Size, t.MtimeNs, scannedAt.Unix()).Scan(&id); err != nil {
+				`, t.Title, t.Artist, t.Album, t.Path, t.Year, t.Genre, t.Duration, t.Size, t.MtimeNs, scannedAt.Unix()).Scan(&id); err != nil {
 					return err
 				}
 			default:

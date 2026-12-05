@@ -10,6 +10,7 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"sort"
 	"testing"
 )
 
@@ -17,6 +18,11 @@ import (
 // about one second.
 type MP3 struct {
 	Title, Artist, Album, Year string
+	// Genre is written as a TCON frame; empty writes none.
+	Genre string
+	// UserText holds user-defined text frames (TXXX) by description, such as
+	// "REPLAYGAIN_TRACK_GAIN": "-6.50 dB".
+	UserText map[string]string
 	// Frames is the number of MPEG frames of audio, about 26 ms each. Zero
 	// means 40 (about 1 s).
 	Frames int
@@ -49,10 +55,19 @@ func (m MP3) Bytes() []byte {
 		frames.Write([]byte{0, 0})
 		frames.Write(body)
 	}
-	for _, f := range [][2]string{{"TIT2", m.Title}, {"TPE1", m.Artist}, {"TALB", m.Album}, {"TYER", m.Year}} {
+	for _, f := range [][2]string{{"TIT2", m.Title}, {"TPE1", m.Artist}, {"TALB", m.Album}, {"TYER", m.Year}, {"TCON", m.Genre}} {
 		if f[1] != "" {
 			writeFrame(f[0], append([]byte{0}, f[1]...)) // ISO-8859-1 text
 		}
+	}
+	descs := make([]string, 0, len(m.UserText))
+	for desc := range m.UserText {
+		descs = append(descs, desc)
+	}
+	sort.Strings(descs)
+	for _, desc := range descs {
+		// Latin-1, description, NUL, value.
+		writeFrame("TXXX", append(append([]byte{0}, desc...), append([]byte{0}, m.UserText[desc]...)...))
 	}
 	if m.Cover != nil {
 		// Latin-1, MIME type, front cover, empty description, JPEG data.
