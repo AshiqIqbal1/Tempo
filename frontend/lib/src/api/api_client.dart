@@ -39,6 +39,10 @@ class ApiClient {
   static const connectTimeout = Duration(seconds: 10);
   static const defaultRequestTimeout = Duration(seconds: 30);
 
+  /// How long an open stream may stay silent. The server's own limit for a
+  /// reply is three minutes, so this only catches a connection that died.
+  static const defaultStreamIdleTimeout = Duration(seconds: 60);
+
   final http.Client _http;
   final Uri baseUrl;
 
@@ -96,13 +100,84 @@ class ApiClient {
     await _send('DELETE', resolve(path));
   }
 
+  /// POSTs [body] as JSON and returns the answer as a stream of bytes, for a
+  /// reply that arrives in pieces (server-sent events).
+  ///
+  /// [requestTimeout] limits the wait for the server to start answering. After
+  /// that the stream may run as long as it likes, but if nothing arrives for
+  /// [idleTimeout] it fails with [ApiTimeoutException]. A non-2xx answer is
+  /// thrown, with the server's code and `Retry-After`, before any stream
+  /// exists. [ApiStream.cancel] drops the connection, so the server stops work
+  /// for a reply nobody is waiting for.
+  Future<ApiStream> postStream(
+    String path,
+    Object body, {
+    Duration idleTimeout = defaultStreamIdleTimeout,
+  }) async {
+    final url = resolve(path);
+    final abort = Completer<void>();
+    final token = tokenReader?.call();
+    final request = _request(
+      'POST',
+      url,
+      abort,
+      token,
+      body: body,
+      accept: 'text/event-stream',
+    );
+    final http.StreamedResponse response;
+    try {
+      response = await _guard(url, abort, () => _http.send(request));
+    } on Object {
+      if (!abort.isCompleted) abort.complete();
+      rethrow;
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final http.Response failed;
+      try {
+        failed = await _guard(
+          url,
+          abort,
+          () => http.Response.fromStream(response),
+        );
+      } on Object {
+        if (!abort.isCompleted) abort.complete();
+        rethrow;
+      }
+      throw _statusError(url, token, failed);
+    }
+    return ApiStream._(response.stream, url, idleTimeout, () {
+      if (!abort.isCompleted) abort.complete();
+    });
+  }
+
   Future<http.Response> _send(String method, Uri url, {Object? body}) async {
     final abort = Completer<void>();
     final token = tokenReader?.call();
+    final request = _request(method, url, abort, token, body: body);
+    final response = await _guard(
+      url,
+      abort,
+      () => _http.send(request).then(http.Response.fromStream),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw _statusError(url, token, response);
+    }
+    return response;
+  }
+
+  http.AbortableRequest _request(
+    String method,
+    Uri url,
+    Completer<void> abort,
+    String? token, {
+    Object? body,
+    String accept = 'application/json',
+  }) {
     final request =
         http.AbortableRequest(method, url, abortTrigger: abort.future)
           ..followRedirects = followRedirects
-          ..headers['accept'] = 'application/json';
+          ..headers['accept'] = accept;
     if (token != null && token.isNotEmpty) {
       request.headers['authorization'] = 'Bearer $token';
     }
@@ -111,15 +186,20 @@ class ApiClient {
         ..headers['content-type'] = 'application/json; charset=utf-8'
         ..body = jsonEncode(body);
     }
+    return request;
+  }
 
-    final http.Response response;
+  /// Runs [run] under [requestTimeout] and turns the ways a call can fail
+  /// into [ApiException]s. A call that timed out is aborted.
+  Future<T> _guard<T>(
+    Uri url,
+    Completer<void> abort,
+    Future<T> Function() run,
+  ) async {
     try {
-      response = await _http
-          .send(request)
-          .then(http.Response.fromStream)
-          .timeout(requestTimeout);
+      return await run().timeout(requestTimeout);
     } on TimeoutException {
-      abort.complete();
+      if (!abort.isCompleted) abort.complete();
       throw ApiTimeoutException(url);
     } on http.ClientException catch (e) {
       throw NetworkException(url, e);
@@ -130,19 +210,27 @@ class ApiClient {
     } on HttpException catch (e) {
       throw NetworkException(url, e);
     }
+  }
 
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      if (token != null && _isSessionExpired(response)) {
-        onSessionExpired?.call();
-        throw const SessionExpiredException();
-      }
-      throw HttpStatusException(
-        response.statusCode,
-        _serverMessage(response),
-        _redirectLocation(url, response),
-      );
+  /// The exception for a non-2xx [response].
+  ApiException _statusError(Uri url, String? token, http.Response response) {
+    if (token != null && _isSessionExpired(response)) {
+      onSessionExpired?.call();
+      return const SessionExpiredException();
     }
-    return response;
+    final envelope = _envelope(response);
+    return HttpStatusException(
+      response.statusCode,
+      envelope.message,
+      _redirectLocation(url, response),
+      envelope.code,
+      _retryAfter(response),
+    );
+  }
+
+  static Duration? _retryAfter(http.Response response) {
+    final seconds = int.tryParse(response.headers['retry-after'] ?? '');
+    return seconds == null || seconds < 0 ? null : Duration(seconds: seconds);
   }
 
   static Uri? _redirectLocation(Uri url, http.Response response) {
@@ -174,18 +262,93 @@ class ApiClient {
     return false;
   }
 
-  /// The message from a `{"error": {"message": "..."}}` envelope, if any.
-  String? _serverMessage(http.Response response) {
+  /// The code and message of a `{"error": {"code": "...", "message": "..."}}`
+  /// envelope, each null when the body does not carry it.
+  ({String? code, String? message}) _envelope(http.Response response) {
     try {
       final body = jsonDecode(utf8.decode(response.bodyBytes));
-      if (body case {
-        'error': {'message': final String message},
-      } when message.trim().isNotEmpty) {
-        return message;
+      if (body case {'error': final Map<String, dynamic> error}) {
+        final message = error['message'];
+        final code = error['code'];
+        return (
+          code: code is String && code.isNotEmpty ? code : null,
+          message: message is String && message.trim().isNotEmpty
+              ? message
+              : null,
+        );
       }
     } on FormatException {
       // Plain-text error bodies carry no user-facing message.
     }
-    return null;
+    return (code: null, message: null);
+  }
+}
+
+/// The body of a streamed answer, and the way to stop it.
+class ApiStream {
+  ApiStream._(
+    Stream<List<int>> source,
+    this._url,
+    this._idleTimeout,
+    this._onCancel,
+  ) {
+    _out = StreamController<List<int>>(
+      onCancel: () {
+        _idle?.cancel();
+        _onCancel();
+        return _sub.cancel();
+      },
+    );
+    _sub = source.listen(
+      (chunk) {
+        _arm();
+        _out.add(chunk);
+      },
+      onError: (Object error, StackTrace stack) {
+        _idle?.cancel();
+        _out.addError(
+          error is http.ClientException ||
+                  error is SocketException ||
+                  error is TlsException ||
+                  error is HttpException
+              ? NetworkException(_url, error)
+              : error,
+          stack,
+        );
+      },
+      onDone: () {
+        _idle?.cancel();
+        if (!_out.isClosed) _out.close();
+      },
+    );
+    _arm();
+  }
+
+  final void Function() _onCancel;
+  final Duration _idleTimeout;
+  final Uri _url;
+  late final StreamController<List<int>> _out;
+  late final StreamSubscription<List<int>> _sub;
+  Timer? _idle;
+
+  /// The bytes of the answer, ending when the server ends it or [cancel] runs.
+  Stream<List<int>> get bytes => _out.stream;
+
+  void _arm() {
+    _idle?.cancel();
+    _idle = Timer(_idleTimeout, () {
+      if (_out.isClosed) return;
+      _out.addError(ApiTimeoutException(_url));
+      _onCancel();
+      unawaited(_sub.cancel());
+      unawaited(_out.close());
+    });
+  }
+
+  /// Drops the connection and closes [bytes]. Safe to call more than once.
+  void cancel() {
+    _idle?.cancel();
+    _onCancel();
+    if (!_out.isClosed) unawaited(_out.close());
   }
 }

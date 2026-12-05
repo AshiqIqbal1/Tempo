@@ -35,6 +35,34 @@ List<int> upcomingIndices(List<int> effectiveIndices, int? currentIndex) {
   return effectiveIndices.sublist(pos + 1);
 }
 
+/// The shuffle order of the queue. It differs from the default in one way:
+/// tracks inserted as "play next" go right after the current track in the
+/// play order, where the default scatters new tracks at random.
+class _QueueShuffleOrder extends DefaultShuffleOrder {
+  int? _after;
+
+  /// The next [insert] puts its tracks after the track at queue position
+  /// [current] in the play order.
+  void placeNextAfter(int current) => _after = current;
+
+  @override
+  void insert(int index, int count) {
+    final after = _after;
+    _after = null;
+    if (after == null) {
+      super.insert(index, count);
+      return;
+    }
+    for (var i = 0; i < indices.length; i++) {
+      if (indices[i] >= index) indices[i] += count;
+    }
+    final at = indices.indexOf(after);
+    indices.insertAll(at < 0 ? indices.length : at + 1, [
+      for (var i = 0; i < count; i++) index + i,
+    ]);
+  }
+}
+
 class QueueEntry {
   final int index;
   final TrackModel track;
@@ -93,6 +121,7 @@ class TempoAudioHandler extends BaseAudioHandler
   AudioPlayer get player => _player;
 
   final List<TrackModel> _tracks = [];
+  _QueueShuffleOrder _shuffleOrder = _QueueShuffleOrder();
   List<TrackModel> get tracks => List.unmodifiable(_tracks);
 
   bool get hasQueue => _tracks.isNotEmpty;
@@ -252,10 +281,12 @@ class TempoAudioHandler extends BaseAudioHandler
 
     final sources = tracks.map(_sourceFor).toList();
     try {
+      _shuffleOrder = _QueueShuffleOrder();
       await _player.setAudioSources(
         sources,
         initialIndex: start,
         preload: false,
+        shuffleOrder: _shuffleOrder,
       );
     } on PlayerInterruptedException {
       return;
@@ -325,6 +356,43 @@ class TempoAudioHandler extends BaseAudioHandler
     _tracks.addAll(newTracks);
     _player.addAudioSources(newTracks.map(_sourceFor).toList());
   }
+
+  /// Puts [newTracks] right after the track that is playing, in the order they
+  /// will actually play (shuffle aware). With nothing queued it starts them.
+  Future<void> insertNext(List<TrackModel> newTracks) async {
+    if (newTracks.isEmpty) return;
+    final current = _player.currentIndex;
+    if (_tracks.isEmpty || current == null) {
+      await loadQueue(newTracks, 0);
+      return;
+    }
+    final at = (current + 1).clamp(0, _tracks.length);
+    _tracks.insertAll(at, newTracks);
+    _shuffleOrder.placeNextAfter(current);
+    await _player.insertAudioSources(at, newTracks.map(_sourceFor).toList());
+  }
+
+  /// Stops and empties the queue.
+  Future<void> clearQueue() => _clearQueue();
+
+  bool get shuffleEnabled => _player.shuffleModeEnabled;
+
+  /// Turns shuffle on or off. Turning it on mixes the queue again, with the
+  /// track that is playing first.
+  Future<void> setShuffleEnabled(bool on) async {
+    await _player.setShuffleModeEnabled(on);
+    if (on) await _player.shuffle();
+  }
+
+  LoopMode get loopMode => _player.loopMode;
+
+  Future<void> setLoopMode(LoopMode mode) => _player.setLoopMode(mode);
+
+  /// The player's own volume, 0 to 1, on top of the phone's.
+  double get volumeLevel => _player.volume;
+
+  Future<void> setVolumeLevel(double volume) =>
+      _player.setVolume(volume.clamp(0.0, 1.0));
 
   void toggleShuffle() {
     _player.setShuffleModeEnabled(!_player.shuffleModeEnabled);

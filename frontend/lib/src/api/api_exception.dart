@@ -31,6 +31,8 @@ final class HttpStatusException extends ApiException {
     this.statusCode, [
     String? serverMessage,
     this.location,
+    this.code,
+    this.retryAfter,
   ]) : super(
          serverMessage ?? 'The server returned an error (HTTP $statusCode)',
        );
@@ -39,6 +41,12 @@ final class HttpStatusException extends ApiException {
 
   /// Where a redirect (3xx) answer points, resolved against the request URL.
   final Uri? location;
+
+  /// The `code` of the server's error envelope, such as `quota_exhausted`.
+  final String? code;
+
+  /// How long the server asked the client to wait (`Retry-After`), if it did.
+  final Duration? retryAfter;
 }
 
 /// The server no longer accepts the session token (it expired, was signed
