@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tempo/src/api/api_exception.dart';
 import 'package:tempo/src/assistant/events.dart';
+import 'package:tempo/src/assistant/voice_command.dart';
 import 'package:tempo/src/assistant/voice_ports.dart';
 import 'package:tempo/src/views/assistant/chat_page.dart';
 
@@ -311,6 +312,100 @@ void main() {
       await _sendText(tester, 'next');
       await _sendText(tester, 'next again');
       expect(find.byKey(const Key('assistant-undo')), findsOneWidget);
+    });
+  });
+
+  group('a command the server reads', () {
+    testWidgets(
+      'shows what was heard and what was picked, and Undo takes it back',
+      (tester) async {
+        ui.player.startWith([card(50).toTrack()]);
+        ui.backend.resolver = (_) => songResolution();
+        await open(tester);
+        await _sendText(tester, 'play munbe vaa');
+
+        expect(ui.backend.requests, isEmpty, reason: 'no assistant');
+        expect(find.text('play munbe vaa'), findsOneWidget);
+        expect(find.text('Playing Munbe Vaa by A. R. Rahman.'), findsOneWidget);
+        expect(find.text('Playing Munbe Vaa'), findsOneWidget);
+        expect(ui.player.queue.map((t) => t.id), [7]);
+
+        await tester.tap(find.byKey(const Key('assistant-undo')));
+        await settleUi(tester);
+        expect(ui.player.queue.map((t) => t.id), [50]);
+        expect(find.text('Undone'), findsOneWidget);
+        expect(find.byKey(const Key('assistant-undo')), findsNothing);
+      },
+    );
+
+    testWidgets('a guess says so', (tester) async {
+      ui.backend.resolver = (_) =>
+          songResolution(confident: false, confidence: 72);
+      await open(tester);
+      await _sendText(tester, 'play moonbay vaa');
+
+      expect(
+        find.text('I think you meant Munbe Vaa by A. R. Rahman. Playing it.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('assistant-undo')), findsOneWidget);
+    });
+
+    testWidgets('a like is Undone from the same button', (tester) async {
+      ui.player.startWith([card(5, title: 'Munbe Vaa').toTrack()]);
+      ui.backend.resolver = (_) => const VoiceResolution(
+        action: VoiceAction.like,
+        confident: true,
+        confidence: 100,
+        name: 'Liked Songs',
+        playlistId: 4,
+      );
+      await open(tester);
+      await _sendText(tester, 'like this');
+
+      expect(find.text('Added Munbe Vaa to Liked Songs.'), findsOneWidget);
+      expect(ui.playlistLog, ['POST /playlists/4/tracks']);
+      await tester.tap(find.byKey(const Key('assistant-undo')));
+      await settleUi(tester);
+      expect(ui.playlistLog.last, 'DELETE /playlists/4/tracks/5');
+      expect(find.text('Undone'), findsOneWidget);
+    });
+
+    testWidgets('what is not a command still goes to the assistant', (
+      tester,
+    ) async {
+      ui.backend.script = (_) => _reply('Something calm, then.');
+      await open(tester);
+      await _sendText(tester, 'something to relax to');
+
+      expect(ui.backend.resolved, ['something to relax to']);
+      expect(ui.backend.requests.single.message, 'something to relax to');
+      expect(find.text('Something calm, then.'), findsOneWidget);
+    });
+  });
+
+  group('a slow assistant', () {
+    testWidgets('is dropped after ten seconds, with a message and Try again', (
+      tester,
+    ) async {
+      await open(tester);
+      await _type(tester, 'something to relax to');
+      await tester.tap(find.byKey(_send));
+      await tester.pump(const Duration(seconds: 9));
+      expect(find.byKey(const Key('assistant-step')), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 2));
+      await settleUi(tester);
+
+      expect(
+        find.text(
+          'The assistant is taking too long. Try again, or ask for a song by name.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('assistant-step')), findsNothing);
+      expect(find.byKey(const Key('assistant-retry')), findsOneWidget);
+      expect(ui.backend.last.canceled, isTrue);
     });
   });
 

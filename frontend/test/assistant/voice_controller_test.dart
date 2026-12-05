@@ -9,6 +9,7 @@ import 'package:tempo/src/assistant/orb_machine.dart';
 import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/assistant/speech.dart';
 import 'package:tempo/src/assistant/storage.dart';
+import 'package:tempo/src/assistant/voice_command.dart';
 import 'package:tempo/src/assistant/voice_controller.dart';
 import 'package:tempo/src/assistant/voice_ports.dart';
 
@@ -21,9 +22,11 @@ class _Rig {
   _Rig({
     MicStatus mic = MicStatus.granted,
     AssistantSettings? settings,
+    AssistantTimings assistantTimings = const AssistantTimings(),
     VoiceTimings timings = const VoiceTimings(
       silence: Duration(milliseconds: 80),
       afterMusic: Duration(milliseconds: 40),
+      afterCommand: Duration(milliseconds: 400),
       // No window: a loss of the audio is another app's, as in a test that
       // plays the focus by hand.
       recognizerGrab: Duration.zero,
@@ -44,6 +47,7 @@ class _Rig {
         micPermissionProvider.overrideWithValue(micPort),
         voiceAudioProvider.overrideWithValue(audio),
         voiceTimingsProvider.overrideWithValue(timings),
+        assistantTimingsProvider.overrideWithValue(assistantTimings),
       ],
     );
     container.listen(chatControllerProvider, (_, _) {});
@@ -829,6 +833,203 @@ void main() {
       await rig.settle();
       expect(rig.input.listens, listens);
       expect(rig.backend.requests, isEmpty);
+    });
+  });
+
+  group('a command the server reads', () {
+    test('the choice is said first, then the music starts', () async {
+      rig.client.autoFinish = false;
+      rig.backend.resolver = (_) => songResolution();
+      await rig.open();
+      rig.input.say('play munbe vaa');
+      await rig.settle();
+
+      expect(rig.backend.requests, isEmpty, reason: 'no assistant');
+      expect(rig.client.spoken, ['Playing Munbe Vaa by A. R. Rahman.']);
+      expect(rig.player.queue, isEmpty, reason: 'still being said');
+      expect(rig.state.reply, 'Playing Munbe Vaa by A. R. Rahman.');
+      expect(rig.state.heard, 'play munbe vaa');
+
+      rig.client.finish();
+      await rig.settle();
+      expect(rig.player.queue.map((t) => t.id), [7]);
+      expect(rig.player.playing, isTrue);
+    });
+
+    test('a guess is said as a guess', () async {
+      rig.backend.resolver = (_) =>
+          songResolution(confident: false, confidence: 72);
+      await rig.open();
+      rig.input.say('play moonbay vaa');
+      await rig.settle();
+
+      expect(rig.client.spoken, [
+        'I think you meant Munbe Vaa by A. R. Rahman. Playing it.',
+      ]);
+      expect(rig.player.queue.map((t) => t.id), [7]);
+    });
+
+    test('with spoken replies off it is shown and not said', () async {
+      final r = _Rig(settings: const AssistantSettings(spokenReplies: false));
+      addTearDown(r.dispose);
+      r.backend.resolver = (_) => songResolution();
+      await r.open();
+      r.input.say('play munbe vaa');
+      await r.settle();
+
+      expect(r.client.spoken, isEmpty);
+      expect(r.state.reply, 'Playing Munbe Vaa by A. R. Rahman.');
+      expect(r.player.queue.map((t) => t.id), [7]);
+    });
+
+    test('voice mode stays long enough to tap Undo, then closes', () async {
+      rig.backend.resolver = (_) => songResolution();
+      await rig.open();
+      rig.input.say('play munbe vaa');
+      await rig.settle();
+
+      expect(rig.state.undoId, 'voice-1');
+      expect(rig.state.closing, isFalse, reason: 'afterCommand has not passed');
+      expect(rig.input.listening, isFalse, reason: 'the mic stays shut');
+
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      expect(rig.state.closing, isTrue);
+    });
+
+    test('Undo puts the music back, and it listens again', () async {
+      rig.player.startWith([trackModel(1), trackModel(2)], at: 1);
+      rig.backend.resolver = (_) => songResolution();
+      await rig.open();
+      expect(rig.player.playing, isFalse, reason: 'paused to listen');
+      rig.input.say('play munbe vaa');
+      await rig.settle();
+      expect(rig.player.queue.map((t) => t.id), [7]);
+      final listens = rig.input.listens;
+
+      await rig.voice.undo();
+      await rig.settle();
+
+      expect(rig.player.queue.map((t) => t.id), [1, 2]);
+      expect(rig.player.index, 1);
+      expect(rig.state.undoId, isNull);
+      expect(rig.state.closing, isFalse);
+      expect(rig.state.reply, 'Undone.');
+      expect(rig.phase, OrbPhase.listening);
+      expect(rig.input.listens, listens + 1);
+
+      // The music that was there comes back when voice mode closes.
+      await rig.voice.leave();
+      expect(rig.player.playing, isTrue);
+    });
+
+    test('a command that does not start music keeps listening', () async {
+      rig.player.startWith([trackModel(1), trackModel(2)]);
+      rig.backend.resolver = (_) => const VoiceResolution(
+        action: VoiceAction.clearQueue,
+        confident: true,
+        confidence: 100,
+      );
+      await rig.open();
+      rig.input.say('clear the queue');
+      await rig.settle();
+
+      expect(rig.client.spoken, ['Cleared the queue.']);
+      expect(rig.player.queue, isEmpty);
+      expect(rig.phase, OrbPhase.listening);
+      expect(rig.state.closing, isFalse);
+      expect(rig.state.undoId, 'voice-1');
+
+      await rig.voice.undo();
+      await rig.settle();
+      expect(rig.player.queue.map((t) => t.id), [1, 2]);
+    });
+
+    test('an answer is said once and has no Undo', () async {
+      rig.player.startWith([
+        trackModel(1, title: 'Munbe Vaa', artist: 'Rahman'),
+      ]);
+      rig.backend.resolver = (_) => const VoiceResolution(
+        action: VoiceAction.whatIsPlaying,
+        confident: true,
+        confidence: 100,
+      );
+      await rig.open();
+      rig.input.say("what's playing");
+      await rig.settle();
+
+      expect(rig.client.spoken, ['Paused on Munbe Vaa by Rahman.']);
+      expect(rig.state.undoId, isNull);
+      expect(rig.phase, OrbPhase.listening);
+    });
+
+    test(
+      'a tap while the choice is being said stops it before it plays',
+      () async {
+        rig.client.autoFinish = false;
+        rig.backend.resolver = (_) => songResolution();
+        await rig.open();
+        rig.input.say('play munbe vaa');
+        await rig.settle();
+        expect(rig.client.speaking, isTrue);
+
+        await rig.voice.onOrbTap();
+        await rig.settle();
+
+        expect(rig.player.queue, isEmpty);
+        expect(rig.state.undoId, isNull);
+        expect(rig.phase, OrbPhase.listening);
+      },
+    );
+
+    test('a new sentence clears the Undo of the last', () async {
+      rig.player.startWith([trackModel(1), trackModel(2)]);
+      rig.backend.resolver = (_) => const VoiceResolution(
+        action: VoiceAction.clearQueue,
+        confident: true,
+        confidence: 100,
+      );
+      await rig.open();
+      rig.input.say('clear the queue');
+      await rig.settle();
+      expect(rig.state.undoId, isNotNull);
+
+      rig.backend.resolver = (_) => null;
+      rig.backend.script = (_) => _reply('Ok.');
+      rig.input.say('tell me something');
+      await rig.settle();
+      expect(rig.state.undoId, isNull);
+    });
+
+    test('what is not a command goes to the assistant', () async {
+      rig.backend.script = (_) => _reply('Here is something calm.');
+      await rig.open();
+      rig.input.say('something to relax to');
+      await rig.settle();
+
+      expect(rig.backend.resolved, ['something to relax to']);
+      expect(rig.backend.requests.single.message, 'something to relax to');
+      expect(rig.client.spoken, ['Here is something calm.']);
+    });
+  });
+
+  group('a slow assistant', () {
+    test('is told to the person, out loud', () async {
+      final r = _Rig(
+        assistantTimings: const AssistantTimings(
+          firstReply: Duration(milliseconds: 40),
+        ),
+      );
+      addTearDown(r.dispose);
+      await r.open();
+      r.input.say('something to relax to');
+      await r.settle(5);
+
+      const message =
+          'The assistant is taking too long. Try again, or ask for a song by name.';
+      expect(r.client.spoken, [message]);
+      expect(r.state.reply, message);
+      expect(r.phase, OrbPhase.paused);
+      expect(r.state.orb.reason, PauseReason.error);
     });
   });
 }

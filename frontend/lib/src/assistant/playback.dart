@@ -54,6 +54,9 @@ abstract class PlaybackPort {
   Future<void> next();
   Future<void> previous();
   Future<void> stop();
+
+  /// Stops and empties the queue.
+  Future<void> clearQueue();
   Future<void> seek(Duration position);
 
   /// 0 to 1.

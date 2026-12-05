@@ -35,6 +35,7 @@ class VoiceTimings {
   const VoiceTimings({
     this.silence = const Duration(seconds: 8),
     this.afterMusic = const Duration(milliseconds: 1500),
+    this.afterCommand = const Duration(seconds: 4),
     this.recognizerGrab = const Duration(milliseconds: 1500),
     this.focusReturn = const Duration(milliseconds: 1500),
   });
@@ -45,6 +46,10 @@ class VoiceTimings {
   /// How long voice mode stays after it said it started music, before it
   /// closes.
   final Duration afterMusic;
+
+  /// How long voice mode stays after a command started music, before it
+  /// closes. It is longer, so that the choice can be read and Undo tapped.
+  final Duration afterCommand;
 
   /// How long after a listen starts a loss of the audio is taken to be the
   /// phone's recognizer asking for it. The recognizer asked 40 to 125 ms after
@@ -72,6 +77,7 @@ class VoiceState {
     this.reply = '',
     this.pending,
     this.notice,
+    this.undoId,
     this.level = 0,
     this.closing = false,
     this.canOpenSettings = false,
@@ -91,6 +97,9 @@ class VoiceState {
   /// A line under the orb: "Music paused while listening".
   final String? notice;
 
+  /// The command that Undo takes back, while it can be.
+  final String? undoId;
+
   /// The microphone level, 0 to 1.
   final double level;
 
@@ -108,6 +117,8 @@ class VoiceState {
     bool clearPending = false,
     String? notice,
     bool clearNotice = false,
+    String? undoId,
+    bool clearUndo = false,
     double? level,
     bool? closing,
     bool? canOpenSettings,
@@ -117,6 +128,7 @@ class VoiceState {
     reply: reply ?? this.reply,
     pending: clearPending ? null : pending ?? this.pending,
     notice: clearNotice ? null : notice ?? this.notice,
+    undoId: clearUndo ? null : undoId ?? this.undoId,
     level: level ?? this.level,
     closing: closing ?? this.closing,
     canOpenSettings: canOpenSettings ?? this.canOpenSettings,
@@ -364,6 +376,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
         reply: '',
         clearPending: true,
         clearNotice: true,
+        clearUndo: true,
       ),
     );
     final speak = ref.read(assistantSettingsProvider).spokenReplies;
@@ -373,9 +386,21 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
       sentences.forEach(_queue.add);
     }
 
+    // What a command said before it started, so it is not said twice.
+    String? announced;
     final result = await _chat.send(
       text,
       voice: true,
+      onAnnounce: (line) async {
+        if (turn != _turnId) return false;
+        announced = line;
+        _set(state.copyWith(reply: line));
+        say([line]);
+        // The choice is said before the music starts. A tap or a loss of the
+        // audio while it is said means the person does not want it.
+        await _queue.drained;
+        return turn == _turnId;
+      },
       onDelta: (delta) {
         if (turn != _turnId) return;
         _set(state.copyWith(reply: state.reply + delta));
@@ -385,15 +410,27 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     );
     if (turn != _turnId) return;
     say(splitter.flush());
+    final command = result.end == TurnEnd.command;
+    if (command && result.reply.isNotEmpty && result.reply != announced) {
+      // An answer or a failure of a command, which had nothing to announce
+      // before it was done.
+      _set(state.copyWith(reply: result.reply));
+      say([result.reply]);
+    }
     await _queue.drained;
     if (turn != _turnId) return;
 
     if (result.end == TurnEnd.failed) {
-      _set(
-        state.copyWith(reply: result.error?.message ?? 'Something went wrong'),
-      );
+      final message = result.error?.message ?? 'Something went wrong';
+      _set(state.copyWith(reply: message));
+      // An assistant that is too slow is told to the person, not left in
+      // silence.
+      if (result.error?.code == 'assistant_slow') say([message]);
       _orb(OrbEvent.failed);
       return;
+    }
+    if (command && result.undoId != null) {
+      _set(state.copyWith(undoId: result.undoId));
     }
     if (result.startedPlayback) {
       _assistantStartedPlayback = true;
@@ -401,9 +438,12 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
       // would hear the song.
       _orb(OrbEvent.replyFinished);
       _orb(OrbEvent.silenceTimeout);
-      _closing = Timer(_timings.afterMusic, () {
-        if (turn == _turnId) _set(state.copyWith(closing: true));
-      });
+      _closing = Timer(
+        command ? _timings.afterCommand : _timings.afterMusic,
+        () {
+          if (turn == _turnId) _set(state.copyWith(closing: true));
+        },
+      );
       return;
     }
     _orb(OrbEvent.replyFinished);
@@ -463,6 +503,21 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   }
 
   Future<void> openMicSettings() => _mic.openSettings();
+
+  /// Takes back the command that was just done. The music that was playing
+  /// before comes back when voice mode closes, and it listens again.
+  Future<void> undo() async {
+    final id = state.undoId;
+    if (id == null || _left) return;
+    _closing?.cancel();
+    _set(state.copyWith(clearUndo: true));
+    await _chat.undo(id);
+    if (_left || _disposed) return;
+    _assistantStartedPlayback = false;
+    _set(state.copyWith(reply: 'Undone.'));
+    // Music had closed the mic. Without music it is already listening.
+    if (state.orb.phase == OrbPhase.paused) _wake();
+  }
 
   /// The person confirms the line that was heard, as it is now (they may have
   /// edited it).

@@ -3,6 +3,7 @@ import 'package:tempo/src/api/api_exception.dart';
 import 'package:tempo/src/assistant/events.dart';
 import 'package:tempo/src/assistant/request.dart';
 import 'package:tempo/src/assistant/status.dart';
+import 'package:tempo/src/assistant/voice_command.dart';
 
 /// An open chat answer: its events, and the way to stop it.
 class ChatCall {
@@ -24,6 +25,12 @@ abstract class AssistantBackend {
   /// Sends [request] and opens the answer. A refusal before the stream opens
   /// (the daily limit, a bad request) is thrown.
   Future<ChatCall> chat(ChatRequest request);
+
+  /// Asks the server whether [text] is a command it can read without the
+  /// model ("play munbe vaa", "add this to gym"). Null means it is not, and the
+  /// text is for the assistant. It never uses the model, so it is quick and has
+  /// no daily limit.
+  Future<VoiceResolution?> resolveVoice(String text);
 }
 
 /// [AssistantBackend] over the session's [ApiClient].
@@ -57,4 +64,10 @@ class AssistantApi implements AssistantBackend {
     final stream = await _api.postStream('$_base/chat', request.toJson());
     return ChatCall(assistantEvents(stream.bytes), stream.cancel);
   }
+
+  @override
+  Future<VoiceResolution?> resolveVoice(String text) async =>
+      VoiceResolution.tryParse(
+        await _api.postJson('/api/v1/voice/resolve', {'text': text}),
+      );
 }

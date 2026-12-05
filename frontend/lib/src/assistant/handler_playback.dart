@@ -65,6 +65,9 @@ class HandlerPlayback implements PlaybackPort {
   Future<void> stop() => _handler.stop();
 
   @override
+  Future<void> clearQueue() => _handler.clearQueue();
+
+  @override
   Future<void> seek(Duration position) => _handler.seek(position);
 
   @override

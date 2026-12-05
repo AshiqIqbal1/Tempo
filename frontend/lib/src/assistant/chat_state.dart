@@ -272,6 +272,10 @@ enum TurnEnd {
 
   /// A local command ran on the phone.
   local,
+
+  /// The server read the sentence as a command, without the assistant, and
+  /// the app did it.
+  command,
 }
 
 class TurnResult {
@@ -280,6 +284,7 @@ class TurnResult {
     this.reply = '',
     this.error,
     this.startedPlayback = false,
+    this.undoId,
   });
 
   const TurnResult.rejected() : this(TurnEnd.rejected);
@@ -292,4 +297,7 @@ class TurnResult {
 
   /// An action of this turn started music.
   final bool startedPlayback;
+
+  /// The action that Undo takes back, when this turn did one that can be.
+  final String? undoId;
 }
