@@ -8,6 +8,8 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"image/png"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,7 +28,7 @@ type MP3 struct {
 	// Frames is the number of MPEG frames of audio, about 26 ms each. Zero
 	// means 40 (about 1 s).
 	Frames int
-	// Cover is the embedded front cover (a JPEG), or nil for none.
+	// Cover is the embedded front cover (a JPEG or PNG), or nil for none.
 	Cover []byte
 }
 
@@ -41,6 +43,28 @@ func Cover(seed int) []byte {
 	}
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, img, nil); err != nil {
+		panic(err)
+	}
+	return buf.Bytes()
+}
+
+// Image returns a w by h picture, a PNG if asPNG is set and a JPEG otherwise,
+// whose pixels depend on seed. Use it for covers whose size or type matters.
+func Image(w, h, seed int, asPNG bool) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, color.RGBA{R: byte(seed*37 + x/3), G: byte(seed*91 + y/3), B: byte(seed*53 + (x+y)/5), A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	var err error
+	if asPNG {
+		err = png.Encode(&buf, img)
+	} else {
+		err = jpeg.Encode(&buf, img, nil)
+	}
+	if err != nil {
 		panic(err)
 	}
 	return buf.Bytes()
@@ -70,8 +94,12 @@ func (m MP3) Bytes() []byte {
 		writeFrame("TXXX", append(append([]byte{0}, desc...), append([]byte{0}, m.UserText[desc]...)...))
 	}
 	if m.Cover != nil {
-		// Latin-1, MIME type, front cover, empty description, JPEG data.
-		writeFrame("APIC", append([]byte("\x00image/jpeg\x00\x03\x00"), m.Cover...))
+		// Latin-1, MIME type, front cover, empty description, picture data.
+		mime := http.DetectContentType(m.Cover)
+		if mime != "image/png" {
+			mime = "image/jpeg"
+		}
+		writeFrame("APIC", append([]byte("\x00"+mime+"\x00\x03\x00"), m.Cover...))
 	}
 	var out bytes.Buffer
 	if size := frames.Len(); size > 0 {

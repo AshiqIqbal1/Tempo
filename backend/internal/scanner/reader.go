@@ -1,11 +1,8 @@
 package scanner
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"image"
-	"image/jpeg"
 	"math"
 	"os"
 	"sort"
@@ -13,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/dhowden/tag"
-	"github.com/nfnt/resize"
 	taglib "github.com/wtolson/go-taglib"
 )
 
@@ -24,8 +20,11 @@ type Meta struct {
 	Year                        int
 	// Duration is in seconds. taglib reports whole seconds, which is enough to
 	// display; the player reports exact durations.
-	Duration       float64
-	Art, Thumbnail []byte
+	Duration float64
+	// Art is the cover embedded in the file, as it is in the file (nil if the
+	// file has none). The scan hashes it, and makes a thumbnail only for a
+	// cover it has not seen.
+	Art []byte
 	// ReplayGain is the loudness the file's tags state. The scan does not store
 	// it yet.
 	ReplayGain ReplayGain
@@ -81,33 +80,30 @@ func (TagReader) Read(path string) (Meta, error) {
 	if tl.Length() == 0 && tl.Bitrate() == 0 && tl.Samplerate() == 0 && tl.Channels() == 0 {
 		return Meta{}, errNoAudio
 	}
-	m.Art, m.Thumbnail, m.ReplayGain = readEmbedded(path)
+	m.Art, m.ReplayGain = readEmbedded(path)
 	return m, nil
 }
 
 // readEmbedded returns what the taglib wrapper cannot: the cover embedded in
-// the file at path and its thumbnail (nils if it has none that decodes), and
-// the ReplayGain tags. One pass over the file serves both.
-func readEmbedded(path string) (art, thumb []byte, rg ReplayGain) {
+// the file at path (nil if it has none) and the ReplayGain tags. One pass over
+// the file serves both.
+func readEmbedded(path string) (art []byte, rg ReplayGain) {
+	// Use dhowden/tag for picture extraction (the taglib wrapper does not
+	// support pictures).
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, nil, rg
+		return nil, rg
 	}
 	defer file.Close()
 	meta, err := tag.ReadFrom(file)
 	if err != nil {
-		return nil, nil, rg
+		return nil, rg
 	}
 	rg = parseReplayGain(meta.Raw())
-	pic := meta.Picture()
-	if pic == nil {
-		return nil, nil, rg
+	if pic := meta.Picture(); pic != nil {
+		return pic.Data, rg
 	}
-	thumb, err = generateThumbnail(pic.Data)
-	if err != nil {
-		return nil, nil, rg
-	}
-	return pic.Data, thumb, rg
+	return nil, rg
 }
 
 // parseReplayGain finds the ReplayGain tags in the raw tags dhowden/tag reads.
@@ -172,15 +168,4 @@ func parseReplayGainValue(s string) (float64, bool) {
 		return 0, false
 	}
 	return f, true
-}
-
-func generateThumbnail(data []byte) ([]byte, error) {
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	thumb := resize.Resize(256, 256, img, resize.Lanczos3)
-	var buf bytes.Buffer
-	err = jpeg.Encode(&buf, thumb, &jpeg.Options{Quality: 90})
-	return buf.Bytes(), err
 }

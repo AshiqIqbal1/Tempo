@@ -164,9 +164,18 @@ func collect[T any](rows *sql.Rows, scan func(*sql.Rows) (T, error)) ([]T, error
 	return out, nil
 }
 
+// trackColumns is what a track query selects, in the order scanTrack reads it.
+// trackColumnsOf is the same for a query that names the tracks table by alias.
+const trackColumns = "id, title, artist, album, path, year, genre, duration, COALESCE(art_hash, '')"
+
+func trackColumnsOf(alias string) string {
+	return alias + ".id, " + alias + ".title, " + alias + ".artist, " + alias + ".album, " +
+		alias + ".path, " + alias + ".year, " + alias + ".genre, " + alias + ".duration, COALESCE(" + alias + ".art_hash, '')"
+}
+
 func scanTrack(rows *sql.Rows) (models.Track, error) {
 	var t models.Track
-	err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.Year, &t.Genre, &t.Duration)
+	err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.Year, &t.Genre, &t.Duration, &t.ArtHash)
 	return t, err
 }
 
@@ -179,13 +188,20 @@ func (db *DB) queryTracks(query string, args ...any) ([]models.Track, error) {
 }
 
 // NewTrack is a track to store together with its cover art (Art is nil if it
-// has none) and the names of the playlists it joins. Size and MtimeNs describe
-// the file when it was read (its length in bytes and modification time in
-// nanoseconds since the Unix epoch); a scan compares them with the file to
-// decide whether to read it again.
+// has none) and the names of the playlists it joins.
+//
+// Art is the full image and Thumbnail its thumbnail. Both are stored only if
+// no image with the hash of Art is stored yet, so a caller that knows the image
+// is stored can leave Thumbnail out. It can also leave Art out and name the
+// image in ArtRef; the write fails if that image is not stored.
+//
+// Size and MtimeNs describe the file when it was read (its length in bytes and
+// modification time in nanoseconds since the Unix epoch); a scan compares them
+// with the file to decide whether to read it again.
 type NewTrack struct {
 	models.Track
 	Art, Thumbnail []byte
+	ArtRef         string
 	Playlists      []string
 	Size, MtimeNs  int64
 }
@@ -215,11 +231,8 @@ func (db *DB) InsertTrack(t NewTrack) (id int64, created bool, err error) {
 		`, t.Title, t.Artist, t.Album, t.Path, t.Year, t.Genre, t.Duration, t.Size, t.MtimeNs, time.Now().Unix()).Scan(&id); err != nil {
 			return err
 		}
-		if t.Art != nil {
-			if _, err := tx.Exec(`
-				INSERT OR IGNORE INTO art (track_id, data, thumbnail)
-				VALUES (?, ?, ?)
-			`, id, t.Art, t.Thumbnail); err != nil {
+		if t.hasArt() {
+			if err := storeArt(context.Background(), tx, id, t); err != nil {
 				return err
 			}
 		}
@@ -243,7 +256,7 @@ func (db *DB) InsertTrack(t NewTrack) (id int64, created bool, err error) {
 
 func (db *DB) GetTracks(limit int, offset int) ([]models.Track, error) {
 	return db.queryTracks(`
-		SELECT id, title, artist, album, path, year, genre, duration
+		SELECT `+trackColumns+`
 		FROM tracks
 		WHERE `+notMissing+`
 		ORDER BY id
@@ -253,7 +266,7 @@ func (db *DB) GetTracks(limit int, offset int) ([]models.Track, error) {
 
 func (db *DB) GetRandomTracks(limit int) ([]models.Track, error) {
 	return db.queryTracks(`
-		SELECT id, title, artist, album, path, year, genre, duration
+		SELECT `+trackColumns+`
 		FROM tracks
 		WHERE `+notMissing+`
 		ORDER BY RANDOM()
@@ -265,7 +278,7 @@ func (db *DB) SearchTracks(query string, limit int) ([]models.Track, error) {
 	q := "%" + escapeLike(query) + "%"
 	prefix := escapeLike(query) + "%"
 	return db.queryTracks(`
-		SELECT id, title, artist, album, path, year, genre, duration
+		SELECT `+trackColumns+`
 		FROM tracks
 		WHERE `+notMissing+` AND (title LIKE ? ESCAPE '\' OR artist LIKE ? ESCAPE '\' OR album LIKE ? ESCAPE '\')
 		ORDER BY
@@ -280,36 +293,14 @@ func (db *DB) SearchTracks(query string, limit int) ([]models.Track, error) {
 func (db *DB) GetTrack(id int64) (*models.Track, error) {
 	var track models.Track
 	err := db.read.QueryRow(`
-		SELECT id, title, artist, album, path, year, genre, duration
+		SELECT `+trackColumns+`
 		FROM tracks
 		WHERE id = ? AND `+notMissing+`
-	`, id).Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.Path, &track.Year, &track.Genre, &track.Duration)
+	`, id).Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.Path, &track.Year, &track.Genre, &track.Duration, &track.ArtHash)
 	if err != nil {
 		return nil, err
 	}
 	return &track, nil
-}
-
-func (db *DB) GetArt(trackID int64) ([]byte, error) {
-	var data []byte
-	err := db.read.QueryRow(`
-		SELECT a.data FROM art a JOIN tracks t ON t.id = a.track_id
-		WHERE a.track_id = ? AND t.`+notMissing, trackID).Scan(&data)
-	if err != nil {
-		return nil, err
-	}
-	return data, nil
-}
-
-func (db *DB) GetThumbnail(trackID int64) ([]byte, error) {
-	var thumbnail []byte
-	err := db.read.QueryRow(`
-		SELECT a.thumbnail FROM art a JOIN tracks t ON t.id = a.track_id
-		WHERE a.track_id = ? AND t.`+notMissing, trackID).Scan(&thumbnail)
-	if err != nil {
-		return nil, err
-	}
-	return thumbnail, nil
 }
 
 // CreatePlaylist creates a playlist owned by a user and returns its id. It
@@ -365,7 +356,7 @@ func (db *DB) GetPlaylists(userID int64) ([]models.Playlist, error) {
 
 func (db *DB) GetPlaylistTracks(playlistID int64, limit, offset int) ([]models.Track, error) {
 	return db.queryTracks(`
-		SELECT t.id, t.title, t.artist, t.album, t.path, t.year, t.genre, t.duration
+		SELECT `+trackColumnsOf("t")+`
 		FROM tracks t
 		JOIN playlist_tracks pt ON t.id = pt.track_id
 		WHERE pt.playlist_id = ? AND t.`+notMissing+`
@@ -461,14 +452,14 @@ func (db *DB) GetTracksByArtist(artist string) ([]models.Track, error) {
 		tags[i] = name
 	}
 	return db.queryTracks(`
-		SELECT id, title, artist, album, path, year, genre, duration
+		SELECT `+trackColumns+`
 		FROM tracks WHERE `+notMissing+` AND artist IN (?`+strings.Repeat(",?", len(tags)-1)+`) ORDER BY album, title
 	`, tags...)
 }
 
 func (db *DB) GetTracksByAlbum(album, artist string) ([]models.Track, error) {
 	return db.queryTracks(`
-		SELECT id, title, artist, album, path, year, genre, duration
+		SELECT `+trackColumns+`
 		FROM tracks WHERE `+notMissing+` AND album = ? AND artist = ? ORDER BY id
 	`, album, artist)
 }

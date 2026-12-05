@@ -206,7 +206,7 @@ func TestEditedFileIsUpdatedInPlace(t *testing.T) {
 			}
 			if tc.name == "size changes" {
 				var data []byte
-				if err := e.conn.QueryRow("SELECT data FROM art WHERE track_id = ?", ids[target]).Scan(&data); err != nil {
+				if err := e.conn.QueryRow("SELECT a.full FROM tracks t JOIN artwork a ON a.hash = t.art_hash WHERE t.id = ?", ids[target]).Scan(&data); err != nil {
 					t.Fatal(err)
 				}
 				if string(data) != string(testmedia.Cover(1)) {
@@ -223,15 +223,18 @@ func TestRemovingTheCoverFromAFileRemovesItFromTheDatabase(t *testing.T) {
 	writeMP3(t, target, "One", "A", "One", "2019")
 	touch(t, target, 0)
 	e.scan(Options{})
-	if n := e.count("SELECT COUNT(*) FROM art"); n != 1 {
+	if n := e.count("SELECT COUNT(*) FROM tracks WHERE art_hash IS NOT NULL"); n != 1 {
 		t.Fatalf("%d covers after the first scan, want 1", n)
 	}
 
 	testmedia.Write(t, target, testmedia.MP3{Title: "One", Artist: "A", Album: "One", Year: "2019"})
 	touch(t, target, time.Hour)
 	e.scan(Options{})
-	if n := e.count("SELECT COUNT(*) FROM art"); n != 0 {
-		t.Errorf("%d covers remain after the cover was removed from the file", n)
+	if n := e.count("SELECT COUNT(*) FROM tracks WHERE art_hash IS NOT NULL"); n != 0 {
+		t.Errorf("%d tracks still have a cover after it was removed from the file", n)
+	}
+	if n := e.count("SELECT COUNT(*) FROM artwork"); n != 0 {
+		t.Errorf("%d stored images remain although no track uses them", n)
 	}
 }
 
@@ -532,7 +535,7 @@ func TestGarbageAndEmptyFilesAreCountedAsUnreadable(t *testing.T) {
 	if ids := e.trackIDs(); len(ids) != 1 {
 		t.Errorf("stored %v, want only the good file", ids)
 	}
-	if n := e.count("SELECT COUNT(*) FROM art"); n != 1 {
+	if n := e.count("SELECT COUNT(*) FROM artwork"); n != 1 {
 		t.Errorf("%d covers stored, want only the good file's", n)
 	}
 
@@ -686,7 +689,7 @@ func TestCanceledScanStopsCleanlyAndTheNextScanFinishesTheJob(t *testing.T) {
 		t.Fatalf("%d new tracks committed before cancellation, want between 4 and %d", committed, files-1)
 	}
 	assertNothingMissing(t, e, len(stored)) // the deleted file is still listed: no missing pass ran
-	if n := e.count("SELECT COUNT(*) FROM tracks t JOIN art a ON a.track_id = t.id WHERE a.data = ?", cover); n != len(stored) {
+	if n := e.count("SELECT COUNT(*) FROM tracks t JOIN artwork a ON a.hash = t.art_hash WHERE a.full = ?", cover); n != len(stored) {
 		t.Errorf("%d of %d stored tracks have their cover", n, len(stored))
 	}
 
@@ -699,7 +702,7 @@ func TestCanceledScanStopsCleanlyAndTheNextScanFinishesTheJob(t *testing.T) {
 	if sum2.Missing != 1 || sum2.Added != files-committed {
 		t.Errorf("next scan summary = %+v, want %d added and the deleted file marked missing", sum2, files-committed)
 	}
-	if n := e.count("SELECT COUNT(*) FROM tracks t JOIN art a ON a.track_id = t.id WHERE t.missing_since IS NULL AND a.data = ?", cover); n != files+1 {
+	if n := e.count("SELECT COUNT(*) FROM tracks t JOIN artwork a ON a.hash = t.art_hash WHERE t.missing_since IS NULL AND a.full = ?", cover); n != files+1 {
 		t.Errorf("%d visible tracks have covers after the next scan, want %d", n, files+1)
 	}
 	for path, id := range stored {

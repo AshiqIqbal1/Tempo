@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/AshiqIqbal1/Tempo/backend/internal/artwork"
 )
 
 // A migration moves the schema from version-1 to version. PRAGMA
@@ -20,15 +23,20 @@ type migration struct {
 	version int
 	name    string
 	up      func(ctx context.Context, tx *sql.Tx) error
+	// after, if set, runs once the migration has committed, outside any
+	// transaction, for work SQLite does not allow inside one (VACUUM). The
+	// schema is already current when it runs, so it can only log a failure.
+	after func(ctx context.Context, conn *sql.Conn, path string)
 }
 
 var migrations = []migration{
-	{1, "foreign keys on playlist entries, orphan entries removed", migrateV1},
-	{2, "indexes for artist, album and playlist track lists", migrateV2},
-	{3, "waveform peaks per track", migrateV3},
-	{4, "accounts, sessions, invites and playlist ownership", migrateV4},
-	{5, "scan state on tracks: size, mtime, scanned_at, missing_since", migrateV5},
-	{6, "genre on tracks and the play_events table", migrateV6},
+	{1, "foreign keys on playlist entries, orphan entries removed", migrateV1, nil},
+	{2, "indexes for artist, album and playlist track lists", migrateV2, nil},
+	{3, "waveform peaks per track", migrateV3, nil},
+	{4, "accounts, sessions, invites and playlist ownership", migrateV4, nil},
+	{5, "scan state on tracks: size, mtime, scanned_at, missing_since", migrateV5, nil},
+	{6, "genre on tracks and the play_events table", migrateV6, nil},
+	{7, "each cover stored once, by content hash", migrateV7, reclaimArtSpace},
 }
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
@@ -75,6 +83,9 @@ func migrate(ctx context.Context, conn *sql.Conn, path string, ms []migration) e
 		}
 		current = m.version
 		log.Printf("database: applied migration %d (%s)", m.version, m.name)
+		if m.after != nil {
+			m.after(ctx, conn, path)
+		}
 	}
 	return nil
 }
@@ -418,4 +429,192 @@ func migrateV6(ctx context.Context, tx *sql.Tx) error {
 		`CREATE INDEX idx_play_events_user_started ON play_events(user_id, started_at)`,
 		`CREATE INDEX idx_play_events_track ON play_events(track_id)`,
 	)
+}
+
+// migrateV7 stores each cover once. Until now every track held its own copy of
+// its cover and thumbnail in the art table, so a ten-track album kept ten
+// copies of the same picture (99.9% of a 526 MB database). Covers now live in
+// artwork, keyed by the SHA-256 of the full image, and tracks point at them
+// with art_hash.
+//
+// Every art row becomes a reference to the stored image with the same bytes,
+// so each track resolves to exactly the image it had. A thumbnail the size the
+// generator would make today is kept as it is. One that is not (the old code
+// squashed every cover into 256x256) is made again from the cover, which is why
+// only covers that are not square cost any decoding here. A cover that does not
+// decode keeps the thumbnail it had. Rows without an image, and rows of tracks
+// that no longer exist, are dropped with the table. Tracks left without a cover
+// are marked for the next scan to read again, because the scanner before this
+// migration silently dropped covers it could not decode, PNG among them.
+//
+// The space the old rows used becomes free pages inside the file; reclaimArtSpace
+// gives it back once this has committed.
+func migrateV7(ctx context.Context, tx *sql.Tx) error {
+	err := execAll(ctx, tx,
+		`CREATE TABLE artwork (
+			hash   TEXT PRIMARY KEY,
+			mime   TEXT NOT NULL,
+			width  INTEGER NOT NULL DEFAULT 0,
+			height INTEGER NOT NULL DEFAULT 0,
+			full   BLOB NOT NULL,
+			thumb  BLOB NOT NULL DEFAULT x''
+		)`,
+		`ALTER TABLE tracks ADD COLUMN art_hash TEXT REFERENCES artwork(hash)`,
+		`CREATE INDEX idx_tracks_art_hash ON tracks(art_hash) WHERE art_hash IS NOT NULL`,
+	)
+	if err != nil {
+		return err
+	}
+
+	// The ids first, then one row at a time, so the blobs are never all in
+	// memory and no read cursor is open while the tables change.
+	rows, err := tx.QueryContext(ctx, `
+		SELECT a.track_id FROM art a JOIN tracks t ON t.id = a.track_id ORDER BY a.track_id`)
+	if err != nil {
+		return err
+	}
+	ids, err := collect(rows, func(rows *sql.Rows) (int64, error) {
+		var id int64
+		return id, rows.Scan(&id)
+	})
+	if err != nil {
+		return err
+	}
+
+	stored := map[string]bool{}
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var data, thumb []byte
+		if err := tx.QueryRowContext(ctx, "SELECT data, thumbnail FROM art WHERE track_id = ?", id).Scan(&data, &thumb); err != nil {
+			return err
+		}
+		if len(data) == 0 {
+			continue
+		}
+		hash := artwork.Hash(data)
+		if !stored[hash] {
+			info := artwork.Describe(data)
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO artwork (hash, mime, width, height, full, thumb) VALUES (?, ?, ?, ?, ?, COALESCE(?, x''))
+			`, hash, info.MIME, info.Width, info.Height, data, migratedThumbnail(data, thumb, info)); err != nil {
+				return err
+			}
+			stored[hash] = true
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE tracks SET art_hash = ? WHERE id = ?", hash, id); err != nil {
+			return err
+		}
+	}
+	return execAll(ctx, tx,
+		`DROP TABLE art`,
+		// No real file has a zero mtime_ns, so the next scan reads these tracks
+		// once more. The scanner before this release could not decode PNG or GIF
+		// covers and stored such a track without one; this finds them. Tracks
+		// that have a cover are not read again (a database that comes from
+		// before migration 6 reads every track once anyway, for its genre).
+		`UPDATE tracks SET mtime_ns = 0 WHERE art_hash IS NULL`,
+	)
+}
+
+// migratedThumbnail returns the thumbnail to store for a cover: the old one if
+// it is the size a new one would be, else a new one if the cover decodes, else
+// the old one (nil if there was none).
+func migratedThumbnail(data, old []byte, info artwork.Info) []byte {
+	if info.Width < 1 || info.Height < 1 {
+		return old
+	}
+	if len(old) > 0 {
+		w, h := artwork.ThumbSize(info.Width, info.Height)
+		if got := artwork.Describe(old); got.Width == w && got.Height == h {
+			return old
+		}
+	}
+	if thumb, err := artwork.Thumbnail(data); err == nil {
+		return thumb
+	}
+	return old
+}
+
+// vacuumMinFree is the least free space inside the database file that makes a
+// VACUUM worth its time after a migration.
+const vacuumMinFree = 1 << 20
+
+var (
+	// diskFree reports the free bytes on the volume of a folder. Tests replace it.
+	diskFree = freeDiskBytes
+	// vacuum compacts the database. Tests replace it.
+	vacuum = func(ctx context.Context, conn *sql.Conn) error {
+		if _, err := conn.ExecContext(ctx, "VACUUM"); err != nil {
+			return err
+		}
+		// In WAL mode the compacted file only shrinks once the log is folded
+		// back into it. Outside WAL mode this does nothing.
+		_, err := conn.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+		return err
+	}
+)
+
+// reclaimArtSpace gives the file back the space migration 7 freed. VACUUM
+// rewrites the whole database, and SQLite needs room for that about equal to
+// the database itself, so it only runs when the volume has that much free. If
+// it does not, or cannot be measured, or the VACUUM fails, this logs a warning
+// and returns: the migration has committed, the database works, and its file
+// keeps the free pages for reuse until someone runs VACUUM.
+func reclaimArtSpace(ctx context.Context, conn *sql.Conn, path string) {
+	const skipped = "database: skipping VACUUM after migration 7"
+	var freePages, pageSize int64
+	if err := conn.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&freePages); err != nil {
+		slog.Warn(skipped+": cannot read the free page count", "path", path, "error", err)
+		return
+	}
+	if err := conn.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize); err != nil {
+		slog.Warn(skipped+": cannot read the page size", "path", path, "error", err)
+		return
+	}
+	if freePages*pageSize < vacuumMinFree {
+		return
+	}
+
+	size, err := databaseBytes(path)
+	if err != nil {
+		slog.Warn(skipped+": cannot measure the database", "path", path, "error", err)
+		return
+	}
+	dir := filepath.Dir(path)
+	hint := fmt.Sprintf("the database works as it is; compact its file later with: sqlite3 %q VACUUM (with the server stopped)", path)
+	avail, err := diskFree(dir)
+	if err != nil {
+		slog.Warn(skipped+": cannot measure the free disk space", "dir", dir, "error", err, "hint", hint)
+		return
+	}
+	if avail < uint64(size) {
+		slog.Warn(fmt.Sprintf("%s: it needs %d bytes of free disk space but only %d are available", skipped, size, avail),
+			"dir", dir, "needs_bytes", size, "available_bytes", avail, "hint", hint)
+		return
+	}
+
+	if err := vacuum(ctx, conn); err != nil {
+		slog.Warn("database: VACUUM failed after migration 7", "path", path, "error", err, "hint", hint)
+		return
+	}
+	after, err := databaseBytes(path)
+	if err != nil {
+		after = 0
+	}
+	slog.Info("database: VACUUM after migration 7 finished", "path", path, "bytes_before", size, "bytes_after", after)
+}
+
+// databaseBytes is the size on disk of the database file and its write-ahead log.
+func databaseBytes(path string) (int64, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, err
+	}
+	size := info.Size()
+	if wal, err := os.Stat(path + "-wal"); err == nil {
+		size += wal.Size()
+	}
+	return size, nil
 }

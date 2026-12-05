@@ -204,8 +204,8 @@ func TestUpsertTracksReplacesAndRemovesCovers(t *testing.T) {
 	if _, err := database.UpsertTracks(ctx, []NewTrack{nt}, scanTime); err != nil {
 		t.Fatal(err)
 	}
-	if n := countRows(t, conn, "SELECT COUNT(*) FROM art WHERE track_id = ?", ids[0]); n != 0 {
-		t.Errorf("%d art rows remain after the cover was removed from the file", n)
+	if n := countRows(t, conn, "SELECT COUNT(*) FROM tracks WHERE id = ? AND art_hash IS NOT NULL", ids[0]); n != 0 {
+		t.Errorf("the track still points at art after the cover was removed from the file")
 	}
 }
 
@@ -281,7 +281,7 @@ func TestUpsertTracksIsAtomic(t *testing.T) {
 	if _, err := database.UpsertTracks(context.Background(), []NewTrack{good, bad}, scanTime); err == nil {
 		t.Fatal("UpsertTracks succeeded although a playlist entry failed")
 	}
-	for _, q := range []string{"SELECT COUNT(*) FROM tracks", "SELECT COUNT(*) FROM art", "SELECT COUNT(*) FROM playlists"} {
+	for _, q := range []string{"SELECT COUNT(*) FROM tracks", "SELECT COUNT(*) FROM artwork", "SELECT COUNT(*) FROM playlists"} {
 		if n := countRows(t, conn, q); n != 0 {
 			t.Errorf("%s = %d after the failed batch, want 0: the whole batch is one transaction", q, n)
 		}
@@ -387,11 +387,10 @@ func TestMissingTracksAreHiddenButKeepTheirPlaylistEntries(t *testing.T) {
 	if got, _ := database.GetTracksByAlbum("Gone Album", "Gone Artist"); len(got) != 0 {
 		t.Errorf("GetTracksByAlbum = %+v, want none", got)
 	}
-	if _, err := database.GetArt(gone[0]); !errors.Is(err, sql.ErrNoRows) {
-		t.Errorf("GetArt(missing) err = %v, want sql.ErrNoRows", err)
-	}
-	if _, err := database.GetThumbnail(gone[0]); !errors.Is(err, sql.ErrNoRows) {
-		t.Errorf("GetThumbnail(missing) err = %v, want sql.ErrNoRows", err)
+	for _, size := range []models.ArtSize{models.ArtFull, models.ArtThumb} {
+		if _, err := database.GetTrackArtwork(gone[0], size); !errors.Is(err, sql.ErrNoRows) {
+			t.Errorf("GetTrackArtwork(missing, %v) err = %v, want sql.ErrNoRows", size, err)
+		}
 	}
 	if got, _ := database.GetPlaylistTracks(playlist, 100, 0); len(got) != 1 || got[0].Title != "Stay" {
 		t.Errorf("GetPlaylistTracks = %+v, want only Stay", got)

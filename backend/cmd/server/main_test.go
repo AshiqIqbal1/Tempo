@@ -115,7 +115,7 @@ func TestSIGTERMDuringAScanExitsCleanlyAndTheNextScanCompletesIt(t *testing.T) {
 	}
 	var tracks, covers int
 	conn.QueryRow("SELECT COUNT(*) FROM tracks").Scan(&tracks)
-	conn.QueryRow("SELECT COUNT(*) FROM art").Scan(&covers)
+	conn.QueryRow("SELECT COUNT(*) FROM tracks WHERE art_hash IS NOT NULL").Scan(&covers)
 	if covers != tracks {
 		t.Errorf("%d tracks but %d covers after SIGTERM: a track must never be stored without its cover", tracks, covers)
 	}
@@ -137,7 +137,7 @@ func TestSIGTERMDuringAScanExitsCleanlyAndTheNextScanCompletesIt(t *testing.T) {
 		t.Errorf("next scan summary = %+v, want %d added and %d unchanged", sum, files-tracks, tracks)
 	}
 	conn.QueryRow("SELECT COUNT(*) FROM tracks").Scan(&tracks)
-	conn.QueryRow("SELECT COUNT(*) FROM art").Scan(&covers)
+	conn.QueryRow("SELECT COUNT(*) FROM tracks WHERE art_hash IS NOT NULL").Scan(&covers)
 	if tracks != files || covers != files {
 		t.Errorf("%d tracks and %d covers after the next scan, want %d of each", tracks, covers, files)
 	}

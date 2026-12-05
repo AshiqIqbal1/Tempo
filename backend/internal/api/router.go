@@ -35,8 +35,8 @@ type Store interface {
 	SearchTracks(query string, limit int) ([]models.Track, error)
 	GetTrack(id int64) (*models.Track, error)
 	TrackExists(id int64) (bool, error)
-	GetArt(trackID int64) ([]byte, error)
-	GetThumbnail(trackID int64) ([]byte, error)
+	GetTrackArtwork(trackID int64, size models.ArtSize) (models.Artwork, error)
+	GetArtwork(hash string, size models.ArtSize) (models.Artwork, error)
 	GetArtists() ([]models.ArtistGroup, error)
 	GetAlbums() ([]models.AlbumGroup, error)
 	GetTracksByArtist(artist string) ([]models.Track, error)
@@ -220,10 +220,11 @@ func NewRouter(opts Options) *Router {
 	a.handleV1("GET /playlists", a.v1ListPlaylists)
 	a.handleV1("GET /playlists/{id}/tracks", a.v1PlaylistTracks)
 
-	// New in /api/v1 only: the peak waveform of one track, and a play of one
-	// track by the signed-in user.
+	// New in /api/v1 only: the peak waveform of one track, a play of one track
+	// by the signed-in user, and a cover by the hash of its content.
 	a.handleV1("GET /tracks/{id}/waveform", a.trackWaveform)
 	a.handleV1("POST /history/plays", a.recordPlay)
+	a.handleV1("GET /art/{hash}", a.artByHash)
 
 	// Routes that are the same in both trees.
 	a.publicBoth("GET /health", a.health)

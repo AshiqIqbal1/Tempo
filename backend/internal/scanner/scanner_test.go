@@ -372,7 +372,7 @@ func TestInterruptedScanKeepsArtAndPlaylists(t *testing.T) {
 		}
 	}
 	// Whatever was committed is complete: its cover and its auto playlists.
-	if n := e.count("SELECT COUNT(*) FROM art WHERE data = ?", cover); n != len(ids) {
+	if n := e.count("SELECT COUNT(*) FROM tracks t JOIN artwork a ON a.hash = t.art_hash WHERE a.full = ?", cover); n != len(ids) {
 		t.Errorf("interrupted scan stored %d covers for %d tracks", n, len(ids))
 	}
 	inPlaylist := func(name, title string) bool {
@@ -415,7 +415,7 @@ func TestInterruptedScanKeepsArtAndPlaylists(t *testing.T) {
 			t.Errorf("%s changed id from %d to %d", path, id, after[path])
 		}
 	}
-	if n := e.count("SELECT COUNT(*) FROM tracks t JOIN art a ON a.track_id = t.id WHERE a.data = ? AND a.thumbnail IS NOT NULL", cover); n != len(after) {
+	if n := e.count("SELECT COUNT(*) FROM tracks t JOIN artwork a ON a.hash = t.art_hash WHERE a.full = ? AND length(a.thumb) > 0", cover); n != len(after) {
 		t.Errorf("%d of %d tracks have their cover after the rescan", n, len(after))
 	}
 	if got, want := playlistTitles(t, e.conn, "2021-2026"), []string{"A 2022 1", "A 2022 2", "Zed 2024 1", "Zed 2024 2"}; !equal(got, want) {

@@ -114,8 +114,6 @@ func trackPage(tracks []models.Track, limit int, cursorOf func(models.Track) str
 	return makePage(tracks, limit, func(i int) string { return cursorOf(tracks[i]) })
 }
 
-const trackColumns = "id, title, artist, album, path, year, genre, duration"
-
 // ListTracks returns the tracks after the cursor, in id order.
 func (db *DB) ListTracks(after string, limit int) (models.Page[models.Track], error) {
 	var page models.Page[models.Track]
@@ -478,7 +476,7 @@ func (db *DB) ListPlaylistTracks(playlistID int64, after string, limit int) (mod
 	entries, err := collect(rows, func(rows *sql.Rows) (entry, error) {
 		var e entry
 		t := &e.track
-		err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.Year, &t.Genre, &t.Duration, &e.position)
+		err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.Year, &t.Genre, &t.Duration, &t.ArtHash, &e.position)
 		return e, err
 	})
 	if err != nil {
@@ -503,7 +501,7 @@ func playlistTracksQuery(playlistID int64, after *playlistKey, limit int) (strin
 		where = " AND (pt.position, pt.track_id) > (?, ?)"
 		args = append(args, after.position, after.trackID)
 	}
-	return `SELECT t.id, t.title, t.artist, t.album, t.path, t.year, t.genre, t.duration, pt.position
+	return `SELECT ` + trackColumnsOf("t") + `, pt.position
 		FROM playlist_tracks pt
 		JOIN tracks t ON t.id = pt.track_id
 		WHERE pt.playlist_id = ? AND t.` + notMissing + where + `

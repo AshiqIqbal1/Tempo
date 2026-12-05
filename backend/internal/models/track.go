@@ -11,6 +11,28 @@ type Track struct {
 	Year     int     `json:"year"`
 	Genre    string  `json:"genre"`
 	Duration float64 `json:"duration"`
+	// ArtHash names the track's cover: GET /api/v1/art/{art_hash}. Tracks
+	// with the same cover have the same hash. It is empty, and left out of
+	// the JSON, for a track without a cover.
+	ArtHash string `json:"art_hash,omitempty"`
+}
+
+// ArtSize picks the full cover or its thumbnail.
+type ArtSize int
+
+const (
+	ArtFull ArtSize = iota
+	ArtThumb
+)
+
+// Artwork is one stored image, full size or thumbnail. Hash is the SHA-256
+// of the full image in hex, and names both. MIME, Width and Height describe
+// the full image; Data is the bytes of the size that was asked for.
+type Artwork struct {
+	Hash          string
+	MIME          string
+	Width, Height int
+	Data          []byte
 }
 
 type ArtistGroup struct {

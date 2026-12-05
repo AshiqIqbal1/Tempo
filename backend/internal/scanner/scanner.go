@@ -141,7 +141,11 @@ type job struct {
 type result struct {
 	job
 	meta Meta
-	err  error
+	// cover is what to store as the track's cover; hasCover is false for a
+	// file without one, or whose picture cannot be used.
+	cover    coverArt
+	hasCover bool
+	err      error
 }
 
 // Scan brings the database in line with the audio files under dir and returns
@@ -169,6 +173,7 @@ type scan struct {
 	db   *db.DB
 	opts Options
 	p    *Progress
+	art  *artCache
 
 	unreadableLogged atomic.Int64
 }
@@ -181,6 +186,11 @@ func (s *scan) run(parent context.Context) error {
 	if err != nil {
 		return fmt.Errorf("loading the library index: %w", err)
 	}
+	stored, err := s.db.ArtworkHashes(parent)
+	if err != nil {
+		return fmt.Errorf("loading the stored covers: %w", err)
+	}
+	s.art = newArtCache(stored)
 	present := 0
 	for _, e := range index {
 		if !e.Missing {
@@ -254,6 +264,14 @@ func (s *scan) run(parent context.Context) error {
 		return fmt.Errorf("marking missing tracks: %w", err)
 	}
 	s.p.missing.Add(int64(len(gone)))
+
+	// Only a scan that ran to the end prunes. The covers it replaced or removed
+	// are unused now, and no write is in flight that could still refer to one.
+	if n, err := s.db.PruneArtwork(parent); err != nil {
+		s.opts.Logger.Warn("could not remove unused covers; the next scan tries again", "error", err)
+	} else if n > 0 {
+		s.opts.Logger.Debug("removed covers no track uses", "count", n)
+	}
 	return nil
 }
 
@@ -395,8 +413,12 @@ func (s *scan) read(ctx context.Context, jobs <-chan job, results chan<- result)
 			return
 		}
 		meta, err := s.safeRead(j.path)
+		r := result{job: j, meta: meta, err: err}
+		if err == nil && len(meta.Art) > 0 {
+			r.cover, r.hasCover = s.art.resolve(meta.Art)
+		}
 		select {
-		case results <- result{job: j, meta: meta, err: err}:
+		case results <- r:
 		case <-ctx.Done():
 			return
 		}
@@ -416,7 +438,9 @@ func (s *scan) safeRead(path string) (meta Meta, err error) {
 type batch struct {
 	tracks   []db.NewTrack
 	outcomes []outcome
-	bytes    int
+	// newCovers are the hashes of the images this batch adds to the database.
+	newCovers []string
+	bytes     int
 }
 
 // write stores the read files in batches until results closes. It returns early
@@ -430,6 +454,7 @@ func (s *scan) write(ctx context.Context, results <-chan result) error {
 		if _, err := s.db.UpsertTracks(ctx, b.tracks, time.Now()); err != nil {
 			return err
 		}
+		s.art.markStored(b.newCovers)
 		for _, o := range b.outcomes {
 			switch o {
 			case outAdded:
@@ -450,7 +475,10 @@ func (s *scan) write(ctx context.Context, results <-chan result) error {
 		}
 		b.tracks = append(b.tracks, s.newTrack(r))
 		b.outcomes = append(b.outcomes, r.outcome)
-		b.bytes += len(r.meta.Art) + len(r.meta.Thumbnail)
+		if len(r.cover.Data) > 0 {
+			b.newCovers = append(b.newCovers, r.cover.Hash)
+		}
+		b.bytes += len(r.cover.Data) + len(r.cover.Thumb)
 		if len(b.tracks) >= s.opts.BatchSize || b.bytes >= maxBatchBytes {
 			if err := flush(); err != nil {
 				return err
@@ -477,10 +505,13 @@ func (s *scan) newTrack(r result) db.NewTrack {
 			Genre:    r.meta.Genre,
 			Duration: r.meta.Duration,
 		},
-		Art:       r.meta.Art,
-		Thumbnail: r.meta.Thumbnail,
+		Art:       r.cover.Data,
+		Thumbnail: r.cover.Thumb,
 		Size:      r.size,
 		MtimeNs:   r.mtimeNs,
+	}
+	if len(r.cover.Data) == 0 && r.hasCover {
+		t.ArtRef = r.cover.Hash // the database holds the image already
 	}
 	for _, p := range yearPlaylists {
 		if t.Year >= p.from && t.Year <= p.to {
