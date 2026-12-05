@@ -29,6 +29,7 @@ flutter run
 
 - Go: `go fmt`, `go vet`, `go test -race ./...`
 - Flutter: `flutter analyze`
+- Docs: `python3 -m unittest discover -s .github/tests` checks the README's environment variable and route tables against the code, so change both together
 
 ## Pull requests
 

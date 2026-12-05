@@ -39,9 +39,9 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- tempo://connect?url=... is what the server's QR code holds.
-                 The stock camera app opens it, and the connect screen shows
-                 the address. -->
+            <!-- tempo://connect?url=... opens the connect screen with the
+                 address filled in, for example from a QR code scanned with
+                 the camera app. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>

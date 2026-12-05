@@ -1,0 +1,62 @@
+# Assistant
+
+The assistant answers questions about your library and starts music ("play something by Daft Punk", "pause", "make me a playlist for a road trip"). Setup and the privacy note are in the [README](../README.md#assistant). This page has the details.
+
+The server runs the assistant and the app has a tab for it. It is off until you give it a provider and a key, and while it is off nothing is sent anywhere.
+
+## Providers
+
+`TEMPO_ASSISTANT_PROVIDER` accepts `off`, `gemini`, `claude` and `ollama`. Only `gemini` has an adapter: `claude` and `ollama` pass the settings check, and the assistant then stays off with a warning in the log. The settings are checked at startup, so a mistake shows up then and not on the day it is switched on. Provider, address, model and the two limits are checked even while the provider is `off`; the key is read only when it is not.
+
+A key file holds the key alone (a line break after it is fine, and it must be under 4 KB). With Docker, mount the file into the container and point `TEMPO_ASSISTANT_API_KEY_FILE` at the path inside. The key is never written to the log or to an error message; the startup log says only whether a key is set.
+
+The default model is `gemini-3.5-flash-lite`. It serves a few hundred calls a day on Google's free tier, where `gemini-3.8-flash` and `gemini-3.5-flash` stop at 20.
+
+## Free tier limits
+
+The server counts its own calls to the model and stops before Google's free quota does:
+
+| Model | Calls a day | Calls a minute |
+|-------|-------------|----------------|
+| `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite` | 450 | 15 |
+| `gemini-3.5-flash`, `gemini-3.8-flash`, any other Gemini model | 18 | 5 |
+
+The day is a Pacific time day, the same as Google's. `TEMPO_ASSISTANT_DAILY_CALL_LIMIT` replaces the daily number. When the day's calls are used up, a reply ends with an error event that says when the limit resets, and `GET /api/v1/assistant/status` reports the health `quota_exhausted`. Other providers have no built-in cap.
+
+## Per-user and server limits
+
+Per user: 12 messages a minute, 150 in 24 hours, 2 at once, 2,000 characters each. Across the server: 4 model calls at once. A model call has 30 seconds to start answering, a 503 from the provider is retried once, and a 429 is reported as one error with the time the day's limit resets. Going over a limit before a reply starts is a JSON error with `Retry-After`.
+
+## What is sent
+
+To the provider: the user's messages and the replies of the same conversation, a count of what the library holds, details of the tracks the assistant looks up (title, artist, album, year, genre tag, length), the names and counts of artists, genres or decades it asks to list, what is playing and queued, and the user's own listening history (the plays this server recorded for that user, never another user's) when they ask for it.
+
+Never sent: audio, cover art, file names or paths, passwords, session tokens or the API key. With Gemini's free tier Google may use what it receives to improve its products and people may read it. `GET /api/v1/assistant/consent` returns this as text and lists, for a client to show before first use; it answers 503 while the assistant is off.
+
+## Storage
+
+Conversations are kept per user: the messages and a short note of which tools ran and which track ids they returned, never the raw results. They are deleted after 30 days, beyond a user's newest 20, and with the user. The log holds counts and token totals, never message text.
+
+## Safety
+
+The model reads the library through eight tools (`search_library`, `get_album`, `list_facets`, `get_listening_history`, `get_now_playing`, `play`, `control_playback`, `propose_playlist`). None takes a URL or a path, and none deletes, scans or reads files. Arguments are checked strictly and unknown ones are sent back to the model as an error. `play` only accepts ids that tools returned in the same conversation, at most 100. `propose_playlist` only drafts: nothing is saved until the user confirms the draft. Tags in your files reach the model as untrusted data, with control characters removed and a length cap.
+
+## Chat requests
+
+`POST /api/v1/assistant/chat` takes `{"message":"...","conversation_id":0,"voice":false,"now_playing":{...},"failed_actions":[...]}` and answers `text/event-stream`. The events, in the order they can occur:
+
+| Event | Data |
+|-------|------|
+| `status` | `{"step":"thinking"\|"tool","tool":"...","text":"..."}` |
+| `action` | `{"action_id":"...","type":"play"\|"control",...}` for the client to carry out. It deduplicates by `action_id`. |
+| `delta` | `{"text":"..."}`, a piece of the reply |
+| `confirm` | `{"draft_id":"...","name":"...","track_ids":[...],...}`, a playlist draft |
+| `cards` | `{"kind":"played"\|"results","items":[...],"total":3}` |
+| `done` | `{"conversation_id":1,"turns":1,"usage":{...}}`, the last event of a reply that worked |
+| `error` | `{"code":"...","message":"...","retryable":false,"retry_after_seconds":0,"reset_at":"..."}`, the last event of a reply that failed |
+
+`GET /api/v1/assistant/status` reports whether the assistant is on, its model, its health (`ok`, `quota_exhausted` or `off`) and the limits that apply to the asking user.
+
+## In the app
+
+When the status says the assistant is on, the app shows an Assistant tab; when it says off, or the server has no assistant, the tab is hidden. The first time, the app shows the consent text from `GET /api/v1/assistant/consent` and keeps the answer for that account on that phone until the server changes the text. The chat shows the reply as plain text with cards that play on a tap, and a playlist is saved only when the person taps Save. Pause, Next, Previous and Shuffle, said or typed as those exact words, run on the phone without the server. The microphone button and voice mode listen with the phone's own speech recognizer and speak with the phone's own voices (chosen under Settings, Assistant, Voice). Depending on the phone, the recognizer may use its maker's online service; the Tempo server never receives audio. The app asks for the microphone only when one of the two is used.

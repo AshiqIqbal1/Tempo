@@ -33,8 +33,9 @@ const (
 )
 
 // Assistant holds the validated settings for the chat assistant: which model
-// service it talks to, the key for it and its spending limits. Nothing reads
-// them yet except the startup log; the assistant itself comes later.
+// service it talks to, the key for it and its spending limits. The server logs
+// them at startup and hands them to the assistant service, which runs only when
+// the provider is not off and has an adapter and a key.
 type Assistant struct {
 	// Provider is TEMPO_ASSISTANT_PROVIDER: off (the default), gemini, claude
 	// or ollama.
