@@ -423,7 +423,7 @@ func (db *DB) GetArtists() ([]models.ArtistGroup, error) {
 		}
 	}
 	sort.Slice(artists, func(i, j int) bool { return artists[i].Artist < artists[j].Artist })
-	return artists, nil
+	return db.withPhotos(artists)
 }
 
 func (db *DB) GetAlbums() ([]models.AlbumGroup, error) {

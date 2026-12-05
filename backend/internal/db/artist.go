@@ -20,3 +20,10 @@ func PrimaryArtist(tag string) string {
 	}
 	return first
 }
+
+// ArtistKey names an artist in the photo records: the name in lower case with
+// single spaces, so "Adele" and "adele " are one artist. Accents are kept; the
+// photo matcher decides whether two accented spellings are the same artist.
+func ArtistKey(name string) string {
+	return strings.ToLower(strings.Join(strings.Fields(name), " "))
+}
