@@ -20,10 +20,12 @@ import (
 // Lookups of a single row return sql.ErrNoRows when the row does not exist,
 // and AddTrackToPlaylist wraps it when the playlist or the track does not.
 // CreatePlaylist returns db.ErrPlaylistExists when the owner already has a
-// playlist with that name. The account methods return db.ErrUserExists,
-// db.ErrSetupDone, db.ErrLastAdmin and db.ErrInviteInvalid as their comments
-// say, and sql.ErrNoRows for a missing row. GetSession returns sql.ErrNoRows
-// for a token that is unknown, expired or belongs to a disabled user.
+// playlist with that name. PlaylistAccess returns sql.ErrNoRows for a playlist
+// that does not exist and for one that belongs to another user. The account
+// methods return db.ErrUserExists, db.ErrSetupDone, db.ErrLastAdmin and
+// db.ErrInviteInvalid as their comments say, and sql.ErrNoRows for a missing
+// row. GetSession returns sql.ErrNoRows for a token that is unknown, expired
+// or belongs to a disabled user.
 // The List methods are keyset-paginated: they return up to limit items after
 // the cursor, and db.ErrInvalidCursor for a cursor they did not make.
 type Store interface {
@@ -44,14 +46,13 @@ type Store interface {
 	ListArtistTracks(artist, after string, limit int) (models.Page[models.Track], error)
 	ListAlbumTracks(album, artist, after string, limit int) (models.Page[models.Track], error)
 	ListPlaylistTracks(playlistID int64, after string, limit int) (models.Page[models.Track], error)
-	GetPlaylists() ([]models.Playlist, error)
-	PlaylistExists(id int64) (bool, error)
+	GetPlaylists(userID int64) ([]models.Playlist, error)
 	CreatePlaylist(ownerID int64, name string) (int64, error)
 	GetPlaylistTracks(playlistID int64, limit, offset int) ([]models.Track, error)
 	AddTrackToPlaylist(playlistID, trackID int64) error
 	RemoveTrackFromPlaylist(playlistID, trackID int64) error
 	DeletePlaylist(playlistID int64) error
-	PlaylistIsSystem(id int64) (bool, error)
+	PlaylistAccess(id, userID int64) (system bool, err error)
 
 	CreateFirstAdmin(username, passwordHash string, now time.Time) (models.User, error)
 	CreateUser(username, passwordHash, role string, now time.Time) (models.User, error)

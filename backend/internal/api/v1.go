@@ -142,7 +142,7 @@ func (a *Router) v1AlbumTracks(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *Router) v1ListPlaylists(w http.ResponseWriter, r *http.Request) error {
-	playlists, err := a.store.GetPlaylists()
+	playlists, err := a.store.GetPlaylists(principalFrom(r).user.ID)
 	if err != nil {
 		return internalError(err)
 	}
@@ -158,15 +158,12 @@ func (a *Router) v1PlaylistTracks(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
+	if _, err := a.visiblePlaylist(r, id); err != nil {
+		return err
+	}
 	page, err := a.store.ListPlaylistTracks(id, after, limit)
 	if err != nil {
 		return pageError(err)
-	}
-	if len(page.Items) == 0 {
-		// Only an empty page needs the extra lookup to tell "empty" from "missing".
-		if err := a.requirePlaylist(id); err != nil {
-			return err
-		}
 	}
 	return a.writeTrackPage(w, r, page)
 }

@@ -237,11 +237,11 @@ func TestAddToPlaylistDuringScan(t *testing.T) {
 	}
 }
 
-// staleExistsStore reports every playlist as existing, as a check that ran
-// just before the playlist was deleted would.
+// staleExistsStore lets every playlist through the access check, as a check
+// that ran just before the playlist was deleted would.
 type staleExistsStore struct{ Store }
 
-func (staleExistsStore) PlaylistExists(int64) (bool, error) { return true, nil }
+func (staleExistsStore) PlaylistAccess(int64, int64) (bool, error) { return false, nil }
 
 // A playlist deleted between the handler's existence check and the insert is
 // still a 404, not a 500.

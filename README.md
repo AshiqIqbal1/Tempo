@@ -114,6 +114,8 @@ The reply holds a `token` (shown once), its `expires_at` and the `user`. Playlis
 
 **Add people.** An admin can create an account directly (`POST /users` with `username`, `password` and `role`, which is `user` or `admin`), or make a single-use invite code (`POST /invites`, valid 7 days, the code is shown once) that the person redeems with `POST /register` and `{"invite_code":"...","username":"...","password":"..."}`. An invite always creates a regular user; admin accounts come only from setup or `POST /users`. `PATCH /users/{id}` disables or re-enables an account, or sets a new password. Disabling, setting a new password and deleting (`DELETE /users/{id}`) all end that person's sessions at once. Deleting an account also deletes its playlists. The last enabled admin cannot be deleted or disabled. Signed-in users change their own password with `POST /me/password`.
 
+**Playlists are private.** A playlist belongs to the person who made it. `GET /playlists` lists your own playlists and the shared auto playlists, and nobody else's, admins included. Reading, changing or deleting a playlist that belongs to someone else gets `404`, the same answer as for an id that does not exist. Two people can each have a playlist called `Favourites`; one person cannot have two with the same name (`409`).
+
 **Limits.** After 10 failed attempts for one username within a minute, further attempts get `429` with a `Retry-After` header; other usernames are not affected. Each client address also gets 30 attempts a minute across login, setup, register and password changes. Behind a reverse proxy every request arrives from the proxy's address, so without `TEMPO_TRUSTED_PROXIES` all clients share those 30, and one client sending bad guesses can lock everyone else out. With it set, the client address comes from `X-Forwarded-For`, but only for requests sent by a listed proxy. Any other client that sends the header has it ignored.
 
 **Locked out?** Run this on the server. It reads the new password from a file or standard input, not from the command line, and ends every session of that account:
@@ -267,12 +269,12 @@ Every route needs a session token (see [Accounts and signing in](#accounts-and-s
 | GET | `/artists/tracks?name=...` | Tracks by an artist |
 | GET | `/albums` | Album list with cover art |
 | GET | `/albums/tracks?album=...&artist=...` | Tracks on an album |
-| GET | `/playlists` | All playlists |
-| POST | `/playlists` | Create playlist: `{"name":"..."}` (409 if the name exists) |
-| GET | `/playlists/{id}/tracks?limit=20&offset=0` | Tracks in a playlist |
-| POST | `/playlists/{id}/tracks` | Add a track: `{"track_id":1}` |
-| DELETE | `/playlists/{id}/tracks/{trackId}` | Remove a track from a playlist |
-| DELETE | `/playlists/{id}` | Delete a playlist |
+| GET | `/playlists` | Your playlists and the shared auto playlists |
+| POST | `/playlists` | Create a playlist of yours: `{"name":"..."}` (409 if you already have one with that name) |
+| GET | `/playlists/{id}/tracks?limit=20&offset=0` | Tracks in one of your playlists or a shared one (404 for anyone else's) |
+| POST | `/playlists/{id}/tracks` | Add a track to one of your playlists: `{"track_id":1}` |
+| DELETE | `/playlists/{id}/tracks/{trackId}` | Remove a track from one of your playlists |
+| DELETE | `/playlists/{id}` | Delete one of your playlists |
 | POST | `/scan` | Admin only. Start an incremental scan, or report the one already running: `{"status":"scan started"\|"already scanning","scan":{...}}` |
 | GET | `/scan` | Admin only. Status of the running scan, or the last one: `{"scan":{"state":"running","trigger":"api","started_at":"...","summary":{"seen":0,"unchanged":0,"added":0,"updated":0,"restored":0,"missing":0,"unreadable":0}}}` |
 
