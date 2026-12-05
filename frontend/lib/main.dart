@@ -14,6 +14,7 @@ import 'package:tempo/src/auth/session_store.dart';
 import 'package:tempo/src/links/connect_link.dart';
 import 'package:tempo/src/services/server_config.dart';
 import 'package:tempo/src/services/service.dart';
+import 'package:tempo/src/startup.dart';
 import 'package:tempo/src/theme/appearance.dart';
 import 'package:tempo/src/theme/appearance_providers.dart';
 import 'package:tempo/src/theme/theme.dart';
@@ -43,18 +44,24 @@ const tempoAudioServiceConfig = AudioServiceConfig(
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  final prefs = await SharedPreferences.getInstance();
-
-  // The session saved by the last launch, so the app opens signed in. The
-  // link source is made this early so a link that starts the app is not lost.
-  const sessionStore = SecureSessionStore();
-  final session = await sessionStore.read();
+  // The link source is made before anything is awaited so a link that starts
+  // the app is not lost.
   final links = AppLinksSource();
 
-  _audioHandler = await AudioService.init(
-    builder: () => TempoAudioHandler(),
-    config: tempoAudioServiceConfig,
+  // The saved preferences, the session saved by the last launch (so the app
+  // opens signed in) and the audio service do not depend on each other, so
+  // they start together and the first frame waits for the slowest.
+  const sessionStore = SecureSessionStore();
+  final startup = await loadStartup(
+    prefs: SharedPreferences.getInstance,
+    session: sessionStore.read,
+    audio: () => AudioService.init(
+      builder: () => TempoAudioHandler(),
+      config: tempoAudioServiceConfig,
+    ),
   );
+  final prefs = startup.prefs;
+  _audioHandler = startup.audioHandler;
 
   runApp(
     ProviderScope(
@@ -62,7 +69,7 @@ Future<void> main() async {
         audioHandlerProvider.overrideWithValue(_audioHandler),
         sharedPreferencesProvider.overrideWithValue(prefs),
         sessionStoreProvider.overrideWithValue(sessionStore),
-        initialSessionProvider.overrideWithValue(session),
+        initialSessionProvider.overrideWithValue(startup.session),
         deepLinkSourceProvider.overrideWithValue(links),
         appearanceStorageProvider.overrideWithValue(
           PrefsAppearanceStorage(prefs),

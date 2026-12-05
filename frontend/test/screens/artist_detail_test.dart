@@ -5,6 +5,7 @@ import 'package:tempo/src/views/artist_detail.dart';
 import 'package:tempo/src/widgets/accent_scope.dart';
 import 'package:tempo/src/widgets/buttons.dart';
 import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/widgets/cover_cache.dart';
 import 'package:tempo/src/widgets/state_view.dart';
 import 'package:tempo/src/widgets/track_row.dart';
 import 'package:http/http.dart' as http;
@@ -238,7 +239,7 @@ void main() {
                   )
                   .image
               as ResizeImage;
-      expect(image.width, anyOf(300, 320));
+      expect(image.width, coverDecodeWidth(sizes.first, 2));
       expect(image.allowUpscaling, isFalse);
     });
 

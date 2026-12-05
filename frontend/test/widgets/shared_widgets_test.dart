@@ -48,7 +48,9 @@ void main() {
   });
 
   group('TempoCover decodes at the displayed size', () {
-    testWidgets('a 150 dp cover at 2x decodes 300 px wide', (tester) async {
+    testWidgets('a 150 dp cover at 2x decodes on the 384 px step', (
+      tester,
+    ) async {
       setPhone(tester);
       await tester.pumpWidget(
         _app(const Center(child: TempoCover(url: 'http://x/a', size: 150))),
@@ -56,7 +58,7 @@ void main() {
       final image = _imageOf(tester);
       expect(image, isA<ResizeImage>());
       final r = image as ResizeImage;
-      expect(r.width, 300);
+      expect(r.width, 384);
       expect(r.allowUpscaling, isFalse);
     });
 
@@ -67,7 +69,7 @@ void main() {
       await tester.pumpWidget(
         _app(const Center(child: TempoCover(url: 'http://x/a', size: 52))),
       );
-      expect((_imageOf(tester) as ResizeImage).width, 156);
+      expect((_imageOf(tester) as ResizeImage).width, 192);
     });
 
     testWidgets('a cover that fills its parent decodes at the laid-out width', (
@@ -85,7 +87,7 @@ void main() {
           ),
         ),
       );
-      expect((_imageOf(tester) as ResizeImage).width, 346);
+      expect((_imageOf(tester) as ResizeImage).width, 384);
     });
 
     testWidgets('a full-width player cover never decodes more than it shows', (

@@ -6,6 +6,7 @@ import 'package:tempo/src/views/artist_detail.dart';
 import 'package:tempo/src/views/library.dart';
 import 'package:tempo/src/widgets/buttons.dart';
 import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/widgets/cover_cache.dart';
 import 'package:tempo/src/widgets/state_view.dart';
 
 import '../support/library_server.dart';
@@ -173,7 +174,7 @@ void main() {
                   .image
               as ResizeImage;
       final width = tester.getSize(hero).width;
-      expect(image.width, (width * 2).ceil());
+      expect(image.width, coverDecodeWidth(width, 2));
     });
 
     screenTest('the header sits on an accent wash, not a blurred cover', (
