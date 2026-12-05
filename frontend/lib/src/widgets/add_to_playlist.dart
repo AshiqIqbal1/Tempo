@@ -31,6 +31,7 @@ Future<void> showAddToPlaylistDialog(
   // Colour, shape and corner radius come from the bottom sheet theme.
   showModalBottomSheet(
     context: context,
+    useRootNavigator: true,
     builder: (ctx) => SafeArea(
       top: false,
       child: Column(

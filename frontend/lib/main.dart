@@ -25,6 +25,7 @@ import 'package:tempo/src/widgets/accent_scope.dart';
 import 'package:tempo/src/widgets/cover.dart';
 import 'package:tempo/src/widgets/mini_player.dart';
 import 'package:tempo/src/widgets/nav_bar.dart';
+import 'package:tempo/src/widgets/tab_navigator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 late TempoAudioHandler _audioHandler;
@@ -251,45 +252,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     super.dispose();
   }
 
-  final _navigatorKey = GlobalKey<NavigatorState>();
-  final Map<int, Widget> _pageCache = {};
+  /// The tabs opened so far. A tab is built the first time it is shown and
+  /// kept after that.
+  final Set<int> _visited = {};
 
-  Widget _getPage(int index) {
-    return _pageCache.putIfAbsent(index, () {
-      switch (index) {
-        case 0:
-          return const Library();
-        case 1:
-          return const SearchView();
-        case 2:
-          return Navigator(
-            key: _navigatorKey,
-            onGenerateRoute: (_) =>
-                MaterialPageRoute(builder: (_) => const PlaylistsView()),
-          );
-        case 3:
-          return const SettingsView();
-        default:
-          return const SizedBox.shrink();
-      }
-    });
+  // Library, Playlists and Settings open screens of their own. Each has its
+  // own navigator so those screens sit inside the shell, above the mini
+  // player and the tab bar, instead of covering them.
+  Widget _page(int index) {
+    if (!_visited.contains(index)) return const SizedBox.shrink();
+    final active = index == _currentIndex;
+    return switch (index) {
+      0 => TabNavigator(active: active, root: (_) => const Library()),
+      1 => const SearchView(),
+      2 => TabNavigator(active: active, root: (_) => const PlaylistsView()),
+      3 => TabNavigator(active: active, root: (_) => const SettingsView()),
+      _ => const SizedBox.shrink(),
+    };
   }
 
   @override
   Widget build(BuildContext context) {
     // Only build pages that have been visited
-    if (!_pageCache.containsKey(_currentIndex)) {
-      _getPage(_currentIndex);
-    }
+    _visited.add(_currentIndex);
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,
-        children: List.generate(
-          4,
-          (i) => _pageCache.containsKey(i)
-              ? _pageCache[i]!
-              : const SizedBox.shrink(),
-        ),
+        children: List.generate(4, _page),
       ),
       bottomNavigationBar: SafeArea(
         top: false,
