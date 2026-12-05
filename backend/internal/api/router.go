@@ -26,7 +26,12 @@ import (
 // that does not exist and for one that belongs to another user. The account
 // methods return db.ErrUserExists, db.ErrSetupDone, db.ErrLastAdmin and
 // db.ErrInviteInvalid as their comments say, and sql.ErrNoRows for a missing
-// row. GetSession returns sql.ErrNoRows for a token that is unknown, expired
+// row. The smart playlist methods return sql.ErrNoRows for a smart playlist
+// that does not exist, is not smart, or is another user's, and
+// db.ErrPlaylistExists when the name is taken; PlaylistRules returns nil for
+// a playlist that is not smart. SmartTracks is keyset-paginated like the other
+// lists and returns db.ErrInvalidCursor for a cursor it did not make.
+// GetSession returns sql.ErrNoRows for a token that is unknown, expired
 // or belongs to a disabled user. RecordPlay returns sql.ErrNoRows when the
 // track does not exist.
 // The List methods and QueryTracks are keyset-paginated: they return up to
@@ -56,6 +61,16 @@ type Store interface {
 	RemoveTrackFromPlaylist(playlistID, trackID int64) error
 	DeletePlaylist(playlistID int64) error
 	PlaylistAccess(id, userID int64) (system bool, err error)
+	PlaylistRules(id int64) (*models.SmartRules, error)
+	ListSmartPlaylists(userID int64) ([]db.SmartPlaylist, error)
+	GetSmartPlaylist(id, userID int64) (db.SmartPlaylist, error)
+	CreateSmartPlaylist(ownerID int64, name string, rules models.SmartRules) (int64, error)
+	UpdateSmartPlaylist(id, ownerID int64, name *string, rules *models.SmartRules) error
+	SmartTracks(q db.SmartQuery) (models.Page[models.Track], error)
+	CountSmartTracks(q db.SmartQuery) (int, error)
+	DecadeCounts() ([]db.DecadeCount, error)
+	AudiobookFolders() ([]string, error)
+	SetAudiobookFolders(folders []string) error
 	RecordPlay(p db.NewPlay) (int64, error)
 
 	CreateFirstAdmin(username, passwordHash string, now time.Time) (models.User, error)
@@ -234,6 +249,14 @@ func NewRouter(opts Options) *Router {
 	a.handleV1("GET /playlists", a.v1ListPlaylists)
 	a.handleV1("GET /playlists/{id}/tracks", a.v1PlaylistTracks)
 
+	// New in /api/v1 only: smart playlists. The built-in ones and the user's own
+	// are listed with the playlists and read through /playlists/{id}/tracks.
+	a.handleV1("POST /smart-playlists", a.createSmartPlaylist)
+	a.handleV1("POST /smart-playlists/preview", a.previewSmartPlaylist)
+	a.handleV1("PATCH /smart-playlists/{id}", a.updateSmartPlaylist)
+	a.adminV1("GET /settings/audiobook-folders", a.getAudiobookFolders)
+	a.adminV1("PUT /settings/audiobook-folders", a.putAudiobookFolders)
+
 	// New in /api/v1 only: the peak waveform of one track, a play of one track
 	// by the signed-in user, and a cover by the hash of its content.
 	a.handleV1("GET /tracks/{id}/waveform", a.trackWaveform)
@@ -305,6 +328,9 @@ func (a *Router) publicBoth(pattern string, h handlerFunc) {
 	a.public(pattern, h)
 	a.public(v1Pattern(pattern), h)
 }
+
+// adminV1 registers a route under /api/v1 that needs a signed-in admin.
+func (a *Router) adminV1(pattern string, h handlerFunc) { a.admin(v1Pattern(pattern), h) }
 
 // adminBoth is handleBoth for a route that needs a signed-in admin.
 func (a *Router) adminBoth(pattern string, h handlerFunc) {

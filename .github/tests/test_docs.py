@@ -59,6 +59,7 @@ def routes():
         "handleBoth": ("session", True, True),
         "publicBoth": ("none", True, True),
         "adminBoth": ("admin", True, True),
+        "adminV1": ("admin", True, False),
     }
     full = {}
     src = read(BACKEND / "internal/api/router.go")

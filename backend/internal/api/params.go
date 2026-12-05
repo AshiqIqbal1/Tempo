@@ -63,8 +63,23 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) error {
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	return decodeJSONBody(w, r, dst, false)
+}
+
+// decodeStrictBody is decodeBody for a body that must not carry a field the
+// API does not know. A smart playlist's rules are one: a misspelled rule that
+// was silently ignored would save a playlist that does not mean what it says.
+func decodeStrictBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	return decodeJSONBody(w, r, dst, true)
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, strict bool) error {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	err := json.NewDecoder(r.Body).Decode(dst)
+	dec := json.NewDecoder(r.Body)
+	if strict {
+		dec.DisallowUnknownFields()
+	}
+	err := dec.Decode(dst)
 	if err == nil {
 		return nil
 	}
@@ -75,6 +90,9 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 			code:    "payload_too_large",
 			message: "The request body is too large; the limit is 1 MB.",
 		}
+	}
+	if field, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok && strict {
+		return badRequest("The request body has a field that is not understood: " + field + ".")
 	}
 	return badRequest("The request body must be a JSON object with the expected fields.")
 }

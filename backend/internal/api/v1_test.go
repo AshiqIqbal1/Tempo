@@ -139,10 +139,24 @@ func TestV1EmptyLibraryListsAreEmptyEnvelopes(t *testing.T) {
 			}
 		})
 	}
+	// With no playlists of its own an account still has the built-in smart ones,
+	// and the list is still a single page.
 	e2 := newEnv(t)
-	if got := strings.TrimSpace(e2.get("/api/v1/playlists").Body.String()); got != `{"items":[],"next":null}` {
-		t.Fatalf("/api/v1/playlists with no playlists = %q", got)
+	p := e2.getPage("/api/v1/playlists")
+	if p.Next != nil || len(p.Items) != 3 || len(userPlaylists(p.Items)) != 0 {
+		t.Fatalf("/api/v1/playlists with no playlists = %+v next=%v, want only the three built-in smart playlists", p.Items, p.Next)
 	}
+}
+
+// userPlaylists drops the built-in smart playlists from a playlist list.
+func userPlaylists(items []map[string]any) []map[string]any {
+	var out []map[string]any
+	for _, it := range items {
+		if it["builtin"] != true {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 // Criterion: the limit is capped at 500, and defaults to 100.
@@ -384,7 +398,8 @@ func TestV1PlaylistsListAndEmptyPlaylist(t *testing.T) {
 	e.addPlaylist("B list", tid)
 	e.addPlaylist("A list")
 	p := e.getPage("/api/v1/playlists")
-	if len(p.Items) != 2 || p.Next != nil || p.Items[0]["name"] != "A list" || p.Items[1]["track_count"] != float64(1) {
+	items := userPlaylists(p.Items)
+	if len(items) != 2 || p.Next != nil || items[0]["name"] != "A list" || items[1]["track_count"] != float64(1) {
 		t.Fatalf("playlists = %+v next=%v", p.Items, p.Next)
 	}
 }

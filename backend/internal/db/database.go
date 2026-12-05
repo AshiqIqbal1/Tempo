@@ -198,12 +198,27 @@ func (db *DB) queryTracks(query string, args ...any) ([]models.Track, error) {
 // Size and MtimeNs describe the file when it was read (its length in bytes and
 // modification time in nanoseconds since the Unix epoch); a scan compares them
 // with the file to decide whether to read it again.
+//
+// AddedAt is when the track joined the library, for the "added in the last N
+// days" rule and the order by date added. The zero time means now (InsertTrack)
+// or the scan's time (UpsertTracks). It is only read for a row that is new: a
+// track that is stored keeps the date it has.
 type NewTrack struct {
 	models.Track
 	Art, Thumbnail []byte
 	ArtRef         string
 	Playlists      []string
 	Size, MtimeNs  int64
+	AddedAt        time.Time
+}
+
+// addedAt is the time to store as the date a new track was added: its own
+// AddedAt, or fallback when it has none.
+func (t NewTrack) addedAt(fallback time.Time) int64 {
+	if t.AddedAt.IsZero() {
+		return fallback.Unix()
+	}
+	return t.AddedAt.Unix()
 }
 
 // notMissing keeps a query to tracks whose file a scan can still find. A
@@ -217,6 +232,7 @@ const notMissing = "missing_since IS NULL"
 // returns the id of the track stored at that path and whether this call
 // created it.
 func (db *DB) InsertTrack(t NewTrack) (id int64, created bool, err error) {
+	now := time.Now()
 	err = db.inTx(func(tx *sql.Tx) error {
 		switch err := tx.QueryRow("SELECT id FROM tracks WHERE path = ?", t.Path).Scan(&id); {
 		case err == nil:
@@ -225,10 +241,10 @@ func (db *DB) InsertTrack(t NewTrack) (id int64, created bool, err error) {
 			return err
 		}
 		if err := tx.QueryRow(`
-			INSERT INTO tracks (title, artist, album, path, year, genre, duration, size, mtime_ns, scanned_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO tracks (title, artist, album, path, year, genre, duration, size, mtime_ns, scanned_at, added_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			RETURNING id
-		`, t.Title, t.Artist, t.Album, t.Path, t.Year, t.Genre, t.Duration, t.Size, t.MtimeNs, time.Now().Unix()).Scan(&id); err != nil {
+		`, t.Title, t.Artist, t.Album, t.Path, t.Year, t.Genre, t.Duration, t.Size, t.MtimeNs, now.Unix(), t.addedAt(now)).Scan(&id); err != nil {
 			return err
 		}
 		if t.hasArt() {
@@ -314,17 +330,23 @@ func ensurePlaylist(tx *sql.Tx, name string) (int64, error) {
 	return id, err
 }
 
+// notSmart keeps a query over playlists p to the ordinary ones. A smart
+// playlist has no entries of its own, so the lists that read entries (and the
+// voice and assistant lookups built on them) must not offer it as an empty one.
+const notSmart = "NOT EXISTS (SELECT 1 FROM smart_playlists sp WHERE sp.playlist_id = p.id)"
+
 // GetPlaylists returns the playlists a user can see: the ones they own and the
 // shared system playlists, in name order. A playlist that has no owner and is
 // not a system playlist (the single-user releases made those, and the first
-// admin adopts them) is visible to no one.
+// admin adopts them) is visible to no one. Smart playlists are left out; see
+// ListSmartPlaylists.
 func (db *DB) GetPlaylists(userID int64) ([]models.Playlist, error) {
 	rows, err := db.read.Query(`
 		SELECT p.id, p.name, COUNT(t.id) as track_count
 		FROM playlists p
 		LEFT JOIN playlist_tracks pt ON p.id = pt.playlist_id
 		LEFT JOIN tracks t ON t.id = pt.track_id AND t.`+notMissing+`
-		WHERE p.owner_id = ? OR p.kind = 'system'
+		WHERE (p.owner_id = ? OR p.kind = 'system') AND `+notSmart+`
 		GROUP BY p.id
 		ORDER BY p.name, p.id
 	`, userID)

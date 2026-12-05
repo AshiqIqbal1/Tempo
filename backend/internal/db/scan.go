@@ -72,10 +72,10 @@ func (db *DB) UpsertTracks(ctx context.Context, tracks []NewTrack, scannedAt tim
 				}
 			case errors.Is(err, sql.ErrNoRows):
 				if err := tx.QueryRowContext(ctx, `
-					INSERT INTO tracks (title, artist, album, path, year, genre, duration, size, mtime_ns, scanned_at)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					INSERT INTO tracks (title, artist, album, path, year, genre, duration, size, mtime_ns, scanned_at, added_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 					RETURNING id
-				`, t.Title, t.Artist, t.Album, t.Path, t.Year, t.Genre, t.Duration, t.Size, t.MtimeNs, scannedAt.Unix()).Scan(&id); err != nil {
+				`, t.Title, t.Artist, t.Album, t.Path, t.Year, t.Genre, t.Duration, t.Size, t.MtimeNs, scannedAt.Unix(), t.addedAt(scannedAt)).Scan(&id); err != nil {
 					return err
 				}
 			default:

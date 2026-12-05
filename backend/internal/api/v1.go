@@ -159,16 +159,8 @@ func (a *Router) v1AlbumTracks(w http.ResponseWriter, r *http.Request) error {
 	return a.writeTrackPage(w, r, page)
 }
 
-func (a *Router) v1ListPlaylists(w http.ResponseWriter, r *http.Request) error {
-	playlists, err := a.store.GetPlaylists(principalFrom(r).user.ID)
-	if err != nil {
-		return internalError(err)
-	}
-	return writeJSON(w, r, http.StatusOK, singlePage(playlists))
-}
-
 func (a *Router) v1PlaylistTracks(w http.ResponseWriter, r *http.Request) error {
-	id, err := pathID(r, "id", "Playlist")
+	id, err := playlistPathID(r)
 	if err != nil {
 		return err
 	}
@@ -176,8 +168,22 @@ func (a *Router) v1PlaylistTracks(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	if _, err := a.visiblePlaylist(r, id); err != nil {
+	if id < 0 {
+		b, ok, err := a.builtinByID(id)
+		switch {
+		case err != nil:
+			return internalError(err)
+		case !ok:
+			return errPlaylistNotFound
+		}
+		return a.smartTrackPage(w, r, b.rules, b.folders, after, limit)
+	}
+	info, err := a.visiblePlaylist(r, id)
+	if err != nil {
 		return err
+	}
+	if info.rules != nil {
+		return a.smartTrackPage(w, r, *info.rules, nil, after, limit)
 	}
 	page, err := a.store.ListPlaylistTracks(id, after, limit)
 	if err != nil {

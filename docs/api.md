@@ -43,7 +43,7 @@ Under `/api/v1` every list answers one envelope:
 | `/api/v1/artists` | name, ignoring case; every artist is listed, and `?q=` keeps the names that contain the text |
 | `/api/v1/artists/tracks?name=...` | album, title, id |
 | `/api/v1/albums/tracks?album=...&artist=...` | track id |
-| `/api/v1/playlists/{id}/tracks` | position in the playlist |
+| `/api/v1/playlists/{id}/tracks` | position in the playlist; a smart playlist uses its own order, see [Smart playlists](#smart-playlists) |
 
 `/api/v1/tracks/shuffle` and `/api/v1/playlists` return all their results in one page (`next` is `null`).
 
@@ -74,6 +74,59 @@ Search runs on an FTS5 index with the trigram tokenizer (`track_search`, created
 Measured on a generated library of 20,000 tracks (`go test -bench Search ./internal/db`, Apple M3 Pro), a page of 30 takes under 1 ms for an artist or an accented name, about 3 ms for several words, 20 ms for a common three-letter word, and 30 to 40 ms for a one-letter query, a typo or a query with no match. Migration 9 indexes 20,000 existing tracks in about 0.2 s and 100,000 in about 1.3 s, backup included.
 
 The assistant's `search_library` tool uses the same index and ranking when it searches by words in the default order, so it also finds `beyonce` and `radiohed`. Its other orders (by year, by title, at random) and its filter-only searches keep their own query.
+
+## Smart playlists
+
+A smart playlist fills itself from rules, and is worked out again each time it is read, so it is always current. Nothing is added to it by hand. `GET /api/v1/playlists` lists them with the other playlists, and `GET /api/v1/playlists/{id}/tracks` reads one the way it reads any playlist: the same `{"items":[...],"next":"..."}` envelope, `limit` and `after`. The unprefixed routes do not know smart playlists and never list them.
+
+A smart playlist in the list has `"smart":true`. An ordinary playlist has no `smart` key. A smart playlist you made also has its `rules`, so an editor can show them. The built-in ones have `"builtin":true` instead, no `rules`, and a negative `id`. `track_count` is how many tracks it holds now.
+
+### Built-in playlists
+
+Every account has these, and no one can rename, edit or delete them (`403`, code `smart_playlist_built_in`). They read your own plays only.
+
+| `id` | Name | Tracks |
+|------|------|--------|
+| `-1` | Recently added | The 100 newest tracks |
+| `-2` | Most played | The 100 tracks you played most, most first |
+| `-3` | Never played | Tracks you never played, newest first |
+| `-4` | Audiobooks | Tracks under the audiobook folders, in path order. Listed only once an admin sets folders, see below |
+| `-1990`, `-2000`, ... | `1990s`, `2000s`, ... | Tracks from that decade. There is one for each decade the library has a track from, and the id is the first year of the decade, negated |
+
+### Your own
+
+`POST /api/v1/smart-playlists` saves one: `{"name":"Unheard 90s","rules":{"decade":1990,"max_plays":0}}` answers `201` with the playlist as the list shows it. `rules` is required and may be empty, which keeps every track. `PATCH /api/v1/smart-playlists/{id}` renames it, replaces its rules, or both (`{"name":"..."}`, `{"rules":{...}}`). `DELETE /api/v1/playlists/{id}` deletes it. The name follows the playlist rule: one name once per person, smart or not (`409`). A body with a field the API does not know is a `400` that names it, so a misspelled rule is never saved as a playlist that means something else.
+
+`POST /api/v1/smart-playlists/preview` takes `{"rules":{...}}` and answers `{"count":12}`, the number of tracks those rules keep for you, without saving anything.
+
+Adding a track to a smart playlist or removing one is refused for everyone, an admin included, with `403` and the code `smart_playlist_read_only`. Change its rules instead. Another person's smart playlist is a `404`, the same as an id that does not exist.
+
+### Rules
+
+Every rule that is set must match (they combine with AND). A rule left out, or at its zero value, is not set.
+
+| Rule | Keeps |
+|------|-------|
+| `artist`, `album`, `genre` | Tracks whose tag contains the text, ignoring case and accents, like the filters of `GET /api/v1/tracks` |
+| `year` | One year |
+| `year_min`, `year_max` | A range of years, either end optional. A track with no year is never inside a range that has an end |
+| `decade` | `1990` for 1990 to 1999 |
+| `played_within_days` | Tracks you played in the last N days |
+| `min_plays`, `max_plays` | Tracks you played at least or at most N times. `"max_plays":0` is tracks you never played |
+| `liked` | Tracks in your playlist called `Liked Songs`, the one "like this" adds to |
+| `added_within_days` | Tracks that joined the library in the last N days |
+| `order` | `recently_added`, `most_played` or `random`. Left out, tracks come in library order (track id) |
+| `limit` | Keep the first N tracks of the order (at most 5000). `0` keeps them all |
+
+The tag rules use the track query that search and the track list use, so they match the same tracks. A track whose file is missing is never listed or counted. `most_played` puts the track with the latest play first among equals. `random` is a new shuffle each time you open the playlist, and the pages of one walk through it are one shuffle, so no track repeats.
+
+A track's date added is the time a scan first found its file. For tracks stored before smart playlists existed it is the file's modification time, or the time of the scan that read it, or unknown (the oldest) when neither was stored.
+
+Because a smart playlist is worked out for each page, its `after` cursor holds a position in the list rather than a key. A track added or played between two pages can shift the rest of the list by one place.
+
+### Audiobook folders
+
+The Audiobooks playlist reads the folders an admin lists, and has none until they do: nothing is assumed. `GET /api/v1/settings/audiobook-folders` shows them and `PUT /api/v1/settings/audiobook-folders` replaces them: `{"folders":["Books/Piranesi","Books/Project Hail Mary"]}`. Each is a folder inside `MUSIC_DIR`, written with forward slashes and relative to it (not an absolute path, not `..`, not the music folder itself); the server cleans them and drops repeats, and at most 50 are kept. An empty list takes the Audiobooks playlist away. Both routes are for admins. The shared `Audiobooks` auto playlist that a scan fills is a separate, ordinary playlist and is not changed by this setting.
 
 ## Streaming quality
 
