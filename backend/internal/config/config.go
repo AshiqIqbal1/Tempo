@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
 )
@@ -39,6 +40,9 @@ type Config struct {
 	// X-Forwarded-For header is believed when counting sign-in attempts per
 	// client. Empty trusts no one.
 	TrustedProxies []netip.Prefix
+	// ScanInterval is TEMPO_SCAN_INTERVAL: how often the library is scanned on a
+	// schedule, default 6h. Zero turns the schedule off.
+	ScanInterval time.Duration
 	// Assistant holds the TEMPO_ASSISTANT_* settings: provider, model, key and
 	// spending limits for the chat assistant. It is off unless a provider is set.
 	Assistant Assistant
@@ -50,7 +54,7 @@ func (c Config) Addr() string { return ":" + strconv.Itoa(c.Port) }
 // Load reads settings through getenv (os.Getenv in production) and reports
 // every invalid setting at once.
 func Load(getenv func(string) string) (Config, error) {
-	cfg := Config{DBPath: "./tempo.db", Port: 8081, LogLevel: slog.LevelInfo, LogFormat: "text"}
+	cfg := Config{DBPath: "./tempo.db", Port: 8081, LogLevel: slog.LevelInfo, LogFormat: "text", ScanInterval: DefaultScanInterval}
 	var errs []error
 
 	cfg.MusicDir = getenv("MUSIC_DIR")
@@ -100,6 +104,15 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 
+	if v := strings.TrimSpace(getenv("TEMPO_SCAN_INTERVAL")); v != "" {
+		d, err := parseScanInterval(v)
+		if err != nil {
+			errs = append(errs, err)
+		} else {
+			cfg.ScanInterval = d
+		}
+	}
+
 	if v := strings.TrimSpace(getenv("TEMPO_TRUSTED_PROXIES")); v != "" {
 		proxies, err := parseTrustedProxies(v)
 		if err != nil {
@@ -127,6 +140,27 @@ func Load(getenv func(string) string) (Config, error) {
 	errs = append(errs, assistantErrs...)
 
 	return cfg, errors.Join(errs...)
+}
+
+// DefaultScanInterval is how often the library is scanned when
+// TEMPO_SCAN_INTERVAL is not set.
+const DefaultScanInterval = 6 * time.Hour
+
+// minScanInterval keeps a typo from turning the schedule into a busy loop.
+const minScanInterval = time.Minute
+
+// parseScanInterval reads TEMPO_SCAN_INTERVAL: a duration such as 30m or 12h of
+// at least a minute, or 0 or off to turn the schedule off.
+func parseScanInterval(v string) (time.Duration, error) {
+	switch strings.ToLower(v) {
+	case "0", "off", "disabled":
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < minScanInterval {
+		return 0, fmt.Errorf("TEMPO_SCAN_INTERVAL %q is not valid: use a duration of at least 1m such as 30m or 12h, or off to turn scheduled scans off", v)
+	}
+	return d, nil
 }
 
 // parseTrustedProxies reads a comma-separated list of IP addresses or CIDR

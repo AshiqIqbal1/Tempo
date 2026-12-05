@@ -23,9 +23,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
@@ -88,6 +90,16 @@ func (p *Progress) Snapshot() Summary {
 	}
 }
 
+// Dir is a directory a scan is limited to. A file watcher names the directories
+// where something changed, so a new album is found without walking the library.
+type Dir struct {
+	// Path is the directory, inside the music folder.
+	Path string
+	// Recursive includes the folders below it. A directory that was created,
+	// removed or renamed needs it; one where only a file changed does not.
+	Recursive bool
+}
+
 // Options tunes a scan. The zero value is right for production.
 type Options struct {
 	// Reader reads the files that need reading. Default: TagReader.
@@ -97,6 +109,12 @@ type Options struct {
 	Workers int
 	// BatchSize is how many tracks are written per transaction. Default 500.
 	BatchSize int
+	// Dirs limits the scan to these directories. Only audio files in them are
+	// seen, and only tracks in them can be marked missing. A directory that no
+	// longer exists counts as empty, so removing an album marks its tracks
+	// missing. Directories outside the music folder are ignored. Empty means
+	// the whole music folder.
+	Dirs []Dir
 	// Progress, if set, receives the live counts.
 	Progress *Progress
 	// Logger receives per-file warnings. Default: slog.Default().
@@ -161,6 +179,10 @@ type result struct {
 func Scan(ctx context.Context, dir string, database *db.DB, opts Options) (Summary, error) {
 	opts = opts.withDefaults()
 	s := &scan{dir: dir, db: database, opts: opts, p: opts.Progress}
+	if len(opts.Dirs) > 0 {
+		s.scoped = true
+		s.scope = normalizeDirs(dir, opts.Dirs, opts.Logger)
+	}
 	err := s.run(ctx)
 	if err != nil && ctx.Err() != nil {
 		err = ctx.Err()
@@ -175,11 +197,17 @@ type scan struct {
 	p    *Progress
 	art  *artCache
 
+	// scoped is set when the scan covers only scope, a cleaned list without
+	// overlaps, instead of the whole folder.
+	scoped bool
+	scope  []Dir
+
 	unreadableLogged atomic.Int64
 }
 
 func (s *scan) run(parent context.Context) error {
-	if err := checkRoot(s.dir); err != nil {
+	rootEmpty, err := checkRoot(s.dir)
+	if err != nil {
 		return err
 	}
 	index, err := s.db.ScanIndex(parent)
@@ -196,6 +224,12 @@ func (s *scan) run(parent context.Context) error {
 		if !e.Missing {
 			present++
 		}
+	}
+
+	// A scan of a few directories cannot tell an unmounted drive from an
+	// emptied folder by what it walks, so it looks at the folder itself.
+	if s.scoped && rootEmpty && present > 0 {
+		return fmt.Errorf("the music folder %s has no audio files, but the library lists %d tracks; not marking them missing", s.dir, present)
 	}
 
 	ctx, cancel := context.WithCancel(parent)
@@ -247,7 +281,7 @@ func (s *scan) run(parent context.Context) error {
 		}
 		s.p.restored.Add(int64(len(w.restore)))
 	}
-	if len(w.seen) == 0 && present > 0 {
+	if !s.scoped && len(w.seen) == 0 && present > 0 {
 		return fmt.Errorf("the music folder %s has no audio files, but the library lists %d tracks; not marking them missing", s.dir, present)
 	}
 	var gone []int64
@@ -255,10 +289,13 @@ func (s *scan) run(parent context.Context) error {
 		if e.Missing {
 			continue
 		}
-		if _, ok := w.seen[path]; ok || w.underUnreadableFolder(path) {
+		if _, ok := w.seen[path]; ok || w.underUnreadableFolder(path) || !s.inScope(path) {
 			continue
 		}
 		gone = append(gone, e.ID)
+	}
+	if s.scoped && len(w.seen) == 0 && present > 0 && len(gone) == present {
+		return fmt.Errorf("the music folder %s has no audio files, but the library lists %d tracks; not marking them missing", s.dir, present)
 	}
 	if err := s.db.MarkMissing(parent, gone, time.Now()); err != nil {
 		return fmt.Errorf("marking missing tracks: %w", err)
@@ -276,24 +313,76 @@ func (s *scan) run(parent context.Context) error {
 }
 
 // checkRoot fails, naming the folder and the operating system error, unless
-// dir is a folder the scan can list.
-func checkRoot(dir string) error {
+// dir is a folder the scan can list. It also reports whether the folder has
+// nothing in it at all.
+func checkRoot(dir string) (empty bool, err error) {
 	f, err := os.Open(dir)
 	if err != nil {
-		return fmt.Errorf("cannot read the music folder: %w", err)
+		return false, fmt.Errorf("cannot read the music folder: %w", err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return fmt.Errorf("cannot read the music folder: %w", err)
+		return false, fmt.Errorf("cannot read the music folder: %w", err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("the music folder %s is not a directory", dir)
+		return false, fmt.Errorf("the music folder %s is not a directory", dir)
 	}
-	if _, err := f.Readdirnames(1); err != nil && !errors.Is(err, io.EOF) {
-		return fmt.Errorf("cannot read the music folder: %w", err)
+	if _, err := f.Readdirnames(1); errors.Is(err, io.EOF) {
+		return true, nil
+	} else if err != nil {
+		return false, fmt.Errorf("cannot read the music folder: %w", err)
 	}
-	return nil
+	return false, nil
+}
+
+// normalizeDirs cleans the directories a scan was asked to cover, drops those
+// outside the music folder (with a warning), and merges duplicates and those
+// that lie inside a recursive entry, so no file is looked at twice.
+func normalizeDirs(root string, dirs []Dir, log *slog.Logger) []Dir {
+	prefix := strings.TrimRight(filepath.Clean(root), string(filepath.Separator)) + string(filepath.Separator)
+	recursive := map[string]bool{}
+	for _, d := range dirs {
+		p := filepath.Clean(d.Path)
+		if p+string(filepath.Separator) != prefix && !strings.HasPrefix(p, prefix) {
+			log.Warn("ignoring a directory outside the music folder", "path", d.Path)
+			continue
+		}
+		recursive[p] = recursive[p] || d.Recursive
+	}
+	var out []Dir
+	for p, rec := range recursive {
+		covered := false
+		for q, qrec := range recursive {
+			if qrec && q != p && strings.HasPrefix(p, strings.TrimRight(q, string(filepath.Separator))+string(filepath.Separator)) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			out = append(out, Dir{Path: p, Recursive: rec})
+		}
+	}
+	slices.SortFunc(out, func(a, b Dir) int { return cmp.Compare(a.Path, b.Path) })
+	return out
+}
+
+// inScope reports whether a scan that did not find path may conclude that it is
+// gone: always for a full scan, and for a scoped one only inside its directories.
+func (s *scan) inScope(path string) bool {
+	if !s.scoped {
+		return true
+	}
+	for _, d := range s.scope {
+		if d.Recursive {
+			if strings.HasPrefix(path, strings.TrimRight(d.Path, string(filepath.Separator))+string(filepath.Separator)) {
+				return true
+			}
+		} else if filepath.Dir(path) == d.Path {
+			return true
+		}
+	}
+	return false
 }
 
 // walker finds the files that need reading.
@@ -311,17 +400,43 @@ func (w *walker) walk(ctx context.Context, jobs chan<- job) error {
 	// A trailing separator makes the walk follow the folder if it is a symbolic
 	// link; stored paths still start with dir as configured.
 	root := strings.TrimRight(w.dir, string(filepath.Separator)) + string(filepath.Separator)
-	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	if !w.scoped {
+		return w.walkDir(ctx, jobs, root, true, root)
+	}
+	for _, d := range w.scope {
+		start := d.Path
+		if start+string(filepath.Separator) == root || filepath.Clean(root) == start {
+			start = root
+		}
+		if err := w.walkDir(ctx, jobs, start, d.Recursive, ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// walkDir looks at the audio files under start, below its subfolders too when
+// recursive is set. strict is the music folder itself, whose failure fails the
+// scan; any other start that cannot be listed is an unreadable folder, or gone.
+func (w *walker) walkDir(ctx context.Context, jobs chan<- job, start string, recursive bool, strict string) error {
+	return filepath.WalkDir(start, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if err != nil {
-			if d == nil || path == root || path == w.dir {
+			if strict != "" && (d == nil || path == strict || path == w.dir) {
 				return fmt.Errorf("cannot read the music folder: %w", err)
+			}
+			if path == start && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)) {
+				w.opts.Logger.Debug("a directory the scan was asked about is gone", "path", path)
+				return nil
 			}
 			w.unreadable = append(w.unreadable, path)
 			w.opts.Logger.Warn("skipping a folder the scan cannot read; its tracks stay as they are", "path", path, "error", err)
 			return nil
+		}
+		if d.IsDir() && !recursive && path != start {
+			return fs.SkipDir
 		}
 		if d.IsDir() || !audioExts[strings.ToLower(filepath.Ext(d.Name()))] {
 			return nil

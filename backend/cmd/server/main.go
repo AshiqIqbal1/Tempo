@@ -89,10 +89,11 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 		return err
 	}
 
-	// One manager owns the only scan goroutine. The startup scan, POST /scan and
-	// any later trigger (a file watcher, a schedule) all go through it.
+	// One manager owns the only scan goroutine. The startup scan, POST /scan, the
+	// file watcher and the schedule all go through it. A watcher scan covers
+	// only the directories that changed.
 	scans := scanner.NewManager(ctx, func(ctx context.Context, p *scanner.Progress) (scanner.Summary, error) {
-		return scanner.Scan(ctx, cfg.MusicDir, database, scanner.Options{Progress: p, Logger: logger})
+		return scanner.Scan(ctx, cfg.MusicDir, database, scanner.Options{Progress: p, Logger: logger, Dirs: scanner.DirsFrom(ctx)})
 	}, logger)
 
 	transcoder, err := transcode.New(tcCfg)
@@ -145,6 +146,16 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 		"music_dir", cfg.MusicDir, "db_path", cfg.DBPath)
 	warnPlainHTTP(logger, ln.Addr().String())
 
+	// The watcher starts before the startup scan so that nothing copied in
+	// meanwhile is missed. New music appears on its own: a watcher scans the folders that change, and
+	// a schedule scans everything now and then. Both stop with ctx, before the
+	// scan manager is waited for.
+	auto := scanner.StartAuto(ctx, scans, scanner.AutoOptions{
+		Root:     cfg.MusicDir,
+		Interval: cfg.ScanInterval,
+		Logger:   logger,
+	})
+
 	// Scan in the background so the API is available immediately.
 	if _, _, err := scans.Start("startup"); err != nil {
 		logger.Warn("startup scan skipped", "error", err)
@@ -156,6 +167,7 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 	// Either way, stop the scan between two transactions and let it finish the
 	// one it is in before the database closes.
 	stop()
+	auto.Close()
 	if assist != nil {
 		assist.Close()
 	}

@@ -66,7 +66,7 @@ docker compose logs tempo | grep 'Setup code'
 
 ### Library scans
 
-The server scans `MUSIC_DIR` when it starts, and whenever an admin asks, from the app's Settings screen or with `POST /scan`. Only one scan runs at a time; asking while one runs just reports it.
+The server scans `MUSIC_DIR` when it starts, when music appears in it (see [Automatic updates](#automatic-updates)), every six hours, and whenever an admin asks, from the app's Settings screen or with `POST /scan`. Only one scan runs at a time; asking while one runs just reports it.
 
 - **Incremental.** A scan remembers each file's size and modification time and reads only files that are new or changed, so a rescan of an unchanged library takes well under a second per few thousand files. Edited tags, durations and covers reach the library on the next scan and the track keeps its id.
 - **Deleted files.** A track whose file is gone is marked missing: it disappears from lists, search and playlists, but its playlist entries are kept. If a file comes back at the same path, the track returns with the same id. Moving or renaming a file is not recognised: the old path goes missing and the new path is a new track.
@@ -74,7 +74,16 @@ The server scans `MUSIC_DIR` when it starts, and whenever an admin asks, from th
 - **Bad files.** Empty or corrupt files with an audio extension are skipped, counted as unreadable in the scan summary, and tried again on the next scan.
 - **Stopping.** `SIGTERM` stops a running scan between two database writes. Whatever was stored is complete, and the next scan finishes the rest.
 
-`GET /scan` (admin only) reports the scan that is running, or the last one: its state (`idle`, `running`, `completed`, `failed` or `canceled`), what started it, when, a short error if it failed (the details are in the server log), and counts of files seen, unchanged, added, updated, restored, missing and unreadable.
+`GET /scan` (admin only) reports what the scans are doing. `state` is `running` or `idle`, `progress` holds the counts of files seen, unchanged, added, updated, restored, missing and unreadable (live while a scan runs, the last scan's counts when idle), `last_run_at` is when the last scan finished and `last_error` is a short message if it failed (the details are in the server log). Both are `null` when there is nothing to report, and a scan that ends well clears the error. The `scan` object keeps its earlier shape: `state` there is `idle`, `running`, `completed`, `failed` or `canceled`, with what started the scan (`startup`, `api`, `watcher` or `schedule`) and when.
+
+#### Automatic updates
+
+New music does not need a manual scan.
+
+- **Watcher.** The server watches `MUSIC_DIR` and every folder below it. When files are added, changed, removed or renamed, it waits until the folder has been quiet for 10 seconds (copying an album is one scan, not one per file, and a copy that never pauses is scanned after two minutes anyway), then scans only the folders that changed. The scan log line `scan started` lists them in `dirs`; a change in more than 200 folders at once scans everything instead. A new album is in the library about 10 seconds after the copy ends, plus the time to read its files. If a scan is already running, the changes wait for it and go in the next one. The watcher only reads, so a read-only mount works.
+- **Schedule.** Every 6 hours the server scans everything, which is cheap because unchanged files are skipped. This catches what the watcher cannot see. Set `TEMPO_SCAN_INTERVAL` to change it (for example `30m` or `12h`), or `off` to turn it off.
+- **When the watcher cannot start**, the server logs a warning that names the reason, and the schedule carries on. The reasons: the music folder is on a network filesystem (NFS or SMB), where the kernel does not report changes that another machine makes; the limit on watched folders was reached, which on Linux means raising `fs.inotify.max_user_watches` (one watch is needed per folder); too many open files or watchers (`fs.inotify.max_user_instances`); or the filesystem does not report changes at all. To check the mount type, run `stat -f -c %T /path/to/music` on the host. On `nfs` or `cifs`, rely on the schedule and lower `TEMPO_SCAN_INTERVAL` if six hours is too slow.
+- **Safety.** A scan of a few folders keeps the guards above: it fails and marks nothing missing if `MUSIC_DIR` is unreadable or empty while the library has tracks, or if it would leave the library with no audio file at all. A folder that was removed or renamed marks the tracks under it missing, like a full scan.
 
 ### Configuration
 
@@ -87,6 +96,7 @@ The server reads these environment variables and refuses to start, with a messag
 | `TEMPO_PORT` | `8081` | Port to listen on. |
 | `TEMPO_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `TEMPO_LOG_FORMAT` | `text` | `text` or `json`. |
+| `TEMPO_SCAN_INTERVAL` | `6h` | How often the whole library is scanned on a schedule, as a duration of at least `1m` such as `30m` or `12h`. `0` or `off` turns the schedule off. The scan is incremental, so an unchanged library costs little. See [Automatic updates](#automatic-updates). |
 | `TEMPO_ADMIN_USER` | (unset) | Optional. With `TEMPO_ADMIN_PASSWORD_FILE`, creates the first admin at startup instead of using the setup code. Set both or neither. |
 | `TEMPO_ADMIN_PASSWORD_FILE` | (unset) | Optional. Path of a file that holds that admin's password (at least 8 characters). It is read only while no admin exists, so you can delete it after the first start. |
 | `TEMPO_TRUSTED_PROXIES` | (unset) | Optional. Comma-separated IP addresses or CIDR ranges of reverse proxies, for example `127.0.0.1` or `172.18.0.0/16`. Only a request that comes from one of these has its `X-Forwarded-For` header believed, so each real client gets its own sign-in limit. Leave unset when clients connect directly. |
@@ -317,7 +327,7 @@ Every route needs a session token (see [Accounts and signing in](#accounts-and-s
 | GET | `/api/v1/assistant/consent` | `/api/v1` only. The text and lists to show before first use; 503 while the assistant is off |
 | POST | `/api/v1/assistant/chat` | `/api/v1` only. One message, answered as a stream of server-sent events, see [Assistant](#assistant) |
 | POST | `/scan` | Admin only. Start an incremental scan, or report the one already running: `{"status":"scan started"\|"already scanning","scan":{...}}` |
-| GET | `/scan` | Admin only. Status of the running scan, or the last one: `{"scan":{"state":"running","trigger":"api","started_at":"...","summary":{"seen":0,"unchanged":0,"added":0,"updated":0,"restored":0,"missing":0,"unreadable":0}}}` |
+| GET | `/scan` | Admin only. What the scans are doing: `{"scan":{...},"state":"idle"\|"running","progress":{"seen":0,"unchanged":0,"added":0,"updated":0,"restored":0,"missing":0,"unreadable":0},"last_run_at":"..."\|null,"last_error":"..."\|null}`. `scan` is the running scan or the last one, with `state`, `trigger`, `started_at`, `finished_at`, `error` and `summary` |
 
 `limit` is capped at 500. Track `path` values are relative to `MUSIC_DIR`. JSON responses over 1 KB are gzip-compressed when the client sends `Accept-Encoding: gzip`. Errors use one shape, with the status code set to match:
 
