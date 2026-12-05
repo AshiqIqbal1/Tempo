@@ -40,6 +40,7 @@ var migrations = []migration{
 	{8, "chat conversations, messages and model usage", migrateV8, nil},
 	{9, "full-text index of track title, artist, album and genre", migrateV9, nil},
 	{10, "when each track was added, smart playlists and settings", migrateV10, nil},
+	{11, "artist photo records", migrateV11, nil},
 }
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
@@ -721,5 +722,23 @@ func migrateV10(ctx context.Context, tx *sql.Tx) error {
 		`CREATE INDEX idx_tracks_year ON tracks(year)`,
 		`CREATE INDEX idx_tracks_added ON tracks(added_at, id)`,
 		`CREATE INDEX idx_play_events_user_track ON play_events(user_id, track_id, started_at)`,
+	)
+}
+
+// migrateV11 adds the records of the artist photo cache. A record exists once
+// an artist has been looked up: with a hash when a photo was found, without
+// one when none was, so a miss is not looked up again at once. Timestamps are
+// Unix seconds. The images themselves are files next to the database, named by
+// their hash. The settings table that holds the on/off choice comes from
+// migration 10.
+func migrateV11(ctx context.Context, tx *sql.Tx) error {
+	return execAll(ctx, tx,
+		`CREATE TABLE artist_photos (
+			key        TEXT PRIMARY KEY,
+			name       TEXT NOT NULL,
+			hash       TEXT,
+			source_id  TEXT NOT NULL DEFAULT '',
+			checked_at INTEGER NOT NULL
+		)`,
 	)
 }

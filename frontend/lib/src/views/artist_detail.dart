@@ -9,6 +9,7 @@ import 'package:tempo/src/services/service.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/widgets/accent_scope.dart';
 import 'package:tempo/src/widgets/add_to_playlist.dart';
+import 'package:tempo/src/widgets/artist_photo.dart';
 import 'package:tempo/src/widgets/buttons.dart';
 import 'package:tempo/src/widgets/cover.dart';
 import 'package:tempo/src/widgets/format.dart';
@@ -22,10 +23,15 @@ import 'package:tempo/src/widgets/wash.dart';
 class ArtistDetailView extends ConsumerStatefulWidget {
   final String artist;
   final int trackCount;
+
+  /// The address of the artist's photo, from the artist list. Null when the
+  /// server has none, and the header is the fan of album covers as before.
+  final String? photoUrl;
   const ArtistDetailView({
     super.key,
     required this.artist,
     required this.trackCount,
+    this.photoUrl,
   });
 
   @override
@@ -110,7 +116,11 @@ class _ArtistDetailViewState extends ConsumerState<ArtistDetailView> {
           SliverToBoxAdapter(
             child: Stack(
               children: [
-                _CoverFan(tracks: albums.take(3).toList(), urls: thumbnails),
+                _CoverFan(
+                  tracks: albums.take(3).toList(),
+                  urls: thumbnails,
+                  photoUrl: widget.photoUrl,
+                ),
                 PositionedDirectional(
                   top: 0,
                   start: TempoTokens.space.xs,
@@ -193,17 +203,24 @@ class _ArtistDetailViewState extends ConsumerState<ArtistDetailView> {
 }
 
 /// Up to three album covers fanned out: the first album level in the
-/// middle, the others tilted behind it to either side.
+/// middle, the others tilted behind it to either side. With the artist's
+/// [photoUrl] the photo takes the middle and the first two albums tilt behind
+/// it, so the header keeps its shape; the middle falls back to the first
+/// album's cover while the photo loads or if it cannot be had.
 class _CoverFan extends StatelessWidget {
-  const _CoverFan({required this.tracks, required this.urls});
+  const _CoverFan({required this.tracks, required this.urls, this.photoUrl});
 
   /// One track for each album, the first album first.
   final List<TrackModel> tracks;
   final MediaUrls urls;
+  final String? photoUrl;
 
   @override
   Widget build(BuildContext context) {
     const z = TempoTokens.size;
+    // The albums behind the middle: the second and third, or with a photo the
+    // first and second.
+    final behind = photoUrl == null ? tracks.skip(1).toList() : tracks;
     return SizedBox(
       key: const Key('artist-fan'),
       height: z.artistFanHeight,
@@ -212,18 +229,18 @@ class _CoverFan extends StatelessWidget {
           final centre = (constraints.maxWidth - z.artistFanCenterCover) / 2;
           return Stack(
             children: [
-              // Painted first so the first album sits on top.
-              if (tracks.length > 2)
+              // Painted first so the middle sits on top.
+              if (behind.length > 1)
                 Positioned(
                   right: z.artistFanInset,
                   top: z.artistFanSideTopRight,
-                  child: _tilted(2, tracks[2], z.artistFanTiltRight),
+                  child: _tilted(2, behind[1], z.artistFanTiltRight),
                 ),
-              if (tracks.length > 1)
+              if (behind.isNotEmpty)
                 Positioned(
                   left: z.artistFanInset,
                   top: z.artistFanSideTopLeft,
-                  child: _tilted(1, tracks[1], z.artistFanTiltLeft),
+                  child: _tilted(1, behind[0], z.artistFanTiltLeft),
                 ),
               if (tracks.isNotEmpty)
                 Positioned(
@@ -252,12 +269,26 @@ class _CoverFan extends StatelessWidget {
             ? TempoTokens.shadow.coverLarge
             : TempoTokens.shadow.cover,
       ),
-      child: TempoCover(
-        url: urls.art(track.id).toString(),
-        accent: track.accent,
-        size: side,
-        radius: TempoTokens.radius.cardAll,
-      ),
+      child: _face(index, track, side),
+    );
+  }
+
+  /// What a slot shows: the album's cover, or in the middle the photo of the
+  /// artist over that cover.
+  Widget _face(int index, TrackModel track, double side) {
+    final cover = TempoCover(
+      url: urls.art(track.id).toString(),
+      accent: track.accent,
+      size: side,
+      radius: TempoTokens.radius.cardAll,
+    );
+    if (index != 0) return cover;
+    return ArtistPhoto(
+      url: photoUrl,
+      size: side,
+      circle: false,
+      radius: TempoTokens.radius.cardAll,
+      fallback: cover,
     );
   }
 }

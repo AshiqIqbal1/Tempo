@@ -207,7 +207,8 @@ class Routes(unittest.TestCase):
 
     def test_the_extraction_finds_the_known_routes(self):
         for key in (("GET", "/health"), ("POST", "/login"), ("POST", "/scan"),
-                    ("GET", "/api/v1/tracks/{id}/waveform"), ("POST", "/api/v1/assistant/chat")):
+                    ("GET", "/api/v1/tracks/{id}/waveform"), ("POST", "/api/v1/assistant/chat"),
+                    ("PUT", "/api/v1/artist-photos")):
             self.assertIn(key, self.canonical)
         self.assertGreaterEqual(len(self.canonical), 35)
 

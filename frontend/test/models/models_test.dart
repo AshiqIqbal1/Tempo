@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tempo/src/models/artist_photos.dart';
 import 'package:tempo/src/models/library.dart';
 import 'package:tempo/src/models/playlist.dart';
 import 'package:tempo/src/models/track.dart';
@@ -94,6 +95,105 @@ void main() {
       final a = ArtistSummary.tryParse({})!;
       expect(a.name, 'Unknown Artist');
       expect(a.trackCount, 0);
+      expect(a.photoHash, isNull);
+    });
+
+    test('reads the photo hash the server sent', () {
+      final hash = 'a1b2c3d4' * 8;
+      final a = ArtistSummary.tryParse({
+        'artist': 'Band',
+        'track_count': 12,
+        'photo_hash': hash,
+      })!;
+      expect(a.photoHash, hash);
+    });
+
+    test('a photo hash that is not a SHA-256 is ignored', () {
+      // The hash becomes a path segment of a url, so only 64 lower-case hex
+      // digits are believed.
+      for (final bad in <Object?>[
+        '',
+        'abc',
+        '../../etc/passwd',
+        'A1B2C3D4' * 8,
+        'g1b2c3d4' * 8,
+        '${'a1b2c3d4' * 8}0',
+        42,
+        null,
+        ['a1b2c3d4' * 8],
+      ]) {
+        final a = ArtistSummary.tryParse({'artist': 'Band', 'photo_hash': bad});
+        expect(a!.photoHash, isNull, reason: '$bad');
+      }
+    });
+  });
+
+  group('ArtistPhotosStatus.tryParse', () {
+    test('reads the setting and the counts', () {
+      final s = ArtistPhotosStatus.tryParse({
+        'enabled': true,
+        'state': 'running',
+        'artists': 120,
+        'found': 80,
+        'missing': 15,
+        'pending': 25,
+        'last_run_at': null,
+        'last_error': 'the photo service is not answering',
+      })!;
+      expect(s.enabled, isTrue);
+      expect(s.running, isTrue);
+      expect((s.artists, s.found, s.missing, s.pending), (120, 80, 15, 25));
+      expect(s.lastError, 'the photo service is not answering');
+    });
+
+    test('an odd reply never turns the setting on', () {
+      for (final odd in <Object?>[
+        <String, dynamic>{},
+        {'enabled': 'true'},
+        {'enabled': 1},
+        {'enabled': null},
+      ]) {
+        expect(
+          ArtistPhotosStatus.tryParse(odd)!.enabled,
+          isFalse,
+          reason: '$odd',
+        );
+      }
+      expect(ArtistPhotosStatus.tryParse('on'), isNull);
+      expect(ArtistPhotosStatus.tryParse(null), isNull);
+    });
+
+    test('the summary says what is happening', () {
+      expect(
+        const ArtistPhotosStatus(enabled: false).summary,
+        'Off. Artist names stay on your server.',
+      );
+      expect(
+        const ArtistPhotosStatus(enabled: true).summary,
+        'On. No artists to look up yet.',
+      );
+      expect(
+        const ArtistPhotosStatus(
+          enabled: true,
+          artists: 10,
+          found: 4,
+          running: true,
+        ).summary,
+        'Looking up photos. 4 of 10 artists have a photo so far.',
+      );
+      expect(
+        const ArtistPhotosStatus(enabled: true, artists: 10, found: 7).summary,
+        '7 of 10 artists have a photo',
+      );
+      expect(
+        const ArtistPhotosStatus(
+          enabled: true,
+          artists: 10,
+          found: 2,
+          lastError: 'the photo service is not answering',
+        ).summary,
+        '2 of 10 artists have a photo. Stopped early: the photo service is not answering',
+      );
     });
   });
 

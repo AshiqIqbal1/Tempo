@@ -1,4 +1,6 @@
 import 'package:tempo/src/api/api_client.dart';
+import 'package:tempo/src/api/api_exception.dart';
+import 'package:tempo/src/models/artist_photos.dart';
 import 'package:tempo/src/models/library.dart';
 import 'package:tempo/src/models/track.dart';
 import 'package:tempo/src/models/waveform.dart';
@@ -59,6 +61,34 @@ class LibraryRepository {
   Future<Waveform> waveform(int trackId) async {
     final body = await _api.getJson('/api/v1/tracks/$trackId/waveform');
     return Waveform.parse(body);
+  }
+
+  /// The artist photo setting and its progress. Admins only: anyone else gets
+  /// a 403.
+  Future<ArtistPhotosStatus> artistPhotosStatus() async {
+    final body = await _api.getJson('/api/v1/artist-photos');
+    return ArtistPhotosStatus.tryParse(body) ??
+        (throw const BadResponseException());
+  }
+
+  /// Turns the lookup of artist photos on or off, and returns the status.
+  /// Turning it on sends artist names to the photo service.
+  Future<ArtistPhotosStatus> setArtistPhotos({required bool enabled}) async {
+    final body = await _api.putJson('/api/v1/artist-photos', {
+      'enabled': enabled,
+    });
+    return ArtistPhotosStatus.tryParse(body) ??
+        (throw const BadResponseException());
+  }
+
+  /// Asks the server to look up the artists that have no photo yet. A 409
+  /// (the setting is off) is thrown.
+  Future<PhotoRefresh> refreshArtistPhotos() async {
+    final body = await _api.postJson('/api/v1/artist-photos/refresh');
+    return switch (body) {
+      {'status': 'already running'} => PhotoRefresh.alreadyRunning,
+      _ => PhotoRefresh.started,
+    };
   }
 
   Future<ScanStart> scan() async {

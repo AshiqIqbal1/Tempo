@@ -222,6 +222,9 @@ func (db *DB) ListArtists(search, after string, limit int) (models.Page[models.A
 	for _, e := range entries[:min(len(entries), limit+1)] {
 		items = append(items, e.group)
 	}
+	if items, err = db.withPhotos(items); err != nil {
+		return page, err
+	}
 	return makePage(items, limit, func(i int) string {
 		return encodeCursor(cursorArtists, []string{items[i].Artist})
 	}), nil

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/api"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/artistphoto"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/assistant"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/config"
@@ -90,11 +91,32 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 		return err
 	}
 
+	// Artist photos are looked up at an outside service, and only once an admin
+	// has turned that on: the setting is off on a new server, and while it is off
+	// the service makes no request. It runs on its own goroutine, so a scan never
+	// waits for it, and it stops before the database closes because it writes
+	// its records there.
+	photos := artistphoto.New(artistphoto.Options{
+		Store:  database,
+		Source: artistphoto.NewClient(artistphoto.ClientOptions{}),
+		Dir:    filepath.Join(dataDir(cfg.DBPath), "artist-photos"),
+		Logger: logger,
+	})
+	defer photos.Close()
+	if photos.Enabled() {
+		logger.Info("artist photos on: artist names are looked up at Deezer, turn this off in the app's Settings")
+	}
+
 	// One manager owns the only scan goroutine. The startup scan, POST /scan, the
 	// file watcher and the schedule all go through it. A watcher scan covers
-	// only the directories that changed.
+	// only the directories that changed. A scan that ends well asks the photo
+	// service to look up the artists it may have added; that returns at once.
 	scans := scanner.NewManager(ctx, func(ctx context.Context, p *scanner.Progress) (scanner.Summary, error) {
-		return scanner.Scan(ctx, cfg.MusicDir, database, scanner.Options{Progress: p, Logger: logger, Dirs: scanner.DirsFrom(ctx)})
+		sum, err := scanner.Scan(ctx, cfg.MusicDir, database, scanner.Options{Progress: p, Logger: logger, Dirs: scanner.DirsFrom(ctx)})
+		if err == nil {
+			photos.Kick()
+		}
+		return sum, err
 	}, logger)
 
 	transcoder, err := transcode.New(tcCfg)
@@ -139,6 +161,7 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 		Waveforms:      waveforms,
 		Assistant:      assist,
 		Voice:          voiceCommands,
+		ArtistPhotos:   photos,
 		Hasher:         hasher,
 		SetupCode:      setupCode,
 		TrustedProxies: cfg.TrustedProxies,
@@ -177,6 +200,7 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 	if assist != nil {
 		assist.Close()
 	}
+	photos.Close()
 	stopCtx, cancel := context.WithTimeout(context.Background(), scanStopTimeout)
 	defer cancel()
 	if err := scans.Wait(stopCtx); err != nil {

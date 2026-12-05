@@ -53,6 +53,18 @@ Each cover is stored once, however many tracks carry it, under the SHA-256 of it
 
 Thumbnails fit in 256x256 and keep the cover's aspect ratio (a 1200x600 cover gets a 256x128 thumbnail); a cover smaller than that is not enlarged.
 
+## Artist photos
+
+An artist in `GET /artists` and `GET /api/v1/artists` has `photo_hash` when the server has a photo of them (left out otherwise). `GET /api/v1/artist-photos/{hash}` returns the photo. Like a cover, it is named by the SHA-256 of its bytes, so it has `ETag: "<hash>"` and `Cache-Control: private, max-age=31536000, immutable`, a matching `If-None-Match` gets 304, a hash that is not 64 lower-case hexadecimal characters is a 400 and a hash nobody stored is a 404. Any signed-in user may fetch a photo. Every spelling of an artist's name that differs only in case or spacing shares one photo.
+
+The server fetches photos from Deezer only after an admin turns that on, because it sends artist names there; see [Artist photos](../README.md#artist-photos). The three admin routes read and change that setting:
+
+- `GET /api/v1/artist-photos` answers `{"enabled":false,"state":"idle","artists":120,"found":80,"missing":15,"pending":25,"last_run_at":null,"last_error":null}`. `artists` is how many artists the app lists; `found` have a photo, `missing` were looked up and have none, `pending` are still to look up. `state` is `running` while a lookup is in progress.
+- `PUT /api/v1/artist-photos` with `{"enabled":true}` or `{"enabled":false}` saves the setting and answers with the same body. Turning it on starts a lookup in the background and answers at once. Any other body is a 400.
+- `POST /api/v1/artist-photos/refresh` looks up the artists that have no photo or an old result and answers with the same body, plus `"status":"refresh started"` or `"status":"already running"`. It is a 409 with the code `artist_photos_off` while the setting is off, and nothing is sent.
+
+On a server built without the photo service these three answer 503 and no photo is found.
+
 ## Search
 
 `GET /api/v1/tracks/search` and `GET /api/v1/tracks` read the same parameters. The unprefixed `/tracks/search` reads only `q` and `limit`, and returns a plain array.

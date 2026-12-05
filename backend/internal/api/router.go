@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AshiqIqbal1/Tempo/backend/internal/artistphoto"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/assistant"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
@@ -134,6 +135,10 @@ type Options struct {
 	// Voice serves POST /api/v1/voice/resolve. It may be nil, in which case the
 	// route answers 503. It needs no provider, key or network.
 	Voice *voice.Resolver
+	// ArtistPhotos serves the /api/v1/artist-photos routes. It may be nil, in
+	// which case the admin routes answer 503 and no photo is found. The caller
+	// closes it.
+	ArtistPhotos *artistphoto.Service
 	// SetupCode is the one-time code that creates the first admin through
 	// POST /setup. Leave it empty when an admin exists or setup is closed.
 	SetupCode string
@@ -161,6 +166,8 @@ type Router struct {
 	waveforms  *waveform.Analyzer
 	assistant  *assistant.Service
 	voice      *voice.Resolver
+
+	artistPhotos *artistphoto.Service
 
 	hasher      PasswordHasher
 	now         func() time.Time
@@ -193,6 +200,8 @@ func NewRouter(opts Options) *Router {
 		waveforms:  opts.Waveforms,
 		assistant:  opts.Assistant,
 		voice:      opts.Voice,
+
+		artistPhotos: opts.ArtistPhotos,
 
 		hasher:         opts.Hasher,
 		now:            opts.Now,
@@ -270,6 +279,14 @@ func NewRouter(opts Options) *Router {
 
 	// New in /api/v1 only: what a person said, resolved to an action without a model.
 	a.handleV1("POST /voice/resolve", a.voiceResolve)
+
+	// New in /api/v1 only: the photos of artists. Any signed-in user may fetch a
+	// photo by the hash in an artist's photo_hash; only an admin may read or change
+	// the setting that lets the server look photos up, or ask for a refresh.
+	a.handleV1("GET /artist-photos/{hash}", a.artistPhoto)
+	a.adminV1("GET /artist-photos", a.artistPhotosStatus)
+	a.adminV1("PUT /artist-photos", a.setArtistPhotos)
+	a.adminV1("POST /artist-photos/refresh", a.refreshArtistPhotos)
 
 	// Routes that are the same in both trees.
 	a.publicBoth("GET /health", a.health)

@@ -96,6 +96,12 @@ class ApiClient {
     return _decode(response);
   }
 
+  /// PUTs [body] as JSON and returns the decoded response, if any.
+  Future<Object?> putJson(String path, [Object? body]) async {
+    final response = await _send('PUT', resolve(path), body: body);
+    return _decode(response);
+  }
+
   Future<void> delete(String path) async {
     await _send('DELETE', resolve(path));
   }

@@ -23,6 +23,17 @@ New music does not need a manual scan.
 - **When the watcher cannot start**, the server logs a warning that names the reason, and the schedule carries on. The reasons: the music folder is on a network filesystem (NFS or SMB), where the kernel does not report changes that another machine makes; the limit on watched folders was reached, which on Linux means raising `fs.inotify.max_user_watches` (one watch is needed per folder); too many open files or watchers (`fs.inotify.max_user_instances`); or the filesystem does not report changes at all. To check the mount type, run `stat -f -c %T /path/to/music` on the host. On `nfs` or `cifs`, rely on the schedule and lower `TEMPO_SCAN_INTERVAL` if six hours is too slow.
 - **Safety.** A scan of a few folders keeps the guards above: it fails and marks nothing missing if `MUSIC_DIR` is unreadable or empty while the library has tracks, or if it would leave the library with no audio file at all. A folder that was removed or renamed marks the tracks under it missing, like a full scan.
 
+## Artist photos
+
+With artist photos on (see [Artist photos](../README.md#artist-photos)), the server keeps each photo as a file in `artist-photos/` next to the database (`/data/artist-photos` in Docker), named by the SHA-256 of its bytes, and records in the database which artist it belongs to and when the artist was looked up. A lookup runs on a goroutine of its own, one artist at a time, and starts when an admin turns the setting on or asks for a refresh, and after each library scan that ends well. It does nothing while the setting is off.
+
+- **Results are remembered.** A photo is fetched again after half a year, or at once if its file is gone. An artist with no close match is looked up again after two weeks. A failure to reach Deezer is not remembered as "no photo": the artist is tried again at the next run.
+- **A bad connection is cheap.** Each request gets 10 seconds and up to three attempts with a pause of 1 s, then 2 s (or the pause Deezer asks for in `Retry-After`, up to 30 s). A run stops after five failures in a row and says why in `last_error` of `GET /api/v1/artist-photos`.
+- **Only Deezer's own addresses are used.** A photo is downloaded only from an `https` address on `dzcdn.net`, and a redirect elsewhere is refused. A download that is not a picture between 100 and 5000 pixels a side, or is over 4 MB, is dropped.
+- **Cleaning up.** After a run, files that no record points at (a photo that was replaced) are deleted. Files in the folder that are not photos are never touched.
+
+The schema upgrade that adds this (migration 11) adds the `artist_photos` table next to the `settings` table that holds the on/off choice, and like every upgrade it first copies the database to a `tempo.db.pre-v<N>.bak` file, named for the first migration it applies.
+
 ## Shutdown
 
 On `SIGTERM` (for example `docker stop`) the server stops accepting connections and gives running requests up to 8 seconds to finish. Running transcodes are stopped at once and their partial files deleted.

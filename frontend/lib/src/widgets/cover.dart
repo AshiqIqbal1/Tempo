@@ -120,7 +120,7 @@ class TempoCover extends StatelessWidget {
         frameBuilder: (context, child, frame, wasSynchronous) {
           if (wasSynchronous) return child;
           if (frame == null) return _Placeholder(side: side, accent: accent);
-          return _FadeIn(
+          return CoverFadeIn(
             fade: context.motion(TempoTokens.motion.coverFade),
             below: _Placeholder(side: side, accent: accent),
             child: child,
@@ -141,8 +141,13 @@ class TempoCover extends StatelessWidget {
 
 /// The image over its tile. It fades in over [fade]; when that is zero (Motion
 /// off, or Remove animations on) the image simply replaces the tile.
-class _FadeIn extends StatelessWidget {
-  const _FadeIn({required this.fade, required this.below, required this.child});
+class CoverFadeIn extends StatelessWidget {
+  const CoverFadeIn({
+    super.key,
+    required this.fade,
+    required this.below,
+    required this.child,
+  });
 
   final Duration fade;
   final Widget below;

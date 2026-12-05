@@ -38,6 +38,24 @@ type Artwork struct {
 type ArtistGroup struct {
 	Artist     string `json:"artist"`
 	TrackCount int    `json:"track_count"`
+	// PhotoHash names the artist's photo: GET /api/v1/artist-photos/{photo_hash}.
+	// It is empty, and left out of the JSON, for an artist without a photo.
+	PhotoHash string `json:"photo_hash,omitempty"`
+}
+
+// ArtistPhoto is what the server knows about the photo of one artist. A check
+// that found no photo is kept too (Hash is empty), so that the artist is not
+// looked up again at once.
+type ArtistPhoto struct {
+	// Key is db.ArtistKey of the name: every spelling of a name shares a record.
+	Key  string
+	Name string
+	// Hash is the SHA-256 of the image in hex, which is also its file name in
+	// the photo cache. Empty when the check found no photo.
+	Hash string
+	// SourceID is the artist's id at the service the photo came from.
+	SourceID  string
+	CheckedAt time.Time
 }
 
 type AlbumGroup struct {

@@ -96,6 +96,22 @@ void main() {
       );
     });
 
+    test('builds the artist photo URL under /api/v1', () {
+      final hash = 'ab12cd34' * 8;
+      expect(
+        MediaUrls(
+          Uri.parse('http://192.168.1.10:8081'),
+        ).artistPhoto(hash).toString(),
+        'http://192.168.1.10:8081/api/v1/artist-photos/$hash',
+      );
+      expect(
+        MediaUrls(
+          Uri.parse('https://example.com/tempo'),
+        ).artistPhoto(hash).toString(),
+        'https://example.com/tempo/api/v1/artist-photos/$hash',
+      );
+    });
+
     test('keeps a sub-path base', () {
       final urls = MediaUrls(Uri.parse('https://example.com/tempo'));
       expect(
