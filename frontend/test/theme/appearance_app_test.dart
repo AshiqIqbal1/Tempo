@@ -120,7 +120,7 @@ void main() {
       final seen = _Seen();
       await tester.pumpWidget(host(seen.probe));
       await tester.pump();
-      expect(seen.bg!.toARGB32(), 0xFF0B0B0F);
+      expect(seen.bg!.toARGB32(), 0xFF121216);
       expect(seen.motion, isTrue);
     });
 
@@ -167,7 +167,7 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(seen.bg!.toARGB32(), 0xFF0B0B0F);
+      expect(seen.bg!.toARGB32(), 0xFF121216);
       await ref.read(appearanceProvider.notifier).setPureBlack(true);
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));

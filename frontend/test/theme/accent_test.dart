@@ -337,7 +337,8 @@ void main() {
 
   test('the accent tokens come from the token class', () {
     expect(resolveAccent(null).color, TempoTokens.colors.fallbackAccent);
-    expect(TempoTokens.colors.bg.toARGB32(), _bg);
+    // The page is Dark grey; the ink drawn on an accent stays the old near-black.
+    expect(TempoTokens.colors.bg.toARGB32(), 0xFF121216);
     expect(TempoTokens.colors.onAccentDark.toARGB32(), _bg);
     expect(TempoTokens.colors.white.toARGB32(), _white);
   });
