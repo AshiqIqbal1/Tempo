@@ -618,6 +618,105 @@ void main() {
       await rig.settle(5);
       expect(rig.state.closing, isTrue);
     });
+
+    group('with Close voice mode after music starts', () {
+      List<AssistantEvent> playRock(Object? _) => _reply(
+        'Playing rock.',
+        before: [
+          PlayAction('a1', tracks: [card(7)]),
+        ],
+      );
+
+      test('on, it still closes after the music timing', () async {
+        final r = _Rig(
+          settings: const AssistantSettings(closeAfterMusic: true),
+        );
+        addTearDown(r.dispose);
+        r.backend.script = playRock;
+        await r.open();
+        r.input.say('play some rock');
+        await r.settle(5);
+        expect(r.state.closing, isTrue);
+      });
+
+      test(
+        'off, it does not close, and waits paused with the mic shut',
+        () async {
+          final r = _Rig(
+            settings: const AssistantSettings(closeAfterMusic: false),
+          );
+          addTearDown(r.dispose);
+          r.backend.script = playRock;
+          await r.open();
+          r.input.say('play some rock');
+          await r.settle(5);
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+
+          expect(r.state.closing, isFalse);
+          expect(r.client.spoken, [
+            'Playing rock.',
+          ], reason: 'it says so first');
+          expect(r.player.queue.map((t) => t.id), [7]);
+          expect(r.phase, OrbPhase.paused);
+          expect(r.state.orb.reason, PauseReason.silence);
+          expect(r.input.listening, isFalse, reason: 'the mic stays shut');
+        },
+      );
+
+      test('off, a tap on the orb wakes it as it does today', () async {
+        final r = _Rig(
+          settings: const AssistantSettings(closeAfterMusic: false),
+        );
+        addTearDown(r.dispose);
+        r.backend.script = playRock;
+        await r.open();
+        r.input.say('play some rock');
+        await r.settle(5);
+        expect(r.phase, OrbPhase.paused);
+        final listens = r.input.listens;
+
+        await r.voice.onOrbTap();
+
+        expect(r.phase, OrbPhase.listening);
+        expect(r.input.listens, listens + 1);
+        expect(r.state.closing, isFalse);
+      });
+
+      test(
+        'off, a command that starts music does not close it either',
+        () async {
+          final r = _Rig(
+            settings: const AssistantSettings(closeAfterMusic: false),
+          );
+          addTearDown(r.dispose);
+          r.backend.resolver = (_) => songResolution();
+          await r.open();
+          r.input.say('play munbe vaa');
+          await r.settle();
+          expect(r.state.undoId, 'voice-1', reason: 'Undo is still there');
+
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+          expect(r.state.closing, isFalse);
+          expect(r.phase, OrbPhase.paused);
+        },
+      );
+
+      test(
+        'is read when the music starts, so a change counts at once',
+        () async {
+          final r = _Rig();
+          addTearDown(r.dispose);
+          r.backend.script = playRock;
+          await r.open();
+          await r.container
+              .read(assistantSettingsProvider.notifier)
+              .setCloseAfterMusic(false);
+          r.input.say('play some rock');
+          await r.settle(5);
+          expect(r.state.closing, isFalse);
+        },
+      );
+    });
   });
 
   group('when the audio is taken', () {

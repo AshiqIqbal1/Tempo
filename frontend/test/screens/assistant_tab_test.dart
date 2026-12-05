@@ -132,14 +132,19 @@ void main() {
 
   group('the first time', () {
     _tabTest(
-      'the consent screen shows the server text, once',
+      'the consent screen shows the short note, once',
       (tester, ui) async {
         await _openShell(tester, ui);
         await tester.tap(_assistantTab);
         await settleScreen(tester);
-        expect(find.text(testConsent.text), findsOneWidget);
-        expect(find.text('What you type to the assistant.'), findsOneWidget);
-        expect(find.text('Your music files or any audio.'), findsOneWidget);
+        expect(find.text(testConsent.summary!), findsOneWidget);
+        expect(find.text(testConsent.sentShort!), findsOneWidget);
+        expect(find.text(testConsent.notSentShort!), findsOneWidget);
+        expect(find.text(testConsent.warning!), findsOneWidget);
+        // The full note and the lists wait behind Read the full note.
+        expect(find.text(testConsent.text), findsNothing);
+        expect(find.text('What you type to the assistant.'), findsNothing);
+        expect(find.text('Your music files or any audio.'), findsNothing);
         expect(find.byType(ChatPage), findsNothing);
         await tester.tap(find.byKey(const Key('assistant-consent-accept')));
         await settleScreen(tester);
@@ -150,8 +155,29 @@ void main() {
         await settleScreen(tester);
         await tester.tap(_assistantTab);
         await settleScreen(tester);
-        expect(find.text(testConsent.text), findsNothing);
+        expect(find.text(testConsent.summary!), findsNothing);
         expect(find.byType(ChatPage), findsOneWidget);
+      },
+      make: () => AssistantUi(consentAccepted: false),
+    );
+
+    _tabTest(
+      'Read the full note shows the text and both lists above the buttons',
+      (tester, ui) async {
+        await _openShell(tester, ui);
+        await tester.tap(_assistantTab);
+        await settleScreen(tester);
+        await tester.tap(find.byKey(const Key('assistant-consent-more')));
+        await settleScreen(tester);
+        expect(find.text(testConsent.text), findsOneWidget);
+        expect(find.text('What you type to the assistant.'), findsOneWidget);
+        expect(find.text('Your music files or any audio.'), findsOneWidget);
+        expect(find.text('Hide the full note'), findsOneWidget);
+        expect(
+          find.byKey(const Key('assistant-consent-accept')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(ui.storage.readConsent(AssistantUi.scope), isNull);
       },
       make: () => AssistantUi(consentAccepted: false),
     );
@@ -164,7 +190,7 @@ void main() {
         await settleScreen(tester);
         await tester.tap(find.byKey(const Key('assistant-consent-decline')));
         await settleScreen(tester);
-        expect(find.text(testConsent.text), findsNothing);
+        expect(find.text(testConsent.summary!), findsNothing);
         expect(ui.storage.readConsent(AssistantUi.scope), isNull);
       },
       make: () => AssistantUi(consentAccepted: false),
@@ -175,7 +201,7 @@ void main() {
       await tester.tap(_assistantTab);
       await settleScreen(tester);
       expect(find.byType(ChatPage), findsOneWidget);
-      expect(find.text(testConsent.text), findsNothing);
+      expect(find.text(testConsent.summary!), findsNothing);
     });
 
     _tabTest('the screen comes back when the server changes its text', (
@@ -186,7 +212,7 @@ void main() {
       await _openShell(tester, ui);
       await tester.tap(_assistantTab);
       await settleScreen(tester);
-      expect(find.text(testConsent.text), findsOneWidget);
+      expect(find.text(testConsent.summary!), findsOneWidget);
     });
 
     _tabTest(
@@ -203,7 +229,7 @@ void main() {
         ui.backend.consentResult = testConsent;
         await tester.tap(find.byKey(const Key('assistant-consent-retry')));
         await settleScreen(tester);
-        expect(find.text(testConsent.text), findsOneWidget);
+        expect(find.text(testConsent.summary!), findsOneWidget);
       },
       make: () => AssistantUi(consentAccepted: false),
     );

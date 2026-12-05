@@ -11,7 +11,7 @@ import 'package:tempo/src/services/server_config.dart';
 import 'package:tempo/src/theme/appearance_providers.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/appearance.dart';
-import 'package:tempo/src/views/assistant/voice_settings.dart';
+import 'package:tempo/src/views/assistant/assistant_settings.dart';
 import 'package:tempo/src/views/connect_server.dart';
 import 'package:tempo/src/views/streaming_quality.dart';
 import 'package:tempo/src/widgets/equalizer.dart';
@@ -66,10 +66,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     );
   }
 
-  void _openVoice() {
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const VoiceSettingsPage()));
+  void _openAssistant() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const AssistantSettingsPage()),
+    );
   }
 
   void _openAppearance() {
@@ -281,7 +281,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final assistantOn = ref.watch(
       assistantAvailabilityProvider.select((a) => a.visible),
     );
-    final assistant = ref.watch(assistantSettingsProvider);
     // The artist photo setting is the admin's, so a member's phone neither
     // shows it nor asks the server for it.
     final isAdmin = auth is SignedIn && auth.session.isAdmin;
@@ -336,43 +335,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             cardKey: const Key('settings-group-Assistant'),
             children: [
               SettingsRow(
-                key: const Key('settings-row-voice'),
-                icon: Icons.record_voice_over_outlined,
-                title: 'Voice',
-                subtitle: assistant.voiceName ?? 'Phone default',
-                onTap: _openVoice,
-              ),
-              SettingsRow(
-                key: const Key('settings-row-spoken'),
-                icon: Icons.volume_up_outlined,
-                title: 'Spoken replies',
-                subtitle: 'Say the answer aloud in voice mode',
-                onTap: () => ref
-                    .read(assistantSettingsProvider.notifier)
-                    .setSpokenReplies(!assistant.spokenReplies),
-                trailing: Switch(
-                  key: const Key('settings-switch-spoken'),
-                  value: assistant.spokenReplies,
-                  onChanged: ref
-                      .read(assistantSettingsProvider.notifier)
-                      .setSpokenReplies,
-                ),
-              ),
-              SettingsRow(
-                key: const Key('settings-row-captions'),
-                icon: Icons.closed_caption_outlined,
-                title: 'Captions',
-                subtitle: 'Show the words in voice mode',
-                onTap: () => ref
-                    .read(assistantSettingsProvider.notifier)
-                    .setCaptions(!assistant.captions),
-                trailing: Switch(
-                  key: const Key('settings-switch-captions'),
-                  value: assistant.captions,
-                  onChanged: ref
-                      .read(assistantSettingsProvider.notifier)
-                      .setCaptions,
-                ),
+                key: const Key('settings-row-assistant'),
+                icon: Icons.auto_awesome_outlined,
+                title: 'Assistant',
+                subtitle: 'Voice, spoken replies and captions',
+                onTap: _openAssistant,
               ),
             ],
           ),
