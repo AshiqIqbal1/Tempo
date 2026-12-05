@@ -52,6 +52,15 @@ class _LibraryState extends ConsumerState<Library> {
 
   final _emptyRefresh = GlobalKey<RefreshIndicatorState>();
 
+  /// The page's scroll position, so the wash scrolls away with it.
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   /// Reloads what the Library shows. The rows are reloaded with it.
   Future<void> _refresh() async {
     final server = ref.read(currentServerProvider);
@@ -105,11 +114,13 @@ class _LibraryState extends ConsumerState<Library> {
           }
 
           return AccentWash.deep(
+            scroll: _scroll,
             child: RefreshIndicator(
               color: context.accent.color,
               backgroundColor: c.surface2,
               onRefresh: _refresh,
               child: CustomScrollView(
+                controller: _scroll,
                 slivers: [
                   const SliverToBoxAdapter(child: _Heading()),
                   SliverToBoxAdapter(

@@ -560,6 +560,25 @@ void main() {
       );
     });
 
+    libraryTest('the wash scrolls up with the page and fades out', (
+      tester,
+      server,
+    ) async {
+      await open(tester, server, height: 700);
+      final wash = find.byKey(const Key('deeper-wash'));
+      expect(tester.getTopLeft(wash).dy, 0, reason: 'at the top of the page');
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -300));
+      await tester.pump();
+      expect(
+        tester.getTopLeft(wash).dy,
+        closeTo(-300, 1),
+        reason: 'it moved up as much as the page did',
+      );
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 300));
+      await tester.pump();
+      expect(tester.getTopLeft(wash).dy, closeTo(0, 1), reason: 'and back');
+    });
+
     libraryTest('the scaffold behind the page is Dark grey too', (
       tester,
       server,
