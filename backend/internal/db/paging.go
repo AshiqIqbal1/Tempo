@@ -116,26 +116,7 @@ func trackPage(tracks []models.Track, limit int, cursorOf func(models.Track) str
 
 // ListTracks returns the tracks after the cursor, in id order.
 func (db *DB) ListTracks(after string, limit int) (models.Page[models.Track], error) {
-	var page models.Page[models.Track]
-	if limit < 1 {
-		return page, errBadLimit
-	}
-	var afterID int64
-	if after != "" {
-		_, ints, err := decodeCursor(after, cursorTracks, 0, 1)
-		if err != nil {
-			return page, err
-		}
-		afterID = ints[0]
-	}
-	query, args := tracksQuery(afterID, limit+1)
-	tracks, err := db.queryTracks(query, args...)
-	if err != nil {
-		return page, err
-	}
-	return trackPage(tracks, limit, func(t models.Track) string {
-		return encodeCursor(cursorTracks, nil, t.ID)
-	}), nil
+	return db.QueryTracks(Query{After: after, Limit: limit})
 }
 
 func tracksQuery(afterID int64, limit int) (string, []any) {

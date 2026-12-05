@@ -15,8 +15,12 @@ import (
 // page, which is an opaque string. next is null on the last page. There is no
 // offset, so a deep page costs the same as the first.
 
-// defaultPageSize is the page size when the client sends no limit.
-const defaultPageSize = 100
+// defaultPageSize is the page size when the client sends no limit. A search
+// answers with fewer by default, as it always has.
+const (
+	defaultPageSize = 100
+	searchPageSize  = 30
+)
 
 var errBadCursor = badRequest("The after parameter must be the next value from the previous page.")
 
@@ -34,6 +38,9 @@ func pageError(err error) error {
 	if errors.Is(err, db.ErrInvalidCursor) {
 		return errBadCursor
 	}
+	if errors.Is(err, db.ErrInvalidQuery) {
+		return errBadSearchText
+	}
 	return internalError(err)
 }
 
@@ -50,25 +57,36 @@ func (a *Router) writeTrackPage(w http.ResponseWriter, r *http.Request, page mod
 	return writeJSON(w, r, http.StatusOK, page)
 }
 
+// v1ListTracks lists the tracks in id order, or in order of relevance when
+// ?q= is given. The filters ?artist=, ?album=, ?genre=, ?year= and ?decade=
+// narrow the list; see trackQuery.
 func (a *Router) v1ListTracks(w http.ResponseWriter, r *http.Request) error {
-	after, limit, err := pageParams(r.URL.Query())
+	q, err := trackQuery(r.URL.Query(), defaultPageSize)
 	if err != nil {
 		return err
 	}
-	page, err := a.store.ListTracks(after, limit)
+	page, err := a.store.QueryTracks(q)
 	if err != nil {
 		return pageError(err)
 	}
 	return a.writeTrackPage(w, r, page)
 }
 
-// v1SearchTracks returns the best matches, at most limit of them, in one page.
+// v1SearchTracks lists the tracks that match ?q= and the filters, best first,
+// keyset-paginated like every list. With no query and no filter it is empty.
 func (a *Router) v1SearchTracks(w http.ResponseWriter, r *http.Request) error {
-	tracks, err := a.searchResults(r)
+	q, err := trackQuery(r.URL.Query(), searchPageSize)
 	if err != nil {
 		return err
 	}
-	return a.writeTrackPage(w, r, singlePage(tracks))
+	if !hasCriteria(q) {
+		return a.writeTrackPage(w, r, singlePage[models.Track](nil))
+	}
+	page, err := a.store.QueryTracks(q)
+	if err != nil {
+		return pageError(err)
+	}
+	return a.writeTrackPage(w, r, page)
 }
 
 // v1ShuffleTracks returns a random sample, at most limit tracks, in one page.
