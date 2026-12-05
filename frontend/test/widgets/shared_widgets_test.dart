@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/buttons.dart';
-import 'package:frontend/src/widgets/cover.dart';
-import 'package:frontend/src/widgets/nav_bar.dart';
-import 'package:frontend/src/widgets/page_header.dart';
-import 'package:frontend/src/widgets/section_header.dart';
-import 'package:frontend/src/widgets/state_view.dart';
-import 'package:frontend/src/widgets/track_row.dart';
-import 'package:frontend/src/widgets/wash.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/buttons.dart';
+import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/widgets/nav_bar.dart';
+import 'package:tempo/src/widgets/page_header.dart';
+import 'package:tempo/src/widgets/section_header.dart';
+import 'package:tempo/src/widgets/state_view.dart';
+import 'package:tempo/src/widgets/track_row.dart';
+import 'package:tempo/src/widgets/wash.dart';
 
 import '../support/screen_harness.dart';
 

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/audio/handler.dart';
-import 'package:frontend/src/widgets/queue_view.dart';
+import 'package:tempo/src/audio/handler.dart';
+import 'package:tempo/src/widgets/queue_view.dart';
 
 import '../support/fakes.dart';
 

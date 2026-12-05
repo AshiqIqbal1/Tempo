@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/cover.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/cover.dart';
 
 /// One track in a list: a cover (or a number), title and artist, and an
 /// optional trailing widget. At least 68 dp tall; it grows rather than

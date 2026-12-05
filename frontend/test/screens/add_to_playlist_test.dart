@@ -3,10 +3,10 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/models/track.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/add_to_playlist.dart';
-import 'package:frontend/src/widgets/sheet_handle.dart';
+import 'package:tempo/src/models/track.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/add_to_playlist.dart';
+import 'package:tempo/src/widgets/sheet_handle.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 

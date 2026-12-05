@@ -1,12 +1,12 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/audio/handler.dart';
-import 'package:frontend/src/data/providers.dart';
-import 'package:frontend/src/services/service.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/cover.dart';
-import 'package:frontend/src/widgets/full_player.dart';
+import 'package:tempo/src/audio/handler.dart';
+import 'package:tempo/src/data/providers.dart';
+import 'package:tempo/src/services/service.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/widgets/full_player.dart';
 
 /// The card above the nav bar: what is playing, play or pause, next, and a
 /// thin progress line. It takes the accent of the song. Tap it for the full

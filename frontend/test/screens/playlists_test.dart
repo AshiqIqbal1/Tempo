@@ -3,11 +3,11 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/views/playlist_detail.dart';
-import 'package:frontend/src/views/playlists.dart';
-import 'package:frontend/src/widgets/cover.dart';
-import 'package:frontend/src/widgets/state_view.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/views/playlist_detail.dart';
+import 'package:tempo/src/views/playlists.dart';
+import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/widgets/state_view.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 

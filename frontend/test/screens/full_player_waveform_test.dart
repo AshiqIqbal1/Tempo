@@ -2,9 +2,9 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/models/track.dart';
-import 'package:frontend/src/widgets/full_player.dart';
-import 'package:frontend/src/widgets/waveform.dart';
+import 'package:tempo/src/models/track.dart';
+import 'package:tempo/src/widgets/full_player.dart';
+import 'package:tempo/src/widgets/waveform.dart';
 import 'package:http/http.dart' as http;
 
 import '../support/screen_harness.dart';

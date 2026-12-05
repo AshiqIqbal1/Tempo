@@ -4,28 +4,28 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/audio/handler.dart';
-import 'package:frontend/src/audio/stream_quality.dart';
-import 'package:frontend/src/audio/stream_quality_providers.dart';
-import 'package:frontend/src/services/server_config.dart';
-import 'package:frontend/src/services/service.dart';
-import 'package:frontend/src/theme/appearance.dart';
-import 'package:frontend/src/theme/appearance_providers.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/views/connect_server.dart';
-import 'package:frontend/src/views/library.dart';
-import 'package:frontend/src/views/playlists.dart';
-import 'package:frontend/src/views/search.dart';
-import 'package:frontend/src/views/settings.dart';
-import 'package:frontend/src/widgets/accent_scope.dart';
-import 'package:frontend/src/widgets/mini_player.dart';
-import 'package:frontend/src/widgets/nav_bar.dart';
+import 'package:tempo/src/audio/handler.dart';
+import 'package:tempo/src/audio/stream_quality.dart';
+import 'package:tempo/src/audio/stream_quality_providers.dart';
+import 'package:tempo/src/services/server_config.dart';
+import 'package:tempo/src/services/service.dart';
+import 'package:tempo/src/theme/appearance.dart';
+import 'package:tempo/src/theme/appearance_providers.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/views/connect_server.dart';
+import 'package:tempo/src/views/library.dart';
+import 'package:tempo/src/views/playlists.dart';
+import 'package:tempo/src/views/search.dart';
+import 'package:tempo/src/views/settings.dart';
+import 'package:tempo/src/widgets/accent_scope.dart';
+import 'package:tempo/src/widgets/mini_player.dart';
+import 'package:tempo/src/widgets/nav_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 late TempoAudioHandler _audioHandler;
 
 const tempoAudioServiceConfig = AudioServiceConfig(
-  androidNotificationChannelId: 'com.example.frontend.channel.audio',
+  androidNotificationChannelId: 'io.github.ashiqiqbal1.tempo.channel.audio',
   androidNotificationChannelName: 'Tempo',
   androidNotificationOngoing: true,
   androidNotificationIcon: 'drawable/ic_stat_tempo',

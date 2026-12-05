@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/widgets/waveform.dart';
+import 'package:tempo/src/widgets/waveform.dart';
 
 List<int> _peaks([int v = 128]) => List.filled(120, v);
 

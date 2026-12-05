@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/audio/eq_store.dart';
+import 'package:tempo/src/audio/eq_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class RecordingTarget implements EqTarget {

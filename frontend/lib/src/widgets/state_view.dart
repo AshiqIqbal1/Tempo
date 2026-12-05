@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:frontend/src/theme/theme.dart';
+import 'package:tempo/src/theme/theme.dart';
 
 /// A full-screen message with an icon tile: empty library, server
 /// unreachable, nothing found. Scrolls instead of overflowing on a short or

@@ -2,10 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/audio/stream_quality.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/views/settings.dart';
-import 'package:frontend/src/views/streaming_quality.dart';
+import 'package:tempo/src/audio/stream_quality.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/views/settings.dart';
+import 'package:tempo/src/views/streaming_quality.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/screen_harness.dart';

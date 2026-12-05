@@ -1,7 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/accent_scope.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/accent_scope.dart';
 
 /// Turns a cover url into an image. The app uses the cached network image;
 /// tests and screenshots swap in local images through [CoverImages].

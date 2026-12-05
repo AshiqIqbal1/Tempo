@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/views/songs.dart';
-import 'package:frontend/src/widgets/buttons.dart';
-import 'package:frontend/src/widgets/state_view.dart';
-import 'package:frontend/src/widgets/track_row.dart';
+import 'package:tempo/src/views/songs.dart';
+import 'package:tempo/src/widgets/buttons.dart';
+import 'package:tempo/src/widgets/state_view.dart';
+import 'package:tempo/src/widgets/track_row.dart';
 
 import '../support/library_server.dart';
 import '../support/screen_harness.dart';

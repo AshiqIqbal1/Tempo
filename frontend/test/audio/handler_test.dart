@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/api/media_urls.dart';
-import 'package:frontend/src/audio/handler.dart';
-import 'package:frontend/src/audio/stream_quality.dart';
-import 'package:frontend/src/models/track.dart';
+import 'package:tempo/src/api/media_urls.dart';
+import 'package:tempo/src/audio/handler.dart';
+import 'package:tempo/src/audio/stream_quality.dart';
+import 'package:tempo/src/models/track.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../support/audio_platform.dart';

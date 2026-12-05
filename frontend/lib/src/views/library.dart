@@ -1,24 +1,24 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/api/media_urls.dart';
-import 'package:frontend/src/audio/handler.dart';
-import 'package:frontend/src/data/providers.dart';
-import 'package:frontend/src/models/library.dart';
-import 'package:frontend/src/services/service.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/views/album_detail.dart';
-import 'package:frontend/src/views/artist_detail.dart';
-import 'package:frontend/src/views/playlists.dart';
-import 'package:frontend/src/views/songs.dart';
-import 'package:frontend/src/widgets/buttons.dart';
-import 'package:frontend/src/widgets/cover.dart';
-import 'package:frontend/src/widgets/format.dart';
-import 'package:frontend/src/widgets/page_header.dart';
-import 'package:frontend/src/widgets/section_header.dart';
-import 'package:frontend/src/widgets/state_view.dart';
-import 'package:frontend/src/widgets/state_views.dart';
-import 'package:frontend/src/widgets/wash.dart';
+import 'package:tempo/src/api/media_urls.dart';
+import 'package:tempo/src/audio/handler.dart';
+import 'package:tempo/src/data/providers.dart';
+import 'package:tempo/src/models/library.dart';
+import 'package:tempo/src/services/service.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/views/album_detail.dart';
+import 'package:tempo/src/views/artist_detail.dart';
+import 'package:tempo/src/views/playlists.dart';
+import 'package:tempo/src/views/songs.dart';
+import 'package:tempo/src/widgets/buttons.dart';
+import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/widgets/format.dart';
+import 'package:tempo/src/widgets/page_header.dart';
+import 'package:tempo/src/widgets/section_header.dart';
+import 'package:tempo/src/widgets/state_view.dart';
+import 'package:tempo/src/widgets/state_views.dart';
+import 'package:tempo/src/widgets/wash.dart';
 
 /// "Good morning", "Good afternoon" or "Good evening" for [now].
 String greetingFor(DateTime now) {

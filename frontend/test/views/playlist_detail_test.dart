@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/models/playlist.dart';
-import 'package:frontend/src/views/playlist_detail.dart';
-import 'package:frontend/src/widgets/buttons.dart';
+import 'package:tempo/src/models/playlist.dart';
+import 'package:tempo/src/views/playlist_detail.dart';
+import 'package:tempo/src/widgets/buttons.dart';
 import 'package:http/http.dart' as http;
 
 import '../support/fakes.dart';

@@ -2,8 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/theme/appearance.dart';
-import 'package:frontend/src/theme/theme.dart';
+import 'package:tempo/src/theme/appearance.dart';
+import 'package:tempo/src/theme/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// E4: Settings > Appearance. The pure parts: what is stored, how it is read

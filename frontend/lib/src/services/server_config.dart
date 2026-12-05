@@ -1,5 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/api/server_url.dart';
+import 'package:tempo/src/api/server_url.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const serverUrlPrefsKey = 'server_url';

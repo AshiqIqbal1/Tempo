@@ -2,16 +2,16 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/main.dart';
-import 'package:frontend/src/views/album_detail.dart';
-import 'package:frontend/src/views/artist_detail.dart';
-import 'package:frontend/src/views/library.dart';
-import 'package:frontend/src/views/playlists.dart';
-import 'package:frontend/src/views/songs.dart';
-import 'package:frontend/src/widgets/buttons.dart';
-import 'package:frontend/src/widgets/cover.dart';
-import 'package:frontend/src/widgets/state_view.dart';
-import 'package:frontend/src/widgets/track_row.dart';
+import 'package:tempo/main.dart';
+import 'package:tempo/src/views/album_detail.dart';
+import 'package:tempo/src/views/artist_detail.dart';
+import 'package:tempo/src/views/library.dart';
+import 'package:tempo/src/views/playlists.dart';
+import 'package:tempo/src/views/songs.dart';
+import 'package:tempo/src/widgets/buttons.dart';
+import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/widgets/state_view.dart';
+import 'package:tempo/src/widgets/track_row.dart';
 
 import '../support/library_server.dart';
 import '../support/screen_harness.dart';

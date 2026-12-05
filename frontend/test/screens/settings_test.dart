@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/theme/appearance.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/views/appearance.dart';
-import 'package:frontend/src/views/settings.dart';
-import 'package:frontend/src/widgets/equalizer.dart';
+import 'package:tempo/src/theme/appearance.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/views/appearance.dart';
+import 'package:tempo/src/views/settings.dart';
+import 'package:tempo/src/widgets/equalizer.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';

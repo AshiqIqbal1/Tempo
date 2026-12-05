@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/theme/theme.dart';
+import 'package:tempo/src/theme/theme.dart';
 
 /// The direction B values on the Tempo UI board (board.css `.dB` and
 /// board.js `DIRS.B`). If the board changes, this table changes with it.

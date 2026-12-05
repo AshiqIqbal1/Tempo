@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/api/server_probe.dart';
-import 'package:frontend/src/api/server_url.dart';
-import 'package:frontend/src/data/providers.dart';
-import 'package:frontend/src/services/server_config.dart';
-import 'package:frontend/src/widgets/tempo_style.dart';
+import 'package:tempo/src/api/server_probe.dart';
+import 'package:tempo/src/api/server_url.dart';
+import 'package:tempo/src/data/providers.dart';
+import 'package:tempo/src/services/server_config.dart';
+import 'package:tempo/src/widgets/tempo_style.dart';
 
 /// Asks for the server address, checks it, and saves it.
 ///

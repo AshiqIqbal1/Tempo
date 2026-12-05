@@ -1,5 +1,5 @@
-import 'package:frontend/src/api/server_url.dart';
-import 'package:frontend/src/audio/stream_quality.dart';
+import 'package:tempo/src/api/server_url.dart';
+import 'package:tempo/src/audio/stream_quality.dart';
 
 /// Stream and artwork URLs for tracks on one server.
 class MediaUrls {

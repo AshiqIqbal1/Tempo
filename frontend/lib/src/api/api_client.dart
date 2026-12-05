@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:frontend/src/api/api_exception.dart';
-import 'package:frontend/src/api/server_url.dart';
+import 'package:tempo/src/api/api_exception.dart';
+import 'package:tempo/src/api/server_url.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 

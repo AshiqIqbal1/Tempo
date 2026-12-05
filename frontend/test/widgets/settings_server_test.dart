@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/widgets/nav_bar.dart';
-import 'package:frontend/src/widgets/cover.dart';
-import 'package:frontend/src/services/server_config.dart';
-import 'package:frontend/src/widgets/state_views.dart';
+import 'package:tempo/src/widgets/nav_bar.dart';
+import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/services/server_config.dart';
+import 'package:tempo/src/widgets/state_views.dart';
 
 import '../support/fakes.dart';
 

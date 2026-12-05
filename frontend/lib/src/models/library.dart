@@ -1,5 +1,5 @@
-import 'package:frontend/src/models/json.dart';
-import 'package:frontend/src/theme/accent.dart';
+import 'package:tempo/src/models/json.dart';
+import 'package:tempo/src/theme/accent.dart';
 
 /// One row of `GET /artists`.
 class ArtistSummary {

@@ -1,14 +1,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/api/api_client.dart';
-import 'package:frontend/src/api/media_urls.dart';
-import 'package:frontend/src/api/server_probe.dart';
-import 'package:frontend/src/data/library_repository.dart';
-import 'package:frontend/src/data/playlist_repository.dart';
-import 'package:frontend/src/models/library.dart';
-import 'package:frontend/src/models/playlist.dart';
-import 'package:frontend/src/models/track.dart';
-import 'package:frontend/src/models/waveform.dart';
-import 'package:frontend/src/services/server_config.dart';
+import 'package:tempo/src/api/api_client.dart';
+import 'package:tempo/src/api/media_urls.dart';
+import 'package:tempo/src/api/server_probe.dart';
+import 'package:tempo/src/data/library_repository.dart';
+import 'package:tempo/src/data/playlist_repository.dart';
+import 'package:tempo/src/models/library.dart';
+import 'package:tempo/src/models/playlist.dart';
+import 'package:tempo/src/models/track.dart';
+import 'package:tempo/src/models/waveform.dart';
+import 'package:tempo/src/services/server_config.dart';
 import 'package:http/http.dart' as http;
 
 /// The single HTTP client for the whole app, so connections are reused.

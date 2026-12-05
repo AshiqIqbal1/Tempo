@@ -2,10 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/views/album_detail.dart';
-import 'package:frontend/src/widgets/buttons.dart';
-import 'package:frontend/src/views/artist_detail.dart';
-import 'package:frontend/src/views/library.dart';
+import 'package:tempo/src/views/album_detail.dart';
+import 'package:tempo/src/widgets/buttons.dart';
+import 'package:tempo/src/views/artist_detail.dart';
+import 'package:tempo/src/views/library.dart';
 import 'package:http/http.dart' as http;
 
 import '../support/fakes.dart';

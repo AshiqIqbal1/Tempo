@@ -3,10 +3,10 @@ import 'dart:ui' show Tristate;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/theme/appearance.dart';
-import 'package:frontend/src/theme/appearance_providers.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/views/appearance.dart';
+import 'package:tempo/src/theme/appearance.dart';
+import 'package:tempo/src/theme/appearance_providers.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/views/appearance.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/screen_harness.dart';

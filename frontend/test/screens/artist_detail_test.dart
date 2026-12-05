@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/views/artist_detail.dart';
-import 'package:frontend/src/widgets/accent_scope.dart';
-import 'package:frontend/src/widgets/buttons.dart';
-import 'package:frontend/src/widgets/cover.dart';
-import 'package:frontend/src/widgets/state_view.dart';
-import 'package:frontend/src/widgets/track_row.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/views/artist_detail.dart';
+import 'package:tempo/src/widgets/accent_scope.dart';
+import 'package:tempo/src/widgets/buttons.dart';
+import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/widgets/state_view.dart';
+import 'package:tempo/src/widgets/track_row.dart';
 import 'package:http/http.dart' as http;
 
 import '../support/screen_harness.dart';

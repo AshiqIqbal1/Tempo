@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
-import 'package:frontend/src/api/media_urls.dart';
-import 'package:frontend/src/audio/eq_store.dart';
-import 'package:frontend/src/audio/stream_quality.dart';
-import 'package:frontend/src/models/track.dart';
+import 'package:tempo/src/api/media_urls.dart';
+import 'package:tempo/src/audio/eq_store.dart';
+import 'package:tempo/src/audio/stream_quality.dart';
+import 'package:tempo/src/models/track.dart';
 import 'package:just_audio/just_audio.dart';
 
 /// Notification and lock-screen item for [t]. Uses the small thumbnail so the

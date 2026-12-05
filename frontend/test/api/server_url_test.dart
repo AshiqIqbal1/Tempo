@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/api/media_urls.dart';
-import 'package:frontend/src/api/server_url.dart';
-import 'package:frontend/src/audio/stream_quality.dart';
+import 'package:tempo/src/api/media_urls.dart';
+import 'package:tempo/src/api/server_url.dart';
+import 'package:tempo/src/audio/stream_quality.dart';
 
 void main() {
   group('normalizeServerUrl', () {

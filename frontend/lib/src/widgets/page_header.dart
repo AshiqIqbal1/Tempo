@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:frontend/src/theme/theme.dart';
+import 'package:tempo/src/theme/theme.dart';
 
 /// The top of a screen: a 56 dp row with a back button (and actions at the
 /// end), then the title in Space Grotesk and an optional subtitle.

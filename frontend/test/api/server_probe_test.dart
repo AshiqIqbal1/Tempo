@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/api/api_client.dart';
-import 'package:frontend/src/api/server_probe.dart';
+import 'package:tempo/src/api/api_client.dart';
+import 'package:tempo/src/api/server_probe.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 

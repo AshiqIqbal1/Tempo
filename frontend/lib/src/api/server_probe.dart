@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:frontend/src/api/api_client.dart';
-import 'package:frontend/src/api/api_exception.dart';
+import 'package:tempo/src/api/api_client.dart';
+import 'package:tempo/src/api/api_exception.dart';
 import 'package:http/http.dart' as http;
 
 /// The outcome of checking whether a URL is a Tempo server.

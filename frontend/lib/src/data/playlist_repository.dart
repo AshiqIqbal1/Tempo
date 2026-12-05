@@ -1,6 +1,6 @@
-import 'package:frontend/src/api/api_client.dart';
-import 'package:frontend/src/models/playlist.dart';
-import 'package:frontend/src/models/track.dart';
+import 'package:tempo/src/api/api_client.dart';
+import 'package:tempo/src/models/playlist.dart';
+import 'package:tempo/src/models/track.dart';
 
 /// Playlists on the current server.
 class PlaylistRepository {

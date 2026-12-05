@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/audio/eq_store.dart';
-import 'package:frontend/src/audio/stream_quality_providers.dart';
-import 'package:frontend/src/data/library_repository.dart';
-import 'package:frontend/src/data/providers.dart';
-import 'package:frontend/src/services/server_config.dart';
-import 'package:frontend/src/theme/appearance_providers.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/views/appearance.dart';
-import 'package:frontend/src/views/connect_server.dart';
-import 'package:frontend/src/views/streaming_quality.dart';
-import 'package:frontend/src/widgets/equalizer.dart';
-import 'package:frontend/src/widgets/settings_group.dart';
-import 'package:frontend/src/widgets/state_views.dart';
+import 'package:tempo/src/audio/eq_store.dart';
+import 'package:tempo/src/audio/stream_quality_providers.dart';
+import 'package:tempo/src/data/library_repository.dart';
+import 'package:tempo/src/data/providers.dart';
+import 'package:tempo/src/services/server_config.dart';
+import 'package:tempo/src/theme/appearance_providers.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/views/appearance.dart';
+import 'package:tempo/src/views/connect_server.dart';
+import 'package:tempo/src/views/streaming_quality.dart';
+import 'package:tempo/src/widgets/equalizer.dart';
+import 'package:tempo/src/widgets/settings_group.dart';
+import 'package:tempo/src/widgets/state_views.dart';
 
 /// Settings: Equalizer, Appearance, the library scan and the server, in
 /// grouped cards.

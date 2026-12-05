@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/cover.dart';
-import 'package:frontend/src/widgets/full_player.dart';
-import 'package:frontend/src/widgets/mini_player.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/widgets/full_player.dart';
+import 'package:tempo/src/widgets/mini_player.dart';
 
 import '../support/screen_harness.dart';
 

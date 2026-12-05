@@ -2,11 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/audio/eq_store.dart';
-import 'package:frontend/src/services/service.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/buttons.dart';
-import 'package:frontend/src/widgets/sheet_handle.dart';
+import 'package:tempo/src/audio/eq_store.dart';
+import 'package:tempo/src/services/service.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/buttons.dart';
+import 'package:tempo/src/widgets/sheet_handle.dart';
 import 'package:just_audio/just_audio.dart';
 
 const _bandHz = [60, 230, 910, 3600, 14000];

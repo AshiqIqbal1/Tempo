@@ -1,6 +1,6 @@
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/audio/stream_quality.dart';
+import 'package:tempo/src/audio/stream_quality.dart';
 
 /// Where the streaming choices are saved. `main()` overrides this with shared
 /// preferences; without an override nothing is kept between launches.
