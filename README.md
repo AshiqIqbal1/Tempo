@@ -34,7 +34,7 @@ If your phone and server aren't on the same network (or your WiFi has AP isolati
 - Queue view with swipe-to-remove
 - Add to playlist via long-press, swipe a playlist track to remove it
 - Landscape support
-- Assistant tab with chat and a voice mode, when the server has the assistant switched on
+- Ask tab (the assistant) in the middle of the tab bar, with chat and a voice mode, when the server has the assistant switched on
 - Voice commands that run without the AI, such as "play munbe vaa" or "add this to gym", with a one-tap Undo
 - Several accounts on one server, with invite codes
 - The library updates itself when you add music, and admins can rescan from Settings
@@ -276,7 +276,7 @@ docker run --rm -u 0 -v <data-volume>:/data --entrypoint chown <image> -R 10001:
 
 ## Assistant
 
-The assistant answers questions about your library and starts music ("play something by Daft Punk", "pause", "make me a playlist for a road trip"). The server runs it and the app has an Assistant tab for it. It is **off until you give it a provider and a key**, and the tab is hidden until the server says it is on. While it is off nothing is sent anywhere, and `GET /api/v1/assistant/status` reports `"enabled":false`.
+The assistant answers questions about your library and starts music ("play something by Daft Punk", "pause", "make me a playlist for a road trip"). The server runs it and the app has an Ask tab for it. It is **off until you give it a provider and a key**, and the tab is hidden until the server says it is on. While it is off nothing is sent anywhere, and `GET /api/v1/assistant/status` reports `"enabled":false`.
 
 **Turn it on.** The first provider is Google's Gemini on its free tier. Get an API key from Google AI Studio, put it alone in a file, and set (in `.env` for Docker Compose, with the file mounted as in [Configuration](#configuration)):
 
