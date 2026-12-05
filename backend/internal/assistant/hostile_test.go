@@ -424,3 +424,81 @@ func TestOrdinaryTagsPassThroughUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// Acceptance: play and propose_playlist accept only ids that a tool returned
+// earlier in the conversation. Every other way of writing an id is refused with
+// a tool error, and nothing starts or is drafted.
+func TestIDAllowlistRefusesEveryIDThatNoToolReturned(t *testing.T) {
+	bad := map[string]string{
+		"exists in the library but was never returned": `[3]`,
+		"a string":                  `["4"]`,
+		"a fraction":                `[4.5]`,
+		"zero":                      `[0]`,
+		"negative":                  `[-4]`,
+		"the largest int64":         `[9223372036854775807]`,
+		"beyond exact float values": `[1e300]`,
+		"null":                      `[null]`,
+		"nested":                    `[[4]]`,
+		"an object":                 `[{"id":4}]`,
+		"a bare number":             `4`,
+		"a string of ids":           `"4,5"`,
+		"one good and one unknown":  `[4,3]`,
+	}
+	for _, tool := range []string{"play", "propose_playlist"} {
+		for name, list := range bad {
+			t.Run(tool+"/"+name, func(t *testing.T) {
+				args := `{"track_ids":` + list + `}`
+				if tool == "propose_playlist" {
+					args = `{"name":"Mix","track_ids":` + list + `}`
+				}
+				// 4 and 5 are returned by the search; nothing else is.
+				model := am.Script(am.Call("search_library", `{"artist":"Nirvana"}`), am.Call(tool, args), am.Say("No."))
+				h := newHarness(t, withModel(model))
+				ev := h.mustChat(h.user("ann"), say("go"))
+				if n := ev.count("action") + ev.count("confirm"); n != 0 {
+					t.Fatalf("%d action or confirm events: %v", n, ev.names())
+				}
+				if msg, _ := lastToolResult(t, model.Requests()[2])["error"].(string); msg == "" {
+					t.Errorf("no tool error for %s", args)
+				}
+			})
+		}
+	}
+}
+
+func TestIDAllowlistAcceptsReturnedIDsAndNothingElse(t *testing.T) {
+	var many []string
+	for i := 1; i <= 100; i++ {
+		many = append(many, fmt.Sprint(i))
+	}
+	var lib *am.Library
+	{
+		lib = am.NewLibrary()
+		for i := int64(1); i <= 120; i++ {
+			lib.Add(assistant.Track{ID: i, AlbumID: 1, Year: 2000, Title: fmt.Sprintf("Track %d", i), Artist: "Many", Album: "Many"})
+		}
+	}
+	model := am.Script(
+		am.Call("search_library", `{"artist":"Many","limit":25}`),
+		am.Call("get_album", `{"title":"Many"}`),
+		am.Call("play", `{"track_ids":[`+strings.Join(many, ",")+`]}`),
+	)
+	h := newHarness(t, withModel(model), withLibrary(lib))
+	ev := h.mustChat(h.user("ann"), say("play them all"))
+	act, ok := ev.first("action").(assistant.ActionEvent)
+	if !ok || len(act.TrackIDs) != 100 {
+		t.Fatalf("a hundred ids that tools returned did not play: %v", ev.names())
+	}
+}
+
+// The app's now-playing snapshot is not a tool result: its ids are playable
+// only because the server looked them up, and a snapshot that names a track
+// cannot make any other id playable.
+func TestANowPlayingSnapshotDoesNotWidenTheAllowlist(t *testing.T) {
+	model := am.Script(am.Call("play", `{"track_ids":[6,7,8]}`), am.Say("No."))
+	h := newHarness(t, withModel(model))
+	ev := h.mustChat(h.user("ann"), assistant.ChatRequest{Message: "play", NowPlaying: &assistant.NowPlaying{State: "playing", TrackID: 6, QueueIDs: ids(7)}})
+	if ev.count("action") != 0 {
+		t.Errorf("id 8 was never returned or in the snapshot but the call played: %v", ev.names())
+	}
+}

@@ -772,7 +772,7 @@ func (r *runner) templateReply() string {
 	var parts []string
 	if n := len(r.played); n > 0 {
 		first := r.played[0]
-		what := fmt.Sprintf("%s by %s", Clean(first.Title, 60), Clean(first.Artist, 60))
+		what := fmt.Sprintf("%s by %s", Field(first.Title, 60), Field(first.Artist, 60))
 		if n > 1 {
 			what += fmt.Sprintf(" and %d more", n-1)
 		}

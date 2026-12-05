@@ -61,7 +61,7 @@ func buildSystemPrompt(in promptInput) string {
 	if len(in.failed) > 0 {
 		b.WriteString("\n\nThe app could not carry out these earlier actions, so do not say that they worked:")
 		for _, f := range in.failed {
-			fmt.Fprintf(&b, "\n- action %s (%s): %s", Clean(f.ActionID, 40), Clean(f.Type, 20), Clean(f.Reason, 160))
+			fmt.Fprintf(&b, "\n- action %s (%s): %s", Field(f.ActionID, 40), Field(f.Type, 20), Field(f.Reason, 160))
 		}
 	}
 	if len(in.toolLog) > 0 {
@@ -89,7 +89,7 @@ func nowPlayingLine(n *nowPlaying) string {
 	}
 	t := n.track
 	pos := int(n.PositionSeconds)
-	line := fmt.Sprintf("Now playing: %q by %s (%s, at %d:%02d", Clean(t.Title, 80), Clean(t.Artist, 80), n.State, pos/60, pos%60)
+	line := fmt.Sprintf("Now playing: %q by %s (%s, at %d:%02d", Field(t.Title, 80), Field(t.Artist, 80), n.State, pos/60, pos%60)
 	if n.Repeat != "" {
 		line += ", repeat " + n.Repeat
 	}
@@ -100,7 +100,7 @@ func nowPlayingLine(n *nowPlaying) string {
 	if len(n.queue) > 0 {
 		var next []string
 		for _, q := range n.queue[:min(len(n.queue), 3)] {
-			next = append(next, fmt.Sprintf("%q by %s", Clean(q.Title, 60), Clean(q.Artist, 60)))
+			next = append(next, fmt.Sprintf("%q by %s", Field(q.Title, 60), Field(q.Artist, 60)))
 		}
 		line += " Up next: " + strings.Join(next, "; ") + "."
 	}
@@ -152,7 +152,7 @@ func (s *Service) toolLog(ctx context.Context, turns []models.AssistantStoredTur
 			var names []string
 			for _, id := range e.ids {
 				if t, ok := byID[id]; ok {
-					names = append(names, fmt.Sprintf("%q by %s", Clean(t.Title, 60), Clean(t.Artist, 60)))
+					names = append(names, fmt.Sprintf("%q by %s", Field(t.Title, 60), Field(t.Artist, 60)))
 				}
 			}
 			if len(names) > 0 {
