@@ -87,4 +87,47 @@ void main() {
       },
     );
   });
+
+  group('voice for the assistant', () {
+    Iterable<String?> permissions() =>
+        manifest.findAllElements('uses-permission').map((p) => attr(p, 'name'));
+
+    test('the microphone permission is asked for, and no other new one', () {
+      expect(permissions(), contains('android.permission.RECORD_AUDIO'));
+      expect(
+        permissions(),
+        isNot(contains('android.permission.BLUETOOTH_CONNECT')),
+        reason: 'the headset is not needed to listen',
+      );
+    });
+
+    test('the recognizer and the voice engine can be seen on Android 11', () {
+      final queries = manifest.findAllElements('queries').single;
+      final actions = queries
+          .findAllElements('action')
+          .map((a) => attr(a, 'name'))
+          .toSet();
+      expect(actions, contains('android.speech.RecognitionService'));
+      expect(actions, contains('android.intent.action.TTS_SERVICE'));
+    });
+
+    test('the text selection query is still there', () {
+      final actions = manifest
+          .findAllElements('queries')
+          .single
+          .findAllElements('action')
+          .map((a) => attr(a, 'name'));
+      expect(actions, contains('android.intent.action.PROCESS_TEXT'));
+    });
+
+    test('the microphone is not claimed as a required feature', () {
+      // A phone without one can still play music.
+      final features = manifest
+          .findAllElements('uses-feature')
+          .where((f) => attr(f, 'name') == 'android.hardware.microphone');
+      for (final f in features) {
+        expect(attr(f, 'required'), 'false');
+      }
+    });
+  });
 }
