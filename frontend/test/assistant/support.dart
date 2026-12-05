@@ -33,6 +33,19 @@ const testConsent = AssistantConsent(
   text: 'To answer, the assistant sends your messages to Google.',
   sent: ['What you type to the assistant.'],
   notSent: ['Your music files or any audio.'],
+  summary:
+      "Your messages go to Google's Gemini model to get an answer. Your music, "
+      'covers, files and account stay on your server.',
+  sentShort:
+      'Your messages, details of tracks it looks up, what is playing, and '
+      'your listening history when you ask.',
+  notSentShort:
+      'Music files or audio, cover art, file names and folders, passwords, '
+      "keys, other people's chats.",
+  warning:
+      "On Google's free tier, Google may use what it receives, and people at "
+      'Google may read it. Do not type anything you would not want Google to '
+      'read.',
 );
 
 AssistantCard card(int id, {String? title, String album = 'Album'}) =>

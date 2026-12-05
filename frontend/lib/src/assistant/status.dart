@@ -82,6 +82,11 @@ bool assistantTabVisible({
 }
 
 /// The text shown before the first use.
+///
+/// The screen opens with the short note ([summary], the [sentShort] and
+/// [notSentShort] lines, the [warning]); the full [text] and the two lists
+/// sit behind "Read the full note". A server from before the short note sends
+/// none of those four, and the screen then falls back to what it has.
 class AssistantConsent {
   const AssistantConsent({
     required this.version,
@@ -89,6 +94,10 @@ class AssistantConsent {
     required this.text,
     required this.sent,
     required this.notSent,
+    this.summary,
+    this.warning,
+    this.sentShort,
+    this.notSentShort,
   });
 
   /// Changes when the server changes what it says, so it is asked again.
@@ -97,6 +106,18 @@ class AssistantConsent {
   final String text;
   final List<String> sent;
   final List<String> notSent;
+
+  /// One plain sentence on where the messages go. Null from an older server.
+  final String? summary;
+
+  /// What to watch out for, such as a free tier that may be read. Null when
+  /// the server has nothing to warn about.
+  final String? warning;
+
+  /// One line for what is sent and one for what never is. Null from an older
+  /// server, which leaves only the full lists.
+  final String? sentShort;
+  final String? notSentShort;
 
   static AssistantConsent? tryParse(Object? json) {
     if (json is! Map<String, dynamic>) return null;
@@ -108,12 +129,21 @@ class AssistantConsent {
               if (item is String && item.trim().isNotEmpty) item,
           ]
         : const [];
+    String? line(String key) {
+      final v = json[key];
+      return v is String && v.trim().isNotEmpty ? v : null;
+    }
+
     return AssistantConsent(
       version: readInt(json, 'version') ?? 1,
       recipient: readString(json, 'recipient', 'the model service'),
       text: text,
       sent: strings(json['sent']),
       notSent: strings(json['not_sent']),
+      summary: line('summary'),
+      warning: line('warning'),
+      sentShort: line('sent_short'),
+      notSentShort: line('not_sent_short'),
     );
   }
 }

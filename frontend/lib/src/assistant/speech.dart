@@ -5,13 +5,27 @@ import 'package:tempo/src/assistant/sentence_splitter.dart';
 
 /// A voice the phone can speak with.
 class SpeechVoice {
-  const SpeechVoice({required this.name, required this.locale});
+  const SpeechVoice({
+    required this.name,
+    required this.locale,
+    this.quality,
+    this.networkRequired,
+  });
 
   /// The engine's own name for it, which is what selects it.
   final String name;
 
   /// Such as `en-US`.
   final String locale;
+
+  /// What the engine says of its quality ("very high", "high", "normal",
+  /// "low", "very low" or "unknown"), or null when it says nothing. Not part
+  /// of [==], so a voice kept by name and locale still matches.
+  final String? quality;
+
+  /// Whether the voice needs a network connection, or null when the engine
+  /// does not say. Not part of [==].
+  final bool? networkRequired;
 
   @override
   bool operator ==(Object other) =>
