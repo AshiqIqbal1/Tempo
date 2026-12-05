@@ -272,8 +272,9 @@ Every route needs a session token (see [Accounts and signing in](#accounts-and-s
 | GET | `/tracks/shuffle?limit=100` | Random tracks |
 | GET | `/tracks/search?q=love&limit=30` | Search titles, artists and albums |
 | GET | `/tracks/{id}/stream?quality=medium` | Audio stream (supports range requests); `quality` is `original` (default), `high`, `medium` or `low`, see [Streaming quality](#streaming-quality) |
-| GET | `/tracks/{id}/art` | Full album art |
-| GET | `/tracks/{id}/art/thumbnail` | 256x256 thumbnail |
+| GET | `/tracks/{id}/art` | Full album art, with its real type (`image/jpeg`, `image/png`) |
+| GET | `/tracks/{id}/art/thumbnail` | Thumbnail, at most 256 pixels on its longest side, aspect ratio kept |
+| GET | `/api/v1/art/{hash}?size=full\|thumb` | A cover by the hash in a track's `art_hash`, see [Covers](#covers) |
 | GET | `/artists` | Artist list (5+ tracks) |
 | GET | `/artists/tracks?name=...` | Tracks by an artist |
 | GET | `/albums` | Album list with cover art |
@@ -292,6 +293,12 @@ Every route needs a session token (see [Accounts and signing in](#accounts-and-s
 ```json
 {"error":{"code":"not_found","message":"Track not found."}}
 ```
+
+### Covers
+
+Each cover is stored once, however many tracks carry it, under the SHA-256 of its bytes. A track's JSON has `art_hash` (left out when it has no cover); tracks with the same cover have the same hash. `GET /api/v1/art/{hash}` returns the cover (`?size=full`, the default) or its thumbnail (`?size=thumb`). The hash names the content, so the response never changes: it has `ETag: "<hash>"` (`"<hash>-thumb"` for the thumbnail) and `Cache-Control: private, max-age=31536000, immutable`, and a request with a matching `If-None-Match` gets 304. `size` other than `full` or `thumb`, or a hash that is not 64 lower-case hexadecimal characters, is a 400; a hash nobody stored is a 404. The per-track routes serve the same bytes with an ETag too, but a track's cover can change, so they are not immutable.
+
+Thumbnails fit in 256x256 and keep the cover's aspect ratio (a 1200x600 cover gets a 256x128 thumbnail); a cover smaller than that is not enlarged.
 
 ### Versioned API and pagination
 
@@ -330,6 +337,10 @@ The app includes `network_security_config.xml` for cleartext HTTP on Android. Ta
 The server keeps its database at `DB_PATH` (`/data/tempo.db` in Docker). SQLite runs in WAL mode, so the data directory must be on a local disk, not on NFS or SMB. The server logs a warning at startup when it is on a network filesystem.
 
 When a new release changes the database schema, the server first copies the database to `tempo.db.pre-v<N>.bak` in the same directory, then upgrades it. The upgrade that adds incremental scanning leaves every existing track without a stored file size and time, so the first scan after it reads each file once (and refreshes its tags, duration and cover); later scans skip unchanged files. If the copy or the upgrade fails (a full disk, for example), the server exits with an error and the database is left as it was.
+
+The upgrade that stores each cover once replaces the per-track copies of covers with one row per distinct image. A library that had ten tracks per album keeps about a tenth of the data, and a 526 MB database shrinks to roughly 50 MB. SQLite only hands that space back to the disk with `VACUUM`, which needs free disk about equal to the size of the database, in the data directory, on top of the backup the upgrade already wrote. The server checks first. If there is not enough room it logs a warning that names the space it needs, skips the `VACUUM`, and starts normally; the file then keeps the free space for new data until you compact it by hand, with the server stopped: `sqlite3 /data/tempo.db VACUUM`. The backup the upgrade writes next to the database (`tempo.db.pre-v6.bak` from a database that is still at schema version 5, `tempo.db.pre-v7.bak` from one at version 6) is a full copy of the database before the upgrade, so it is as large as the old database; delete it once you have checked the library.
+
+Thumbnails that older releases squashed into 256x256 are made again, with the right shape, for covers that are not square; the other thumbnails are kept.
 
 To go back to the previous release: stop the server, replace `tempo.db` with the backup, delete `tempo.db-wal` and `tempo.db-shm` if they exist, then start the previous release.
 

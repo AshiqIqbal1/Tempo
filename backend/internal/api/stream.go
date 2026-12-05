@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -9,10 +10,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/AshiqIqbal1/Tempo/backend/internal/artwork"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/transcode"
 )
 
@@ -148,34 +150,88 @@ func realPath(p string) (string, error) {
 }
 
 func (a *Router) trackArt(w http.ResponseWriter, r *http.Request) error {
-	return serveImage(w, r, a.store.GetArt, "Album art not found for this track.")
+	return a.serveTrackArt(w, r, models.ArtFull, "Album art not found for this track.")
 }
 
 func (a *Router) trackThumbnail(w http.ResponseWriter, r *http.Request) error {
-	return serveImage(w, r, a.store.GetThumbnail, "Thumbnail not found for this track.")
+	return a.serveTrackArt(w, r, models.ArtThumb, "Thumbnail not found for this track.")
 }
 
-func serveImage(w http.ResponseWriter, r *http.Request, load func(int64) ([]byte, error), missing string) error {
+const (
+	// trackArtCacheControl is for the per-track art routes. A track's cover can
+	// change, so the URL is not immutable.
+	trackArtCacheControl = "max-age=2592000"
+	// immutableCacheControl is for the hash URL: its content is named by its
+	// hash, so it can never change. It is private because the library is for
+	// signed-in users: a shared cache must not hand a cover to anyone else.
+	immutableCacheControl = "private, max-age=31536000, immutable"
+)
+
+// serveTrackArt serves the cover of the track in the path, by its id. It is the
+// route the released app uses; the bytes are the ones /api/v1/art/{hash} serves.
+func (a *Router) serveTrackArt(w http.ResponseWriter, r *http.Request, size models.ArtSize, missing string) error {
 	id, err := pathID(r, "id", "Track")
 	if err != nil {
 		return err
 	}
-	data, err := load(id)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && len(data) == 0) {
+	art, err := a.store.GetTrackArtwork(id, size)
+	if errors.Is(err, sql.ErrNoRows) {
 		return notFound(missing)
 	}
 	if err != nil {
 		return internalError(err)
 	}
-	h := w.Header()
-	h.Set("Content-Type", imageContentType(data))
-	h.Set("Cache-Control", "max-age=2592000")
-	h.Set("Content-Length", strconv.Itoa(len(data)))
-	_, _ = w.Write(data)
+	serveArtwork(w, r, art, size, trackArtCacheControl)
 	return nil
 }
 
-// imageContentType sniffs the stored image so PNG covers are not labeled JPEG.
+// artByHash serves GET /api/v1/art/{hash}?size=full|thumb. A cover is named by
+// the SHA-256 of its bytes, so the response never changes: it carries an ETag
+// and an immutable year-long Cache-Control, and a client that sends the ETag
+// back gets 304.
+func (a *Router) artByHash(w http.ResponseWriter, r *http.Request) error {
+	hash := r.PathValue("hash")
+	if !artwork.ValidHash(hash) {
+		return badRequest("The art hash must be 64 lower-case hexadecimal characters.")
+	}
+	var size models.ArtSize
+	switch s := r.URL.Query().Get("size"); s {
+	case "", "full":
+		size = models.ArtFull
+	case "thumb":
+		size = models.ArtThumb
+	default:
+		return badRequest(fmt.Sprintf("Unknown size %q: use full or thumb.", s))
+	}
+	art, err := a.store.GetArtwork(hash, size)
+	if errors.Is(err, sql.ErrNoRows) {
+		return notFound("Album art not found.")
+	}
+	if err != nil {
+		return internalError(err)
+	}
+	serveArtwork(w, r, art, size, immutableCacheControl)
+	return nil
+}
+
+// serveArtwork writes a cover with its type and a validator built from its
+// hash. http.ServeContent answers If-None-Match and Range.
+func serveArtwork(w http.ResponseWriter, r *http.Request, art models.Artwork, size models.ArtSize, cacheControl string) {
+	h := w.Header()
+	etag := `"` + art.Hash + `"`
+	contentType := art.MIME
+	if size == models.ArtThumb {
+		// A thumbnail is not in the format of its cover.
+		etag = `"` + art.Hash + `-thumb"`
+		contentType = imageContentType(art.Data)
+	}
+	h.Set("Content-Type", contentType)
+	h.Set("Cache-Control", cacheControl)
+	h.Set("ETag", etag)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(art.Data))
+}
+
+// imageContentType sniffs a stored image so a PNG is not labeled JPEG.
 func imageContentType(data []byte) string {
 	if t := http.DetectContentType(data); strings.HasPrefix(t, "image/") {
 		return t

@@ -165,7 +165,7 @@ func TestCreatePlaylistDuplicateIsConflict(t *testing.T) {
 
 func artOf(t *testing.T, conn *sql.DB, trackID int64) (data, thumb []byte) {
 	t.Helper()
-	err := conn.QueryRow("SELECT data, thumbnail FROM art WHERE track_id = ?", trackID).Scan(&data, &thumb)
+	err := conn.QueryRow(`SELECT a.full, a.thumb FROM tracks t JOIN artwork a ON a.hash = t.art_hash WHERE t.id = ?`, trackID).Scan(&data, &thumb)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestInsertTrackIsAtomic(t *testing.T) {
 	if _, _, err := database.InsertTrack(nt); err == nil {
 		t.Fatal("insert succeeded although its playlist entry failed")
 	}
-	for _, q := range []string{"SELECT COUNT(*) FROM tracks", "SELECT COUNT(*) FROM art", "SELECT COUNT(*) FROM playlists"} {
+	for _, q := range []string{"SELECT COUNT(*) FROM tracks", "SELECT COUNT(*) FROM artwork", "SELECT COUNT(*) FROM playlists"} {
 		var n int
 		if err := conn.QueryRow(q).Scan(&n); err != nil {
 			t.Fatal(err)
@@ -278,11 +278,10 @@ func TestMissingRowsAreErrNoRows(t *testing.T) {
 	if _, err := database.GetTrack(id + 1); !errors.Is(err, sql.ErrNoRows) {
 		t.Errorf("GetTrack(missing) err = %v, want sql.ErrNoRows", err)
 	}
-	if _, err := database.GetArt(id); !errors.Is(err, sql.ErrNoRows) {
-		t.Errorf("GetArt(track without art) err = %v, want sql.ErrNoRows", err)
-	}
-	if _, err := database.GetThumbnail(id); !errors.Is(err, sql.ErrNoRows) {
-		t.Errorf("GetThumbnail(track without art) err = %v, want sql.ErrNoRows", err)
+	for _, size := range []models.ArtSize{models.ArtFull, models.ArtThumb} {
+		if _, err := database.GetTrackArtwork(id, size); !errors.Is(err, sql.ErrNoRows) {
+			t.Errorf("GetTrackArtwork(track without art, %v) err = %v, want sql.ErrNoRows", size, err)
+		}
 	}
 	if _, err := database.GetTrack(id); err != nil {
 		t.Errorf("GetTrack(existing) err = %v", err)

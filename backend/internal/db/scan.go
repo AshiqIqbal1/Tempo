@@ -82,17 +82,13 @@ func (db *DB) UpsertTracks(ctx context.Context, tracks []NewTrack, scannedAt tim
 				return err
 			}
 			ids[i] = id
-			existed := err == nil
 
-			if t.Art != nil {
-				if _, err := tx.ExecContext(ctx, `
-					INSERT INTO art (track_id, data, thumbnail) VALUES (?, ?, ?)
-					ON CONFLICT (track_id) DO UPDATE SET data = excluded.data, thumbnail = excluded.thumbnail
-				`, id, t.Art, t.Thumbnail); err != nil {
+			existed := err == nil
+			// A new track starts without a cover; a stored one may have lost it.
+			if existed || t.hasArt() {
+				if err := storeArt(ctx, tx, id, t); err != nil {
 					return err
 				}
-			} else if _, err := tx.ExecContext(ctx, "DELETE FROM art WHERE track_id = ?", id); err != nil {
-				return err
 			}
 
 			if existed {

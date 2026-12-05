@@ -156,8 +156,11 @@ func TestMigrateV0FixtureWithOrphans(t *testing.T) {
 	if n := countRows(t, conn, "SELECT COUNT(*) FROM tracks"); n != 6 {
 		t.Errorf("%d tracks after migration, want 6", n)
 	}
-	if n := countRows(t, conn, "SELECT COUNT(*) FROM art"); n != 2 {
-		t.Errorf("%d art rows after migration, want 2", n)
+	if n := countRows(t, conn, "SELECT COUNT(*) FROM artwork"); n != 2 {
+		t.Errorf("%d stored images after migration, want the fixture's 2", n)
+	}
+	if n := countRows(t, conn, "SELECT COUNT(*) FROM tracks WHERE art_hash IS NOT NULL"); n != 2 {
+		t.Errorf("%d tracks with art after migration, want 2", n)
 	}
 
 	// The migrated database behaves like a new one. Existing playlists belong
