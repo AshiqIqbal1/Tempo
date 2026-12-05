@@ -146,7 +146,7 @@ func TestAPIKeyFromAFileIsNeverLogged(t *testing.T) {
 	if strings.Contains(out, assistantSecret) {
 		t.Errorf("the log reveals the key:\n%s", out)
 	}
-	for _, want := range []string{`"msg":"assistant settings loaded"`, `"provider":"gemini"`, `"model":"gemini-3.8-flash"`, `"api_key_set":true`, `"monthly_budget_usd":7.5`} {
+	for _, want := range []string{`"msg":"assistant settings loaded"`, `"provider":"gemini"`, `"model":"gemini-3.5-flash-lite"`, `"api_key_set":true`, `"monthly_budget_usd":7.5`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the log has no %s:\n%s", want, out)
 		}
