@@ -6,15 +6,32 @@ import 'package:tempo/src/data/providers.dart';
 import 'package:tempo/src/services/server_config.dart';
 import 'package:tempo/src/widgets/tempo_style.dart';
 
+/// The address a `tempo://connect` link wants the first-run connect screen to
+/// show, or null.
+final connectPrefillProvider = NotifierProvider<ConnectPrefill, String?>(
+  ConnectPrefill.new,
+);
+
+class ConnectPrefill extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void set(String? url) => state = url;
+}
+
 /// Asks for the server address, checks it, and saves it.
 ///
-/// Shown on first run by the server gate, and pushed from Settings (with
-/// [initialUrl] set) to change servers. A pushed screen pops itself once the
-/// new server is saved.
+/// Shown on first run by the server gate, and pushed from Settings or from a
+/// connect link (with [initialUrl] set to the current server) to change
+/// servers. A pushed screen pops itself once the new server is saved.
+///
+/// [prefillUrl] is an address to show instead of [initialUrl], as written in
+/// a link. It is only shown: the person still taps Connect.
 class ConnectServerView extends ConsumerStatefulWidget {
-  const ConnectServerView({super.key, this.initialUrl});
+  const ConnectServerView({super.key, this.initialUrl, this.prefillUrl});
 
   final Uri? initialUrl;
+  final String? prefillUrl;
 
   @override
   ConsumerState<ConnectServerView> createState() => _ConnectServerViewState();
@@ -22,7 +39,7 @@ class ConnectServerView extends ConsumerStatefulWidget {
 
 class _ConnectServerViewState extends ConsumerState<ConnectServerView> {
   late final _controller = TextEditingController(
-    text: widget.initialUrl?.toString() ?? '',
+    text: widget.prefillUrl ?? widget.initialUrl?.toString() ?? '',
   );
   bool _checking = false;
   String? _error;
@@ -64,14 +81,13 @@ class _ConnectServerViewState extends ConsumerState<ConnectServerView> {
 
     final messenger = ScaffoldMessenger.of(context);
     await ref.read(serverUrlProvider.notifier).save(result.url);
+    ref.read(connectPrefillProvider.notifier).set(null);
     if (result.url != url) {
       messenger.showSnackBar(SnackBar(content: Text(result.describe())));
     }
     if (!mounted) return;
     final navigator = Navigator.of(context);
-    if (widget.initialUrl != null && navigator.canPop()) {
-      navigator.pop();
-    }
+    if (navigator.canPop()) navigator.pop();
   }
 
   void _cancel() {
@@ -84,7 +100,8 @@ class _ConnectServerViewState extends ConsumerState<ConnectServerView> {
   @override
   Widget build(BuildContext context) {
     final error = _error;
-    final changing = widget.initialUrl != null;
+    // Pushed over another screen (Settings, a link), so it has a way back.
+    final changing = Navigator.canPop(context);
 
     return Scaffold(
       backgroundColor: TempoStyle.background,

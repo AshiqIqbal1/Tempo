@@ -17,6 +17,9 @@ MediaItem mediaItemFor(TrackModel t, MediaUrls urls, {bool withArt = true}) =>
       artist: t.artist,
       album: t.album,
       artUri: withArt ? urls.thumbnail(t.id) : null,
+      // The notification and lock screen fetch this themselves, so they need
+      // the session too.
+      artHeaders: withArt && urls.headers.isNotEmpty ? urls.headers : null,
       extras: withArt
           ? {'artUrl': urls.art(t.id).toString(), 'accent': t.accent}
           : null,
@@ -95,6 +98,7 @@ class TempoAudioHandler extends BaseAudioHandler
   bool get hasQueue => _tracks.isNotEmpty;
 
   MediaUrls? _urls;
+  String? _token;
 
   StreamQuality _quality = StreamQuality.original;
 
@@ -118,14 +122,29 @@ class TempoAudioHandler extends BaseAudioHandler
   Future<void> setServer(Uri? baseUrl) async {
     final previous = _urls?.baseUrl;
     if (previous == baseUrl) return;
-    _urls = baseUrl == null ? null : MediaUrls(baseUrl);
-    if (previous != null && _tracks.isNotEmpty) {
-      _tracks.clear();
-      queue.add(const []);
-      mediaItem.add(null);
-      await _player.stop();
-      await _player.clearAudioSources();
-    }
+    _urls = baseUrl == null ? null : MediaUrls(baseUrl, token: _token);
+    if (previous != null && _tracks.isNotEmpty) await _clearQueue();
+  }
+
+  /// Sets the session token that every stream and artwork request carries.
+  /// Signing out (a null token) stops playback and empties the queue, since
+  /// the server would refuse the rest of it. A new token keeps the queue; it
+  /// reaches the streams of queues built from now on.
+  Future<void> setSession(String? token) async {
+    if (token == _token) return;
+    final signedOut = token == null;
+    _token = token;
+    final base = _urls?.baseUrl;
+    _urls = base == null ? null : MediaUrls(base, token: token);
+    if (signedOut && _tracks.isNotEmpty) await _clearQueue();
+  }
+
+  Future<void> _clearQueue() async {
+    _tracks.clear();
+    queue.add(const []);
+    mediaItem.add(null);
+    await _player.stop();
+    await _player.clearAudioSources();
   }
 
   void _broadcastState() {
@@ -231,9 +250,7 @@ class TempoAudioHandler extends BaseAudioHandler
       ),
     );
 
-    final sources = tracks
-        .map((t) => AudioSource.uri(_media.stream(t.id, quality: _quality)))
-        .toList();
+    final sources = tracks.map(_sourceFor).toList();
     try {
       await _player.setAudioSources(
         sources,
@@ -247,6 +264,14 @@ class TempoAudioHandler extends BaseAudioHandler
     }
     unawaited(_player.play());
     unawaited(_restoreEqualizer());
+  }
+
+  AudioSource _sourceFor(TrackModel t) {
+    final media = _media;
+    return AudioSource.uri(
+      media.stream(t.id, quality: _quality),
+      headers: media.headers.isEmpty ? null : media.headers,
+    );
   }
 
   /// Applies the saved equalizer. The device equalizer exists only once audio
@@ -298,10 +323,7 @@ class TempoAudioHandler extends BaseAudioHandler
 
   Future<void> appendToQueue(List<TrackModel> newTracks) async {
     _tracks.addAll(newTracks);
-    final sources = newTracks
-        .map((t) => AudioSource.uri(_media.stream(t.id, quality: _quality)))
-        .toList();
-    _player.addAudioSources(sources);
+    _player.addAudioSources(newTracks.map(_sourceFor).toList());
   }
 
   void toggleShuffle() {

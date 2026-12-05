@@ -7,6 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tempo/src/audio/handler.dart';
 import 'package:tempo/src/audio/stream_quality.dart';
 import 'package:tempo/src/audio/stream_quality_providers.dart';
+import 'package:tempo/src/auth/auth.dart';
+import 'package:tempo/src/auth/session_store.dart';
+import 'package:tempo/src/links/connect_link.dart';
 import 'package:tempo/src/services/server_config.dart';
 import 'package:tempo/src/services/service.dart';
 import 'package:tempo/src/theme/appearance.dart';
@@ -14,10 +17,12 @@ import 'package:tempo/src/theme/appearance_providers.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/connect_server.dart';
 import 'package:tempo/src/views/library.dart';
+import 'package:tempo/src/views/login.dart';
 import 'package:tempo/src/views/playlists.dart';
 import 'package:tempo/src/views/search.dart';
 import 'package:tempo/src/views/settings.dart';
 import 'package:tempo/src/widgets/accent_scope.dart';
+import 'package:tempo/src/widgets/cover.dart';
 import 'package:tempo/src/widgets/mini_player.dart';
 import 'package:tempo/src/widgets/nav_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -36,6 +41,12 @@ Future<void> main() async {
 
   final prefs = await SharedPreferences.getInstance();
 
+  // The session saved by the last launch, so the app opens signed in. The
+  // link source is made this early so a link that starts the app is not lost.
+  const sessionStore = SecureSessionStore();
+  final session = await sessionStore.read();
+  final links = AppLinksSource();
+
   _audioHandler = await AudioService.init(
     builder: () => TempoAudioHandler(),
     config: tempoAudioServiceConfig,
@@ -46,6 +57,9 @@ Future<void> main() async {
       overrides: [
         audioHandlerProvider.overrideWithValue(_audioHandler),
         sharedPreferencesProvider.overrideWithValue(prefs),
+        sessionStoreProvider.overrideWithValue(sessionStore),
+        initialSessionProvider.overrideWithValue(session),
+        deepLinkSourceProvider.overrideWithValue(links),
         appearanceStorageProvider.overrideWithValue(
           PrefsAppearanceStorage(prefs),
         ),
@@ -68,7 +82,9 @@ class TempoApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final appearance = ref.watch(appearanceProvider);
+    final headers = ref.watch(authHeadersProvider);
     return MaterialApp(
+      navigatorKey: ref.watch(rootNavigatorKeyProvider),
       debugShowCheckedModeBanner: false,
       theme: buildTempoTheme(
         pureBlack: appearance.pureBlack,
@@ -78,10 +94,19 @@ class TempoApp extends ConsumerWidget {
           ? kThemeAnimationDuration
           : Duration.zero,
       // Every route, sheet and dialog sits under the accent of what is
-      // playing, and the system bars follow the background.
-      builder: (context, child) => _StreamQualitySync(
-        child: _SystemBars(
-          child: NowPlayingAccentScope(child: child ?? const SizedBox.shrink()),
+      // playing, and the system bars follow the background. Covers on every
+      // screen are fetched with the session, and a connect link opens its
+      // screen over whatever is showing.
+      builder: (context, child) => ConnectLinkListener(
+        child: CoverHeaders(
+          headers: headers,
+          child: _StreamQualitySync(
+            child: _SystemBars(
+              child: NowPlayingAccentScope(
+                child: child ?? const SizedBox.shrink(),
+              ),
+            ),
+          ),
         ),
       ),
       home: home ?? const ServerGate(),
@@ -138,11 +163,13 @@ class _SystemBars extends StatelessWidget {
   }
 }
 
-/// Shows the connect screen until a server is saved, then the app.
+/// Shows the connect screen until a server is saved, then the sign in screen
+/// until someone is signed in, then the app.
 ///
-/// The home screen is keyed by the server URL, so switching servers starts
-/// it fresh instead of showing pages loaded from the old server. The audio
-/// handler is told about every change so playback never mixes servers.
+/// The home screen is keyed by the server URL and the user, so switching
+/// servers or accounts starts it fresh instead of showing pages loaded for
+/// someone else. The audio handler is told about every change to the server
+/// and the session so playback never mixes servers or outlives a sign out.
 class ServerGate extends ConsumerStatefulWidget {
   const ServerGate({super.key});
 
@@ -159,13 +186,40 @@ class _ServerGateState extends ConsumerState<ServerGate> {
       (_, url) => ref.read(audioHandlerProvider).setServer(url),
       fireImmediately: true,
     );
+    ref.listenManual<AuthState>(authProvider, (previous, state) {
+      ref
+          .read(audioHandlerProvider)
+          .setSession(state is SignedIn ? state.session.token : null);
+      if (previous is SignedIn && state is SignedOut) _showSignIn();
+    }, fireImmediately: true);
+  }
+
+  /// The gate swaps the library for the sign in view, but an album, the
+  /// player or a dialog opened over the library is a route above the gate and
+  /// would keep covering it. Close everything back to the gate.
+  void _showSignIn() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final server = ref.watch(serverUrlProvider);
-    if (server == null) return const ConnectServerView();
-    return HomeScreen(key: ValueKey(server.toString()));
+    if (server == null) {
+      final prefill = ref.watch(connectPrefillProvider);
+      return ConnectServerView(key: ValueKey(prefill), prefillUrl: prefill);
+    }
+    return switch (ref.watch(authProvider)) {
+      SignedOut(:final message) => LoginView(
+        key: ValueKey(server.toString()),
+        notice: message,
+      ),
+      SignedIn(:final session) => HomeScreen(
+        key: ValueKey('$server|${session.username}'),
+      ),
+    };
   }
 }
 
