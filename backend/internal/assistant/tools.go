@@ -45,8 +45,9 @@ type toolSpec struct {
 const (
 	maxSearchRows = 25
 	maxPlayIDs    = 100
-	maxCallsEach  = 8 // tool calls the model may make in one step
-	cellRunes     = 120
+	maxCallsEach  = 8   // tool calls the model may make in one step
+	cellRunes     = 120 // the most characters of a title, an artist, an album or a facet value
+	genreRunes    = 60
 	maxAlbumRows  = 100
 )
 
@@ -204,7 +205,7 @@ func parseArgs(spec toolSpec, raw string) (toolArgs, error) {
 	var unknown []string
 	for k := range fields {
 		if _, ok := known[k]; !ok {
-			unknown = append(unknown, fmt.Sprintf("%q", Clean(k, 40)))
+			unknown = append(unknown, fmt.Sprintf("%q", Field(k, 40)))
 		}
 	}
 	if len(unknown) > 0 {
@@ -329,9 +330,9 @@ func specByName(caps Capabilities, name string) (toolSpec, bool) {
 func trackRow(t Track) map[string]any {
 	row := map[string]any{
 		"id":       t.ID,
-		"title":    Clean(t.Title, cellRunes),
-		"artist":   Clean(t.Artist, cellRunes),
-		"album":    Clean(t.Album, cellRunes),
+		"title":    Field(t.Title, cellRunes),
+		"artist":   Field(t.Artist, cellRunes),
+		"album":    Field(t.Album, cellRunes),
 		"album_id": t.AlbumID,
 	}
 	if t.Year > 0 {
@@ -340,7 +341,7 @@ func trackRow(t Track) map[string]any {
 	if t.Seconds > 0 {
 		row["seconds"] = t.Seconds
 	}
-	if g := Clean(t.Genre, 60); g != "" {
+	if g := Field(t.Genre, genreRunes); g != "" {
 		row["genre"] = g
 	}
 	return row
@@ -465,7 +466,7 @@ func (r *runner) run(ctx context.Context, call ToolCall, index int) toolOutcome 
 		for _, s := range toolSpecs(r.caps) {
 			names = append(names, s.name)
 		}
-		return failure(fmt.Sprintf("unknown tool %q; available tools: %s", Clean(call.Name, 40), strings.Join(names, ", ")))
+		return failure(fmt.Sprintf("unknown tool %q; available tools: %s", Field(call.Name, 40), strings.Join(names, ", ")))
 	}
 	args, err := parseArgs(spec, call.Arguments)
 	if err != nil {
@@ -582,7 +583,7 @@ func (r *runner) album(ctx context.Context, a toolArgs) toolOutcome {
 }
 
 func albumRow(a AlbumRef) map[string]any {
-	row := map[string]any{"album_id": a.ID, "title": Clean(a.Title, cellRunes), "artist": Clean(a.Artist, cellRunes), "track_count": a.TrackCount}
+	row := map[string]any{"album_id": a.ID, "title": Field(a.Title, cellRunes), "artist": Field(a.Artist, cellRunes), "track_count": a.TrackCount}
 	if a.Year > 0 {
 		row["year"] = a.Year
 	}
@@ -604,7 +605,7 @@ func (r *runner) facets(ctx context.Context, a toolArgs) toolOutcome {
 	}
 	values := make([]map[string]any, 0, len(fs))
 	for _, f := range fs {
-		values = append(values, map[string]any{"name": Clean(f.Name, cellRunes), "count": f.Count})
+		values = append(values, map[string]any{"name": Field(f.Name, cellRunes), "count": f.Count})
 	}
 	return toolOutcome{body: map[string]any{"kind": kind, "values": values}}
 }
@@ -625,7 +626,7 @@ func (r *runner) history(ctx context.Context, a toolArgs) toolOutcome {
 		return r.libraryFailed("get_listening_history")
 	}
 	if !res.Available {
-		note := Clean(res.Note, 200)
+		note := Field(res.Note, 200)
 		if note == "" {
 			note = noHistoryNote
 		}
@@ -641,7 +642,7 @@ func (r *runner) history(ctx context.Context, a toolArgs) toolOutcome {
 			}
 			tracks = append(tracks, *hr.Track)
 		} else {
-			row["artist"] = Clean(firstNonEmpty(hr.Name, hr.Artist), cellRunes)
+			row["artist"] = Field(firstNonEmpty(hr.Name, hr.Artist), cellRunes)
 		}
 		rows = append(rows, row)
 	}
@@ -833,8 +834,8 @@ func (r *runner) propose(ctx context.Context, a toolArgs) toolOutcome {
 	if msg != "" {
 		return failure(msg)
 	}
-	name = Clean(name, 80)
-	desc := Clean(a.str("description"), 200)
+	name = Field(name, 80)
+	desc := Field(a.str("description"), 200)
 	cards := make([]Card, len(tracks))
 	for i, t := range tracks {
 		cards[i] = trackCard(t)
@@ -858,7 +859,7 @@ func (r *runner) record(name string, args toolArgs, out toolOutcome) {
 		for k, v := range args {
 			switch x := v.(type) {
 			case string:
-				clean[k] = Clean(x, 80)
+				clean[k] = Field(x, 80)
 			case []int64:
 				// the ids are recorded below
 			default:

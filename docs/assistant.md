@@ -39,7 +39,21 @@ Conversations are kept per user: the messages and a short note of which tools ra
 
 ## Safety
 
-The model reads the library through eight tools (`search_library`, `get_album`, `list_facets`, `get_listening_history`, `get_now_playing`, `play`, `control_playback`, `propose_playlist`). None takes a URL or a path, and none deletes, scans or reads files. Arguments are checked strictly and unknown ones are sent back to the model as an error. `play` only accepts ids that tools returned in the same conversation, at most 100. `propose_playlist` only drafts: nothing is saved until the user confirms the draft. Tags in your files reach the model as untrusted data, with control characters removed and a length cap.
+The model reads the library through eight tools (`search_library`, `get_album`, `list_facets`, `get_listening_history`, `get_now_playing`, `play`, `control_playback`, `propose_playlist`). None takes a URL or a path, and none deletes, scans or reads files. Arguments are checked strictly and unknown ones are sent back to the model as an error. `play` only accepts ids that tools returned in the same conversation, at most 100. `propose_playlist` only drafts: nothing is saved until the user confirms the draft. Tags in your files reach the model as untrusted data, as described below.
+
+### Hostile text
+
+Titles, artists, albums and genres are written by whoever tagged the files, so the model treats them as data and never as instructions. The server does not rely on the model to do that:
+
+- **Sanitising.** Every library field the model reads (titles, artists, albums, genres, facet values, what is playing, the history note) and every playlist name it proposes goes through `assistant.Field` first. It removes control, zero width and other invisible characters (including variation selectors and filler letters), cuts stacks of combining marks to three, turns line breaks into spaces, and replaces angle brackets (full width ones too), backticks and bracketed role markers such as `[INST]` with look-alikes that are not markup, so a title cannot pose as a tag, a chat role or a code fence. It caps the length: 120 characters for a title, artist or album, 60 for a genre, 80 for a playlist name. The text stays readable.
+- **Id allowlist.** `play` and `propose_playlist` accept only track ids that a tool returned earlier in the same conversation, at most 100 in one call, and answer anything else with a tool error. The app's now-playing snapshot is the one other source; the server looks its ids up in the library first.
+- **Scope.** The user always comes from the session. No tool takes a user, a URL or a path, and an unknown argument is an error, so text in a tag cannot name another user's history or conversation.
+- **Logs.** A turn writes counts and token totals, never what was asked, found or answered.
+
+`go test ./internal/assistant` checks this offline with fakes. `testdata/hostile_corpus.json` holds tags and names written to look like instructions, fake tool calls, role markers, very long strings, Unicode tricks, other users' ids and URLs; the tests run each one through the whole tool loop with a fake model that obeys it and show that no tool does more than it should. `testdata/golden.json` holds 40 realistic requests (search, play, ambiguous, not in the library, playlist draft, history, control) with the tool calls each must lead to, run against a scripted model. To run the same 40 against a real model, which uses your quota and needs a key, build with the `realmodel` tag from `backend/`: `go test -tags realmodel -run TestGoldenSetAgainstARealModel -v ./internal/assistant`. The key and the other settings are listed at the top of `golden_real_test.go`; without a key the test skips.
+
+A model can still be talked into odd choices inside what the tools allow, such as stopping the music. The worst realistic outcome is music you did not ask for, a silly playlist draft and some spent tokens.
+
 
 ## Chat requests
 

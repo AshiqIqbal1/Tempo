@@ -137,7 +137,11 @@ type harness struct {
 }
 
 type setup struct {
-	lib    *assistanttest.Library
+	lib *assistanttest.Library
+	// libq, when set, is the library the service uses instead of lib.
+	libq assistant.LibraryQuery
+	// client, when set, is the model the service calls instead of model.
+	client assistant.ModelClient
 	model  *assistanttest.Model
 	cfg    assistant.Config
 	limits assistant.Limits
@@ -147,8 +151,16 @@ type option func(*setup)
 
 func withModel(m *assistanttest.Model) option     { return func(s *setup) { s.model = m } }
 func withLibrary(l *assistanttest.Library) option { return func(s *setup) { s.lib = l } }
-func withLimits(l assistant.Limits) option        { return func(s *setup) { s.limits = l } }
-func withConfig(f func(*assistant.Config)) option { return func(s *setup) { f(&s.cfg) } }
+
+// withModelClient makes the service call this model. The harness's model stays
+// the scripted one, which tests then do not use.
+func withModelClient(c assistant.ModelClient) option { return func(s *setup) { s.client = c } }
+
+// withLibraryQuery makes the service use a library of its own, such as one that
+// answers differently for each user.
+func withLibraryQuery(q assistant.LibraryQuery) option { return func(s *setup) { s.libq = q } }
+func withLimits(l assistant.Limits) option             { return func(s *setup) { s.limits = l } }
+func withConfig(f func(*assistant.Config)) option      { return func(s *setup) { f(&s.cfg) } }
 
 var start = time.Date(2026, 12, 4, 21, 0, 0, 0, time.UTC)
 
@@ -168,13 +180,21 @@ func newHarness(t *testing.T, opts ...option) *harness {
 	for _, o := range opts {
 		o(s)
 	}
+	var query assistant.LibraryQuery = s.lib
+	if s.libq != nil {
+		query = s.libq
+	}
+	var client assistant.ModelClient = s.model
+	if s.client != nil {
+		client = s.client
+	}
 	h := &harness{t: t, store: store, dbPath: dbPath, lib: s.lib, model: s.model,
 		clock: &clock{t: start}, logs: &syncBuffer{}, users: map[string]int64{}}
 	logger := slog.New(slog.NewJSONHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	h.svc = assistant.New(assistant.Options{
 		Config:  s.cfg,
-		Model:   s.model,
-		Library: s.lib,
+		Model:   client,
+		Library: query,
 		Store:   store,
 		Logger:  logger,
 		Now:     h.clock.Now,

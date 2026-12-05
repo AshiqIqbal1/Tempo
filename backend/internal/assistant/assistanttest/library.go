@@ -16,6 +16,7 @@ type Library struct {
 	tracks   []assistant.Track
 	caps     assistant.Capabilities
 	history  assistant.HistoryResult
+	histBy   map[string][]assistant.HistoryRow
 	searches []assistant.SearchParams
 	histUser []int64
 }
@@ -62,6 +63,18 @@ func (l *Library) WithGenre() *Library {
 func (l *Library) WithHistory(rows ...assistant.HistoryRow) *Library {
 	l.caps.History = true
 	l.history = assistant.HistoryResult{Available: true, Rows: rows}
+	return l
+}
+
+// WithHistoryBy sets the history rows that answer a lookup that ranks by "tracks",
+// "artists" or "recent". A lookup by something else gets the rows of
+// WithHistory.
+func (l *Library) WithHistoryBy(by string, rows ...assistant.HistoryRow) *Library {
+	l.caps.History = true
+	if l.histBy == nil {
+		l.histBy = map[string][]assistant.HistoryRow{}
+	}
+	l.histBy[by] = rows
 	return l
 }
 
@@ -212,9 +225,13 @@ func (l *Library) Tracks(_ context.Context, ids []int64) ([]assistant.Track, err
 	return out, nil
 }
 
-func (l *Library) History(_ context.Context, userID int64, _ assistant.HistoryParams) (assistant.HistoryResult, error) {
+func (l *Library) History(_ context.Context, userID int64, p assistant.HistoryParams) (assistant.HistoryResult, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.histUser = append(l.histUser, userID)
+	if rows, ok := l.histBy[p.By]; ok {
+		rows = rows[:min(len(rows), max(p.Limit, 0))]
+		return assistant.HistoryResult{Available: true, Rows: rows}, nil
+	}
 	return l.history, nil
 }
