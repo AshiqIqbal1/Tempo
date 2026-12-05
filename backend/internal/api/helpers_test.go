@@ -448,6 +448,7 @@ func (failingStore) RemoveTrackFromPlaylist(int64, int64) error { return errBoom
 func (failingStore) AddTrackToPlaylist(int64, int64) error      { return errBoom }
 func (failingStore) GetArt(int64) ([]byte, error)               { return nil, errBoom }
 func (failingStore) GetTrack(int64) (*models.Track, error)      { return nil, errBoom }
+func (failingStore) RecordPlay(db.NewPlay) (int64, error)       { return 0, errBoom }
 func (failingStore) GetPlaylistTracks(int64, int, int) ([]models.Track, error) {
 	return nil, errBoom
 }

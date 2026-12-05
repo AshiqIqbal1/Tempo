@@ -28,6 +28,7 @@ var migrations = []migration{
 	{3, "waveform peaks per track", migrateV3},
 	{4, "accounts, sessions, invites and playlist ownership", migrateV4},
 	{5, "scan state on tracks: size, mtime, scanned_at, missing_since", migrateV5},
+	{6, "genre on tracks and the play_events table", migrateV6},
 }
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
@@ -385,5 +386,36 @@ func migrateV5(ctx context.Context, tx *sql.Tx) error {
 		`ALTER TABLE tracks ADD COLUMN mtime_ns INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE tracks ADD COLUMN scanned_at INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE tracks ADD COLUMN missing_since INTEGER`,
+	)
+}
+
+// migrateV6 adds the genre of each track and the history of what each user
+// played.
+//
+// genre is the genre tag as the last scan read it, and empty when the file
+// has none. Rows from before this migration start empty and a scan fills them
+// in, but a scan skips a file whose size and mtime_ns match what it stored. So
+// the migration zeroes mtime_ns (which no real file has), and the first scan
+// after the upgrade reads each file once, as it did after migration 5.
+//
+// A play_events row is one play: who played which track, when it started
+// (Unix seconds), for how many milliseconds, and where it came from (an album,
+// a playlist, a search; free text, empty when unknown). Deleting a user or a
+// track deletes their plays. A track that a scan marks missing keeps its
+// plays, because the row stays.
+func migrateV6(ctx context.Context, tx *sql.Tx) error {
+	return execAll(ctx, tx,
+		`ALTER TABLE tracks ADD COLUMN genre TEXT NOT NULL DEFAULT ''`,
+		`UPDATE tracks SET mtime_ns = 0`,
+		`CREATE TABLE play_events (
+			id         INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			track_id   INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+			started_at INTEGER NOT NULL,
+			played_ms  INTEGER NOT NULL CHECK (played_ms >= 0),
+			source     TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX idx_play_events_user_started ON play_events(user_id, started_at)`,
+		`CREATE INDEX idx_play_events_track ON play_events(track_id)`,
 	)
 }

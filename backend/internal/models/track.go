@@ -9,6 +9,7 @@ type Track struct {
 	Album    string  `json:"album"`
 	Path     string  `json:"path"`
 	Year     int     `json:"year"`
+	Genre    string  `json:"genre"`
 	Duration float64 `json:"duration"`
 }
 
