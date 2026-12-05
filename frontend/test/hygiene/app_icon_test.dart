@@ -317,6 +317,22 @@ void main() {
     });
   });
 
+  group('notification icon survives release shrinking', () {
+    // The icon is looked up by its string name at runtime, so the resource
+    // shrinker cannot see a reference and drops it from release builds. A
+    // keep rule is the only thing that holds it.
+    test('res/raw/keep.xml keeps the configured notification icon', () {
+      final icon = tempoAudioServiceConfig.androidNotificationIcon;
+      final file = File('$_res/raw/keep.xml');
+      expect(file.existsSync(), isTrue, reason: 'no keep rule for $icon');
+      final keep = XmlDocument.parse(file.readAsStringSync()).rootElement
+          .getAttribute('keep', namespace: 'http://schemas.android.com/tools');
+      expect(keep, isNotNull);
+      final kept = keep!.split(',').map((e) => e.trim());
+      expect(kept, contains('@$icon'));
+    });
+  });
+
   group('legacy launcher icon', () {
     const sizes = {
       'mdpi': 48,
