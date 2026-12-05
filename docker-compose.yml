@@ -25,6 +25,16 @@ services:
         target: /music
         read_only: true
       - tempo-data:/data
+    # Optional assistant settings, see .env.example. An empty value means not set.
+    # A key file has to be reachable inside the container: add a read-only bind
+    # mount under volumes and point TEMPO_ASSISTANT_API_KEY_FILE at the path in it.
+    environment:
+      TEMPO_ASSISTANT_PROVIDER: ${TEMPO_ASSISTANT_PROVIDER:-}
+      TEMPO_ASSISTANT_API_KEY_FILE: ${TEMPO_ASSISTANT_API_KEY_FILE:-}
+      TEMPO_ASSISTANT_API_KEY: ${TEMPO_ASSISTANT_API_KEY:-}
+      TEMPO_ASSISTANT_BASE_URL: ${TEMPO_ASSISTANT_BASE_URL:-}
+      TEMPO_ASSISTANT_MODEL: ${TEMPO_ASSISTANT_MODEL:-}
+      TEMPO_ASSISTANT_DAILY_CALL_LIMIT: ${TEMPO_ASSISTANT_DAILY_CALL_LIMIT:-}
     depends_on:
       tempo-init:
         condition: service_completed_successfully

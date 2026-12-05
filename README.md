@@ -92,13 +92,13 @@ The server reads these environment variables and refuses to start, with a messag
 | `TEMPO_TRUSTED_PROXIES` | (unset) | Optional. Comma-separated IP addresses or CIDR ranges of reverse proxies, for example `127.0.0.1` or `172.18.0.0/16`. Only a request that comes from one of these has its `X-Forwarded-For` header believed, so each real client gets its own sign-in limit. Leave unset when clients connect directly. |
 | `TEMPO_ASSISTANT_PROVIDER` | `off` | Optional. The model service for the chat assistant: `off`, `gemini`, `claude` or `ollama`. The other `TEMPO_ASSISTANT_*` settings matter only when this is not `off`. |
 | `TEMPO_ASSISTANT_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta/openai/` for `gemini`; required for `ollama` | Optional. Address of the model service: an `http` or `https` address with no user name, password or query string. |
-| `TEMPO_ASSISTANT_MODEL` | `gemini-3.8-flash` for `gemini`, `claude-haiku-5-5` for `claude`; required for `ollama` | Optional. Name of the model to use. |
+| `TEMPO_ASSISTANT_MODEL` | `gemini-3.5-flash-lite` for `gemini`, `claude-haiku-5-5` for `claude`; required for `ollama` | Optional. Name of the model to use. |
 | `TEMPO_ASSISTANT_API_KEY_FILE` | (unset) | Path of a file that holds the API key. Required for `gemini` and `claude`. |
 | `TEMPO_ASSISTANT_API_KEY` | (unset) | The API key itself, instead of a file. Set this or `TEMPO_ASSISTANT_API_KEY_FILE`, not both. Prefer the file: environment variables show up in `docker inspect`. |
 | `TEMPO_ASSISTANT_MONTHLY_BUDGET_USD` | `5` | Optional. The most the assistant may spend in a month on a paid provider, in US dollars with up to two decimals, such as `5` or `12.50`. `0` allows no spending. |
-| `TEMPO_ASSISTANT_DAILY_CALL_LIMIT` | (unset) | Optional. A whole number of model calls allowed per day, to protect a free quota. Unset means no limit. |
+| `TEMPO_ASSISTANT_DAILY_CALL_LIMIT` | (unset) | Optional. A whole number of model calls allowed per day, to protect a free quota. Unset means the model's built-in cap: 450 for the Gemini flash-lite models and 18 for other Gemini models, set below what Google's free tier allows. Other providers have no cap. |
 
-The chat assistant is not available yet. Its settings are read and checked now, so a mistake shows up at startup and not on the day it is switched on. A key file holds the key alone (a line break after it is fine, and it must be under 4 KB); with Docker, mount it into the container and point `TEMPO_ASSISTANT_API_KEY_FILE` at the path inside. The key is never written to the log or to an error message. Provider, address, model and the two limits are checked even while the provider is `off`; the key is read only when it is not.
+The assistant is described under [Assistant](#assistant). Its settings are checked at startup, so a mistake shows up then and not on the day it is switched on. Only the `gemini` provider has an adapter so far: `claude` and `ollama` pass the check, and the assistant then stays off with a warning in the log. A key file holds the key alone (a line break after it is fine, and it must be under 4 KB); with Docker, mount it into the container and point `TEMPO_ASSISTANT_API_KEY_FILE` at the path inside. The key is never written to the log or to an error message. Provider, address, model and the two limits are checked even while the provider is `off`; the key is read only when it is not.
 
 The `TEMPO_TRANSCODE_*` settings are described under [Streaming quality](#streaming-quality) and are checked the same way.
 
@@ -168,6 +168,32 @@ A lossy file already at or below the requested bitrate (say a 128 kbps MP3 asked
 | `TEMPO_TRANSCODE_CONCURRENCY` | half the CPUs, at least 1 | ffmpeg processes allowed at once; extra requests wait up to 5 s, then get `503` with `Retry-After` |
 
 The cache always leaves 256 MB free on its disk, which it shares with the database by default. Each ffmpeg uses one thread. Measured on an Apple M3 Pro under Docker, a 4-minute track takes about 2 s and a 2-hour audiobook about a minute; slower servers take proportionally longer. Seeking during a first play waits until that transcode finishes.
+
+### Assistant
+
+The assistant answers questions about your library and starts music ("play something by Daft Punk", "pause", "make me a playlist for a road trip"). It is **off until you give it a provider and a key** (the `TEMPO_ASSISTANT_*` settings under [Configuration](#configuration)). Nothing is sent anywhere before that, and `GET /api/v1/assistant/status` reports `"enabled":false`.
+
+The first provider is Google's Gemini on its free tier, with `gemini-3.5-flash-lite` as the default model: it is the one that serves a few hundred calls a day, where `gemini-3.8-flash` and `gemini-3.5-flash` stop at 20.
+
+**What is sent.** The user's messages and the replies of the same conversation, details of the tracks the assistant looks up (title, artist, album, year, genre tag, length), what is playing, and the user's own listening history (the plays this server recorded for that user, never another user's) when they ask for it. Never audio, cover art, file names or paths, passwords or the key. With Gemini's free tier Google may use what it receives to improve its products and people may read it. `GET /api/v1/assistant/consent` returns the text and lists for the app to show before first use.
+
+**Limits.** Per user: 12 messages a minute, 150 in 24 hours, 2 at once, 2,000 characters each. Across the server: 4 model calls at once. A model call has 30 seconds to start answering, a 503 from the provider is retried once, and a 429 is reported as one error with the time the day's limit resets. Going over a limit before a reply starts is a JSON error with `Retry-After`.
+
+**Storage.** Conversations are kept per user: the messages and a short note of which tools ran and which track ids they returned, never the raw results. They are deleted after 30 days, beyond a user's newest 20, and with the user. The log holds counts and token totals, never message text.
+
+**Safety.** The model reads the library through eight tools (`search_library`, `get_album`, `list_facets`, `get_listening_history`, `get_now_playing`, `play`, `control_playback`, `propose_playlist`). None takes a URL or a path, and none deletes, scans or reads files. Arguments are checked strictly and unknown ones are sent back to the model as an error. `play` only accepts ids that tools returned in the same conversation, at most 100. `propose_playlist` only drafts: nothing is saved until the user taps Save. Tags in your files reach the model as untrusted data, with control characters removed and a length cap.
+
+`POST /api/v1/assistant/chat` takes `{"message":"...","conversation_id":0,"voice":false,"now_playing":{...},"failed_actions":[...]}` and answers `text/event-stream`. The events, in the order they can occur:
+
+| Event | Data |
+|-------|------|
+| `status` | `{"step":"thinking"\|"tool","tool":"...","text":"..."}` |
+| `action` | `{"action_id":"...","type":"play"\|"control",...}` for the app to carry out. It deduplicates by `action_id`. |
+| `delta` | `{"text":"..."}`, a piece of the reply |
+| `confirm` | `{"draft_id":"...","name":"...","track_ids":[...],...}`, a playlist draft |
+| `cards` | `{"kind":"played"\|"results","items":[...],"total":3}` |
+| `done` | `{"conversation_id":1,"turns":1,"usage":{...}}`, the last event of a reply that worked |
+| `error` | `{"code":"...","message":"...","retryable":false,"retry_after_seconds":0,"reset_at":"..."}`, the last event of a reply that failed |
 
 ### Frontend
 
@@ -264,7 +290,7 @@ Every route needs a session token (see [Accounts and signing in](#accounts-and-s
 | GET | `/users` | Admin only: accounts, with their playlist counts |
 | POST | `/users` | Admin only: create an account: `{"username":"...","password":"...","role":"user"}` |
 | PATCH | `/users/{id}` | Admin only: `{"disabled":true}` and/or `{"password":"..."}` |
-| DELETE | `/users/{id}` | Admin only: delete an account and its playlists |
+| DELETE | `/users/{id}` | Admin only: delete an account with its playlists and assistant conversations |
 | GET | `/invites` | Admin only: unused invites |
 | POST | `/invites` | Admin only: make a single-use invite code for a regular user |
 | DELETE | `/invites/{id}` | Admin only: cancel an invite |
@@ -285,6 +311,9 @@ Every route needs a session token (see [Accounts and signing in](#accounts-and-s
 | POST | `/playlists/{id}/tracks` | Add a track to one of your playlists: `{"track_id":1}` |
 | DELETE | `/playlists/{id}/tracks/{trackId}` | Remove a track from one of your playlists |
 | DELETE | `/playlists/{id}` | Delete one of your playlists |
+| GET | `/api/v1/assistant/status` | `/api/v1` only. Whether the assistant is on, its model, health (`ok`, `quota_exhausted`, `off`) and limits |
+| GET | `/api/v1/assistant/consent` | `/api/v1` only. The text and lists to show before first use; 503 while the assistant is off |
+| POST | `/api/v1/assistant/chat` | `/api/v1` only. One message, answered as a stream of server-sent events, see [Assistant](#assistant) |
 | POST | `/scan` | Admin only. Start an incremental scan, or report the one already running: `{"status":"scan started"\|"already scanning","scan":{...}}` |
 | GET | `/scan` | Admin only. Status of the running scan, or the last one: `{"scan":{"state":"running","trigger":"api","started_at":"...","summary":{"seen":0,"unchanged":0,"added":0,"updated":0,"restored":0,"missing":0,"unreadable":0}}}` |
 
