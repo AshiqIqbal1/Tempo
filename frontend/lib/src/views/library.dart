@@ -433,6 +433,10 @@ class _BrowseShelf extends ConsumerWidget {
           for (final a in (artists ?? const <ArtistSummary>[]).take(4))
             thumb(artistCovers[a.name]),
         ],
+        photos: [
+          for (final a in (artists ?? const <ArtistSummary>[]).take(4))
+            _photoUrl(thumbnails, a),
+        ],
         onTap: () => _open(context, const ArtistBrowser()),
       ),
       _ShelfCard(
@@ -497,6 +501,7 @@ class _ShelfCard extends StatelessWidget {
     required this.covers,
     required this.onTap,
     this.round = false,
+    this.photos = const [],
   });
 
   /// The card's width, and the side of its collage.
@@ -509,6 +514,10 @@ class _ShelfCard extends StatelessWidget {
   /// Cover urls for the collage, up to four. A missing one is an accent tile.
   final List<String?> covers;
   final bool round;
+
+  /// For the round collage: the artists' photos, drawn over their covers when
+  /// there are any.
+  final List<String?> photos;
   final VoidCallback onTap;
 
   @override
@@ -527,10 +536,14 @@ class _ShelfCard extends StatelessWidget {
         dimension: side,
         child: Wrap(
           children: [
-            for (final url in cells)
+            for (var i = 0; i < cells.length; i++)
               Padding(
                 padding: const EdgeInsets.all(gap),
-                child: TempoCover(url: url, circle: true, size: cell),
+                child: ArtistPhoto(
+                  url: i < photos.length ? photos[i] : null,
+                  size: cell,
+                  fallback: TempoCover(url: cells[i], circle: true, size: cell),
+                ),
               ),
           ],
         ),
