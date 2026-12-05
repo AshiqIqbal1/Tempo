@@ -28,7 +28,9 @@ const (
 	conversationRetention = 30 * 24 * time.Hour
 	maxConversations      = 20
 	purgeEvery            = 6 * time.Hour
-	consentVersion        = 1
+	// consentVersion changes whenever the consent text or its short form
+	// changes, so the app asks every user again once. 2 added the short form.
+	consentVersion = 2
 )
 
 // Options build a Service.
@@ -177,12 +179,24 @@ func (s *Service) Status(userID int64) Status {
 
 // Consent is the text the app shows before the first use. It says who gets what
 // the user types and what is sent along.
+//
+// The short form (Summary, SentShort, NotSentShort and Warning) is what the
+// app shows first, on one screen. Text and the two lists are the full note,
+// one tap further, in the server's own words.
 type Consent struct {
-	Version   int      `json:"version"`
-	Recipient string   `json:"recipient"`
-	Text      string   `json:"text"`
-	Sent      []string `json:"sent"`
-	NotSent   []string `json:"not_sent"`
+	Version   int    `json:"version"`
+	Recipient string `json:"recipient"`
+	// Summary is two plain sentences: who gets the messages, and what stays
+	// on the server.
+	Summary string `json:"summary"`
+	// Warning is what the person should know before typing, or nil when there
+	// is nothing to add.
+	Warning      *string  `json:"warning"`
+	SentShort    string   `json:"sent_short"`
+	NotSentShort string   `json:"not_sent_short"`
+	Text         string   `json:"text"`
+	Sent         []string `json:"sent"`
+	NotSent      []string `json:"not_sent"`
 }
 
 // Consent returns the consent text, or an error when the assistant is off.
@@ -192,8 +206,10 @@ func (s *Service) Consent() (Consent, error) {
 	}
 	to := s.cfg.Recipient()
 	c := Consent{
-		Version:   consentVersion,
-		Recipient: to,
+		Version:      consentVersion,
+		Recipient:    to,
+		SentShort:    "Your messages, details of tracks it looks up, what is playing, and your listening history when you ask.",
+		NotSentShort: "Music files or audio, cover art, file names and folders, passwords, keys, other people's chats.",
 		Sent: []string{
 			"What you type to the assistant, and its earlier messages in the same conversation.",
 			"Details of tracks it looks up for you: title, artist, album, year and length.",
@@ -209,12 +225,21 @@ func (s *Service) Consent() (Consent, error) {
 			"Other people's accounts or conversations.",
 		},
 	}
+	const staysHome = " Your music, covers, files and account stay on your server."
 	if s.cfg.Provider == "gemini" {
+		c.Summary = "Your messages go to Google's Gemini model to get an answer." + staysHome
+		warning := "On Google's free tier, Google may use what it receives, and people at Google may read it. " +
+			"Do not type anything you would not want Google to read."
+		c.Warning = &warning
 		c.Text = "To answer, the assistant sends your messages to Google's Gemini model. " +
 			"On Google's free tier, Google may use what it receives to improve its products, and people at Google may read it. " +
 			"Tempo sends only what is listed below: your messages, details of the tracks it looks up, what is playing, and your listening history when you ask about it. " +
 			"Do not type anything into the assistant that you would not want Google to read."
 	} else {
+		c.Summary = "Your messages go to " + to + ", the model service this server is set up to use, to get an answer." + staysHome
+		warning := "That service has its own rules for keeping and using what it receives, and its staff may be able to read it. " +
+			"Do not type anything you would not want it to read."
+		c.Warning = &warning
 		c.Text = "To answer, the assistant sends your messages to " + to + ", the model service this server is set up to use. " +
 			"That service has its own rules for keeping and using what it receives, and its staff may be able to read it. " +
 			"Tempo sends only what is listed below: your messages, details of the tracks it looks up, what is playing, and your listening history when you ask about it."

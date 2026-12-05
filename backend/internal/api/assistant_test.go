@@ -236,9 +236,13 @@ func TestConsentEndpointNamesGoogleAndWhatIsSent(t *testing.T) {
 	var c struct {
 		Version   int      `json:"version"`
 		Recipient string   `json:"recipient"`
+		Summary   string   `json:"summary"`
 		Text      string   `json:"text"`
 		Sent      []string `json:"sent"`
+		SentShort string   `json:"sent_short"`
 		NotSent   []string `json:"not_sent"`
+		NotShort  string   `json:"not_sent_short"`
+		Warning   *string  `json:"warning"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil {
 		t.Fatal(err)
@@ -248,6 +252,9 @@ func TestConsentEndpointNamesGoogleAndWhatIsSent(t *testing.T) {
 	}
 	if !strings.Contains(strings.ToLower(c.Text), "improve") {
 		t.Errorf("the text must say Google may use the prompts to improve its products:\n%s", c.Text)
+	}
+	if c.Summary == "" || c.SentShort == "" || c.NotShort == "" || c.Warning == nil || *c.Warning == "" {
+		t.Errorf("the short form is missing from the wire: %+v", c)
 	}
 }
 

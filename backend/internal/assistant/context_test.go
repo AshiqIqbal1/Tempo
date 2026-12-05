@@ -341,3 +341,36 @@ func TestConsentNamesGoogleAndWhatIsSent(t *testing.T) {
 		}
 	}
 }
+
+func TestConsentHasAShortFormAlongsideTheFullNote(t *testing.T) {
+	h := newHarness(t)
+	c, err := h.svc.Consent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Version != 2 {
+		t.Errorf("version = %d, want 2: the short form changes what the person is shown, so everyone is asked once more", c.Version)
+	}
+	if strings.Count(c.Summary, ".") != 2 || !strings.Contains(c.Summary, "Google") || !strings.Contains(c.Summary, "stay on your server") {
+		t.Errorf("summary = %q, want two plain sentences naming Google and what stays on the server", c.Summary)
+	}
+	if c.Warning == nil || !strings.Contains(*c.Warning, "free tier") || !strings.Contains(*c.Warning, "read") {
+		t.Errorf("warning = %v, want Google's free tier warning", c.Warning)
+	}
+	for name, got := range map[string]string{"sent": c.SentShort, "not sent": c.NotSentShort} {
+		if got == "" || len(got) > 140 {
+			t.Errorf("the short %s line is %d characters: %q", name, len(got), got)
+		}
+	}
+	if !strings.Contains(strings.ToLower(c.SentShort), "listening history") {
+		t.Errorf("the short sent line leaves out the listening history: %q", c.SentShort)
+	}
+	for _, want := range []string{"audio", "cover", "password", "key"} {
+		if !strings.Contains(strings.ToLower(c.NotSentShort), want) {
+			t.Errorf("the short never-sent line leaves out %q: %q", want, c.NotSentShort)
+		}
+	}
+	if !strings.Contains(c.Text, "improve its products") || len(c.Sent) < 4 || len(c.NotSent) < 4 {
+		t.Errorf("the full note and both full lists must stay as they were: %+v", c)
+	}
+}
