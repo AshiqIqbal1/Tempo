@@ -7,10 +7,12 @@ import 'package:tempo/src/models/playlist.dart';
 import 'package:tempo/src/models/track.dart';
 import 'package:tempo/src/services/service.dart';
 import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/views/smart_playlist_editor.dart';
 import 'package:tempo/src/widgets/buttons.dart';
 import 'package:tempo/src/widgets/cover.dart';
 import 'package:tempo/src/widgets/format.dart';
 import 'package:tempo/src/widgets/page_header.dart';
+import 'package:tempo/src/widgets/smart_badge.dart';
 import 'package:tempo/src/widgets/state_view.dart';
 import 'package:tempo/src/widgets/state_views.dart';
 import 'package:tempo/src/widgets/track_row.dart';
@@ -33,7 +35,13 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
   bool _loading = true;
   bool _isLoadingMore = false;
   bool _playing = false;
-  late int _count = widget.playlist.trackCount;
+  late PlaylistModel _playlist = widget.playlist;
+  late int _count = _playlist.trackCount;
+
+  /// Where the next page of a smart playlist starts: the `next` the server
+  /// gave with the last one. A smart playlist is read live, so it is paged by
+  /// this cursor and never by offset.
+  String? _cursor;
   Object? _error;
   Object? _loadMoreError;
   final ScrollController _scrollController = ScrollController();
@@ -60,9 +68,48 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
     }
   }
 
-  Future<List<TrackModel>> _page(int offset, {int limit = _pageSize}) => ref
-      .read(playlistRepositoryProvider)
-      .tracks(widget.playlist.id, limit: limit, offset: offset);
+  /// The first page, or the one after what is loaded. [more] is whether
+  /// another page follows it.
+  Future<({List<TrackModel> tracks, bool more})> _page({
+    bool first = false,
+    int limit = _pageSize,
+  }) async {
+    final repository = ref.read(playlistRepositoryProvider);
+    if (_playlist.smart) {
+      final page = await repository.smartTracks(
+        _playlist.id,
+        after: first ? null : _cursor,
+        limit: limit,
+      );
+      _cursor = page.next;
+      return (tracks: page.tracks, more: page.next != null);
+    }
+    final tracks = await repository.tracks(
+      _playlist.id,
+      limit: limit,
+      offset: first ? 0 : _offset,
+    );
+    return (tracks: tracks, more: tracks.length == limit);
+  }
+
+  /// Opens the editor on this smart playlist's rules. When they are saved the
+  /// name and the tracks are read again.
+  Future<void> _edit() async {
+    final saved = await Navigator.push<PlaylistModel>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SmartPlaylistEditor(playlist: _playlist),
+      ),
+    );
+    if (saved == null || !mounted) return;
+    setState(() {
+      _playlist = saved;
+      _count = saved.trackCount;
+      _loading = true;
+      _error = null;
+    });
+    await _fetchTracks();
+  }
 
   void _retry() {
     setState(() {
@@ -74,14 +121,14 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
 
   Future<void> _fetchTracks() async {
     try {
-      final tracks = await _page(0);
+      final page = await _page(first: true);
       if (!mounted) return;
       setState(() {
         _tracks
           ..clear()
-          ..addAll(tracks);
-        _offset = tracks.length;
-        _hasMore = tracks.length == _pageSize;
+          ..addAll(page.tracks);
+        _offset = page.tracks.length;
+        _hasMore = page.more;
         _loading = false;
       });
     } catch (e) {
@@ -138,7 +185,7 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
     try {
       await ref
           .read(playlistRepositoryProvider)
-          .removeTrack(widget.playlist.id, track.id);
+          .removeTrack(_playlist.id, track.id);
     } catch (_) {
       if (mounted) _showError('Could not remove track');
       return false;
@@ -161,12 +208,12 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
       _loadMoreError = null;
     });
     try {
-      final newTracks = await _page(_offset, limit: limit);
+      final page = await _page(limit: limit);
       if (!mounted) return;
       setState(() {
-        _tracks.addAll(newTracks);
-        _offset += newTracks.length;
-        _hasMore = newTracks.length == limit;
+        _tracks.addAll(page.tracks);
+        _offset += page.tracks.length;
+        _hasMore = page.more;
         _isLoadingMore = false;
       });
     } catch (e) {
@@ -196,7 +243,8 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
         slivers: [
           SliverToBoxAdapter(
             child: _Hero(
-              playlist: widget.playlist,
+              playlist: _playlist,
+              onEdit: _playlist.editable ? _edit : null,
               coverUrls: [
                 for (final track in _tracks.take(4))
                   thumbnails.thumbnail(track.id).toString(),
@@ -225,6 +273,17 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
                     );
                   }
                   final track = _tracks[index];
+                  final row = TrackRow(
+                    title: track.title,
+                    subtitle: track.artist,
+                    coverUrl: thumbnails.thumbnail(track.id).toString(),
+                    coverAccent: track.accent,
+                    playing: currentId == track.id.toString(),
+                    onTap: () => _play(index),
+                  );
+                  // The tracks of a smart playlist come from its rules, so
+                  // there is nothing to remove by hand.
+                  if (_playlist.smart) return row;
                   return Dismissible(
                     key: ValueKey('playlist_${track.id}'),
                     direction: DismissDirection.endToStart,
@@ -238,14 +297,7 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
                       ),
                     ),
                     confirmDismiss: (_) => _remove(track),
-                    child: TrackRow(
-                      title: track.title,
-                      subtitle: track.artist,
-                      coverUrl: thumbnails.thumbnail(track.id).toString(),
-                      coverAccent: track.accent,
-                      playing: currentId == track.id.toString(),
-                      onTap: () => _play(index),
-                    ),
+                    child: row,
                   );
                 }, childCount: _tracks.length + (_hasMore ? 1 : 0)),
               );
@@ -272,6 +324,12 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
         error: error,
         onRetry: _retry,
       );
+    } else if (_playlist.smart) {
+      content = const TempoStateView(
+        icon: Icons.auto_awesome_rounded,
+        title: 'No tracks match yet',
+        body: 'Tracks that match the rules will show up here.',
+      );
     } else {
       content = const TempoStateView(
         icon: Icons.queue_music_rounded,
@@ -286,8 +344,16 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
         child: Column(
           children: [
             PageHeader(
-              title: widget.playlist.name,
+              title: _playlist.name,
               onBack: () => Navigator.pop(context),
+              actions: [
+                if (_playlist.editable && !_loading)
+                  IconButton(
+                    tooltip: 'Edit rules',
+                    onPressed: _edit,
+                    icon: const Icon(Icons.tune_rounded),
+                  ),
+              ],
             ),
             Expanded(child: content),
           ],
@@ -306,9 +372,13 @@ class _Hero extends StatelessWidget {
     required this.coverUrls,
     required this.count,
     required this.onPlay,
+    this.onEdit,
   });
 
   final PlaylistModel playlist;
+
+  /// Opens the rules editor. Null unless the reader can change the rules.
+  final VoidCallback? onEdit;
 
   /// Thumbnails of the first four tracks, for the mosaic.
   final List<String> coverUrls;
@@ -350,6 +420,13 @@ class _Hero extends StatelessWidget {
                         onPressed: () => Navigator.pop(context),
                         icon: const Icon(Icons.arrow_back_rounded),
                       ),
+                      const Spacer(),
+                      if (onEdit != null)
+                        IconButton(
+                          tooltip: 'Edit rules',
+                          onPressed: onEdit,
+                          icon: const Icon(Icons.tune_rounded),
+                        ),
                     ],
                   ),
                 ),
@@ -387,11 +464,20 @@ class _Hero extends StatelessWidget {
                               style: t.titleLarge.copyWith(color: c.text),
                             ),
                           ),
-                          Text(
-                            countLabel(count, 'track'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.bodySmall.copyWith(color: c.textSecondary),
+                          Wrap(
+                            spacing: sp.xs,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (playlist.smart) const SmartBadge(),
+                              Text(
+                                countLabel(count, 'track'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: t.bodySmall.copyWith(
+                                  color: c.textSecondary,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),

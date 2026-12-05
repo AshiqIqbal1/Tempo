@@ -123,6 +123,27 @@ final playlistsProvider = FutureProvider.autoDispose
       (ref, server) => PlaylistRepository(_apiFor(ref, server)).playlists(),
     );
 
+/// The smart playlists of one server: the built-in ones, then the reader's
+/// own. The ordinary playlists are [playlistsProvider].
+final smartPlaylistsProvider = FutureProvider.autoDispose
+    .family<List<PlaylistModel>, Uri>(
+      (ref, server) =>
+          PlaylistRepository(_apiFor(ref, server)).smartPlaylists(),
+    );
+
+/// What the Playlists tab lists: the smart playlists, then the ordinary ones.
+/// Either list changing, or being refreshed, makes this one load again.
+final playlistTabProvider = FutureProvider.autoDispose
+    .family<List<PlaylistModel>, Uri>((ref, server) async {
+      // Future.wait throws the error of the list that failed as it is, where a
+      // record's wait would wrap it and hide the server's message.
+      final lists = await Future.wait([
+        ref.watch(smartPlaylistsProvider(server).future),
+        ref.watch(playlistsProvider(server).future),
+      ]);
+      return [...lists[0], ...lists[1]];
+    });
+
 /// How long the full player waits before asking again for a waveform the
 /// server is still analysing.
 final waveformPollIntervalProvider = Provider<Duration>(
