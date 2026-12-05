@@ -5,6 +5,7 @@ import 'package:tempo/src/api/media_urls.dart';
 import 'package:tempo/src/audio/handler.dart';
 import 'package:tempo/src/data/providers.dart';
 import 'package:tempo/src/models/library.dart';
+import 'package:tempo/src/models/track.dart';
 import 'package:tempo/src/services/service.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/album_detail.dart';
@@ -19,6 +20,7 @@ import 'package:tempo/src/widgets/page_header.dart';
 import 'package:tempo/src/widgets/section_header.dart';
 import 'package:tempo/src/widgets/state_view.dart';
 import 'package:tempo/src/widgets/state_views.dart';
+import 'package:tempo/src/widgets/track_row.dart';
 import 'package:tempo/src/widgets/wash.dart';
 
 /// "Good morning", "Good afternoon" or "Good evening" for [now].
@@ -33,9 +35,11 @@ String greetingFor(DateTime now) {
 /// screens behind See all and All hold the rest.
 const _rowPageSize = 20;
 
-/// The Library, as in S01-B: the greeting and title, the Continue listening
-/// hero, a Browse row (Albums, Songs, Playlists), Recently added covers and
-/// the Artists circles. Songs holds Shuffle and the mixes.
+/// The Library, as the owner built it ("Where you left off"): the greeting and
+/// the large title, the Continue listening hero as a tall card, Recently added
+/// covers, the Artists circles, Browse as a Cover shelf (Artists, Albums,
+/// Songs, Playlists) and eight Recommendations as a grid, over the Deeper wash.
+/// There is no top bar and no chip row. Songs holds Shuffle and the mixes.
 class Library extends ConsumerStatefulWidget {
   const Library({super.key});
 
@@ -100,9 +104,7 @@ class _LibraryState extends ConsumerState<Library> {
             );
           }
 
-          return AccentWash.header(
-            height: TempoTokens.size.washHeight,
-            strength: TempoTokens.wash.soft,
+          return AccentWash.deep(
             child: RefreshIndicator(
               color: context.accent.color,
               backgroundColor: c.surface2,
@@ -118,9 +120,10 @@ class _LibraryState extends ConsumerState<Library> {
                           playShuffledMix(context, ref, _dailyMixLength),
                     ),
                   ),
-                  const SliverToBoxAdapter(child: _BrowseRow()),
                   const SliverToBoxAdapter(child: _RecentlyAdded()),
                   const SliverToBoxAdapter(child: _ArtistsRow()),
+                  SliverToBoxAdapter(child: _BrowseShelf(tracks: tracks)),
+                  SliverToBoxAdapter(child: _Recommendations(tracks: tracks)),
                   SliverToBoxAdapter(
                     child: SizedBox(height: TempoTokens.space.xxl),
                   ),
@@ -343,123 +346,365 @@ String _grouped(int n) {
   return out.toString();
 }
 
-/// The Browse row: Albums, Songs and Playlists. Each opens its full list.
-/// The counts show where they are cheap: the album and playlist lists are
-/// already loaded for the rows below, and songs have no count without the
-/// whole library.
-class _BrowseRow extends ConsumerWidget {
-  const _BrowseRow();
+/// For each artist, the first track of their first album: the cover their
+/// round image shows until a photo arrives.
+final _artistCoverTrackProvider = Provider.autoDispose
+    .family<Map<String, int>, Uri>((ref, server) {
+      final albums =
+          ref.watch(albumsProvider(server)).valueOrNull ??
+          const <AlbumSummary>[];
+      final out = <String, int>{};
+      for (final a in albums) {
+        final id = a.firstTrackId;
+        if (id != null) out.putIfAbsent(a.artist, () => id);
+      }
+      return out;
+    });
+
+/// "4 albums", "1 album", with digits grouped in threes.
+String _countText(int n, String singular) =>
+    '${_grouped(n)} $singular${n == 1 ? '' : 's'}';
+
+/// The albums the library's tracks come from, once each and in the order the
+/// tracks arrived. The server shuffles the tracks, so this is a fresh pick on
+/// every load.
+List<TrackModel> _onePerAlbum(List<TrackModel> tracks) {
+  final seen = <String>{};
+  return [
+    for (final t in tracks)
+      if (seen.add('${t.album}\u0000${t.artist}')) t,
+  ];
+}
+
+/// Browse as a Cover shelf: one card each for Artists, Albums, Songs and
+/// Playlists, side by side and swiped sideways. Each card is a 2 by 2 collage
+/// of covers (round ones for Artists) over its name and what is behind it, and
+/// opens its full list. The counts show where they are cheap: the album,
+/// artist and playlist lists are already loaded for the rows around it, and
+/// songs have no count without the whole library.
+class _BrowseShelf extends ConsumerWidget {
+  const _BrowseShelf({required this.tracks});
+
+  final List<TrackModel> tracks;
+
+  /// Where the Songs and Playlists collages start in the albums the tracks
+  /// come from, past the eight Recommendations, so each card has covers of its
+  /// own while the library has enough albums.
+  static const _pickOffset = 8;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final server = ref.watch(currentServerProvider);
     final albums = ref.watch(albumsProvider(server)).valueOrNull;
+    final artists = ref.watch(artistsProvider(server)).valueOrNull;
     final playlists = ref.watch(playlistsProvider(server)).valueOrNull;
-    final gap = SizedBox(width: TempoTokens.space.sm);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        TempoTokens.size.gutter,
-        TempoTokens.space.md,
-        TempoTokens.size.gutter,
-        0,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _BrowseTile(
-              keyName: 'browse-albums',
-              icon: Icons.album_rounded,
-              label: 'Albums',
-              count: albums?.length,
-              onTap: () => _open(context, const AlbumBrowser()),
-            ),
-          ),
-          gap,
-          Expanded(
-            child: _BrowseTile(
-              keyName: 'browse-songs',
-              icon: Icons.music_note_rounded,
-              label: 'Songs',
-              onTap: () => _open(context, const SongsBrowser()),
-            ),
-          ),
-          gap,
-          Expanded(
-            child: _BrowseTile(
-              keyName: 'browse-playlists',
-              icon: Icons.queue_music_rounded,
-              label: 'Playlists',
-              count: playlists?.length,
-              onTap: () => _open(context, const PlaylistsView(showBack: true)),
-            ),
-          ),
+    final artistCovers = ref.watch(_artistCoverTrackProvider(server));
+    final thumbnails = ref.watch(mediaUrlsProvider);
+
+    String? thumb(int? id) =>
+        id == null ? null : thumbnails.thumbnail(id).toString();
+
+    final pool = _onePerAlbum(tracks);
+    List<String?> fromPool(int start) {
+      final from = pool.length > start + 4 ? start : 0;
+      return [for (final t in pool.skip(from).take(4)) thumb(t.id)];
+    }
+
+    final cards = [
+      _ShelfCard(
+        keyName: 'browse-artists',
+        title: 'Artists',
+        subtitle: artists == null
+            ? 'All artists'
+            : _countText(artists.length, 'artist'),
+        round: true,
+        covers: [
+          for (final a in (artists ?? const <ArtistSummary>[]).take(4))
+            thumb(artistCovers[a.name]),
         ],
+        onTap: () => _open(context, const ArtistBrowser()),
+      ),
+      _ShelfCard(
+        keyName: 'browse-albums',
+        title: 'Albums',
+        subtitle: albums == null
+            ? 'All albums'
+            : _countText(albums.length, 'album'),
+        covers: [
+          for (final a in (albums ?? const <AlbumSummary>[]).take(4))
+            thumb(a.firstTrackId),
+        ],
+        onTap: () => _open(context, const AlbumBrowser()),
+      ),
+      _ShelfCard(
+        keyName: 'browse-songs',
+        title: 'Songs',
+        subtitle: 'All songs',
+        covers: fromPool(_pickOffset),
+        onTap: () => _open(context, const SongsBrowser()),
+      ),
+      _ShelfCard(
+        keyName: 'browse-playlists',
+        title: 'Playlists',
+        subtitle: playlists == null
+            ? 'All playlists'
+            : _countText(playlists.length, 'playlist'),
+        covers: fromPool(_pickOffset + 4),
+        onTap: () => _open(context, const PlaylistsView(showBack: true)),
+      ),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SectionHeader(title: 'Browse'),
+        SingleChildScrollView(
+          key: const Key('browse-shelf'),
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.symmetric(horizontal: TempoTokens.size.gutter),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < cards.length; i++) ...[
+                if (i > 0) SizedBox(width: TempoTokens.space.sm),
+                cards[i],
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// One card on the Browse shelf.
+class _ShelfCard extends StatelessWidget {
+  const _ShelfCard({
+    required this.keyName,
+    required this.title,
+    required this.subtitle,
+    required this.covers,
+    required this.onTap,
+    this.round = false,
+  });
+
+  /// The card's width, and the side of its collage.
+  static const double side = 136;
+
+  final String keyName;
+  final String title;
+  final String subtitle;
+
+  /// Cover urls for the collage, up to four. A missing one is an accent tile.
+  final List<String?> covers;
+  final bool round;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    const t = TempoTokens.type;
+    final c = context.colors;
+    final cells = [
+      for (var i = 0; i < 4; i++) i < covers.length ? covers[i] : null,
+    ];
+
+    final Widget collage;
+    if (round) {
+      const gap = 1.0;
+      final cell = side / 2 - 2 * gap;
+      collage = SizedBox.square(
+        dimension: side,
+        child: Wrap(
+          children: [
+            for (final url in cells)
+              Padding(
+                padding: const EdgeInsets.all(gap),
+                child: TempoCover(url: url, circle: true, size: cell),
+              ),
+          ],
+        ),
+      );
+    } else {
+      collage = TempoMosaic(
+        urls: cells,
+        size: side,
+        radius: TempoTokens.radius.cardAll,
+      );
+    }
+
+    return Semantics(
+      button: true,
+      label: '$title, $subtitle',
+      excludeSemantics: true,
+      child: SizedBox(
+        width: side,
+        child: InkWell(
+          key: Key(keyName),
+          borderRadius: TempoTokens.radius.cardAll,
+          onTap: onTap,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              collage,
+              SizedBox(height: TempoTokens.space.xs),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.cardTitle.copyWith(color: c.text),
+              ),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.bodySmall.copyWith(color: c.textSecondary),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
 }
 
-class _BrowseTile extends StatelessWidget {
-  const _BrowseTile({
-    required this.keyName,
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.count,
+/// Eight picks as a grid, two to a row: a cover and the album's name on a
+/// panel. They are one album each from the shuffled tracks the Library already
+/// loaded, so pulling down for a refresh gives a new set. A pick opens its
+/// album, and the one playing now is in the accent with its bars.
+class _Recommendations extends ConsumerWidget {
+  const _Recommendations({required this.tracks});
+
+  final List<TrackModel> tracks;
+
+  static const _count = 8;
+  static const _columns = 2;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final picks = _onePerAlbum(tracks).take(_count).toList();
+    if (picks.isEmpty) return const SizedBox.shrink();
+    final handler = ref.read(audioHandlerProvider);
+    final thumbnails = ref.watch(mediaUrlsProvider);
+    final gap = TempoTokens.space.xs;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SectionHeader(title: 'Recommendations'),
+        StreamBuilder<MediaItem?>(
+          stream: handler.mediaItem,
+          initialData: handler.mediaItem.valueOrNull,
+          builder: (context, snap) {
+            final now = snap.data;
+            bool playing(TrackModel t) =>
+                now != null && now.album == t.album && now.artist == t.artist;
+            return Padding(
+              key: const Key('recommendations-grid'),
+              padding: EdgeInsets.symmetric(
+                horizontal: TempoTokens.size.gutter,
+              ),
+              child: Column(
+                children: [
+                  for (var r = 0; r * _columns < picks.length; r++) ...[
+                    if (r > 0) SizedBox(height: gap),
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var k = 0; k < _columns; k++) ...[
+                            if (k > 0) SizedBox(width: gap),
+                            Expanded(
+                              child: r * _columns + k < picks.length
+                                  ? _PickTile(
+                                      index: r * _columns + k,
+                                      track: picks[r * _columns + k],
+                                      thumbnails: thumbnails,
+                                      playing: playing(picks[r * _columns + k]),
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _PickTile extends StatelessWidget {
+  const _PickTile({
+    required this.index,
+    required this.track,
+    required this.thumbnails,
+    required this.playing,
   });
 
-  final String keyName;
-  final IconData icon;
-  final String label;
-  final int? count;
-  final VoidCallback onTap;
+  final int index;
+  final TrackModel track;
+  final MediaUrls thumbnails;
+  final bool playing;
 
   @override
   Widget build(BuildContext context) {
     const t = TempoTokens.type;
     const sp = TempoTokens.space;
     final c = context.colors;
-    final n = count;
+    final cover = TempoTokens.size.rowCover + sp.xs;
     return Semantics(
       button: true,
-      label: n == null ? label : '$label, ${_grouped(n)}',
+      selected: playing,
+      label: '${track.album}, ${track.artist}',
       excludeSemantics: true,
       child: Material(
         color: c.surface1,
-        borderRadius: TempoTokens.radius.cardAll,
+        borderRadius: TempoTokens.radius.thumbAll,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          key: Key(keyName),
-          onTap: onTap,
+          key: Key('recommendation-$index'),
+          onTap: () => _open(
+            context,
+            AlbumDetailView(album: track.album, artist: track.artist),
+          ),
           child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: TempoTokens.size.rowHeight),
-            child: Padding(
-              padding: EdgeInsets.all(sp.sm),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    icon,
-                    color: context.accent.color,
-                    size: TempoTokens.size.icon,
-                  ),
-                  SizedBox(height: sp.xs),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.titleSmall.copyWith(color: c.text),
-                  ),
-                  if (n != null)
-                    Text(
-                      _grouped(n),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.caption.copyWith(color: c.textSecondary),
+            constraints: BoxConstraints(minHeight: cover),
+            child: Row(
+              children: [
+                TempoCover(
+                  url: thumbnails.thumbnail(track.id).toString(),
+                  accent: track.accent,
+                  size: cover,
+                  radius: BorderRadius.zero,
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: sp.xs + sp.xxs / 2,
+                      vertical: sp.xs,
                     ),
-                ],
-              ),
+                    child: Text(
+                      track.album,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.chip.copyWith(
+                        color: playing ? context.accent.color : c.text,
+                      ),
+                    ),
+                  ),
+                ),
+                if (playing)
+                  Padding(
+                    padding: EdgeInsets.only(right: sp.sm),
+                    child: const NowPlayingBars(),
+                  ),
+              ],
             ),
           ),
         ),
@@ -637,6 +882,7 @@ class _ArtistsRow extends ConsumerWidget {
     final artists = (value.valueOrNull ?? const <ArtistSummary>[])
         .take(_rowPageSize)
         .toList();
+    final covers = ref.watch(_artistCoverTrackProvider(server));
     final media = ref.watch(mediaUrlsProvider);
     final gutter = TempoTokens.size.gutter;
     final height =
@@ -680,10 +926,14 @@ class _ArtistsRow extends ConsumerWidget {
           scrollDirection: Axis.horizontal,
           padding: EdgeInsets.symmetric(horizontal: gutter),
           itemCount: artists.length,
-          itemBuilder: (context, i) => _ArtistCircle(
-            artist: artists[i],
-            photoUrl: _photoUrl(media, artists[i]),
-          ),
+          itemBuilder: (context, i) {
+            final id = covers[artists[i].name];
+            return _ArtistCircle(
+              artist: artists[i],
+              photoUrl: _photoUrl(media, artists[i]),
+              coverUrl: id == null ? null : media.thumbnail(id).toString(),
+            );
+          },
         ),
       );
     }
@@ -709,10 +959,19 @@ String? _photoUrl(MediaUrls media, ArtistSummary artist) {
 }
 
 class _ArtistCircle extends StatelessWidget {
-  const _ArtistCircle({required this.artist, this.photoUrl});
+  const _ArtistCircle({
+    required this.artist,
+    required this.coverUrl,
+    this.photoUrl,
+  });
 
   final ArtistSummary artist;
+
+  /// The artist's photo, when the server has one.
   final String? photoUrl;
+
+  /// A cover of the artist's, shown until there is a photo.
+  final String? coverUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -743,7 +1002,7 @@ class _ArtistCircle extends StatelessWidget {
                 url: photoUrl,
                 size: TempoTokens.size.artistCircle,
                 fallback: TempoCover(
-                  url: null,
+                  url: coverUrl,
                   circle: true,
                   size: TempoTokens.size.artistCircle,
                 ),

@@ -93,7 +93,7 @@ void main() {
     await _signInAgain(tester, server);
     await tester.pumpAndSettle();
     // Back on the library of the new server.
-    expect(find.text('Album One'), findsOneWidget);
+    expect(find.text('Album One'), findsWidgets);
     expect(server.requestsTo('/tracks/shuffle').last.url.origin, _new);
     for (final r in server.requests) {
       expect(r.url.origin, _new);

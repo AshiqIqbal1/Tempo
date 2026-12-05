@@ -13,14 +13,24 @@ class AccentWash extends StatelessWidget {
     required this.child,
     this.height,
     this.strength,
-  }) : _player = false;
+  }) : _player = false,
+       _deep = false;
+
+  /// The Library's Deeper wash: a tall fade from a strong accent at the top,
+  /// through a dimmer accent partway down, to nothing, over the page colour.
+  const AccentWash.deep({super.key, required this.child})
+    : height = null,
+      strength = null,
+      _player = false,
+      _deep = true;
 
   /// The full-screen player background: accent at the top, dimmer accent
   /// near the middle, then the page colour.
   const AccentWash.player({super.key, required this.child})
     : height = null,
       strength = null,
-      _player = true;
+      _player = true,
+      _deep = false;
 
   final Widget child;
   final double? height;
@@ -28,6 +38,7 @@ class AccentWash extends StatelessWidget {
   /// Opacity of the accent at the very top. Defaults to the medium wash.
   final double? strength;
   final bool _player;
+  final bool _deep;
 
   @override
   Widget build(BuildContext context) {
@@ -56,6 +67,38 @@ class AccentWash extends StatelessWidget {
                   bg,
                 ],
                 stops: [0, wash.playerMidStop, 1],
+              ),
+            ),
+          ),
+          child,
+        ],
+      );
+    }
+
+    if (_deep) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: wash.deepHeight,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                key: const Key('deeper-wash'),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      accent.withValues(alpha: wash.deepTop),
+                      accent.withValues(alpha: wash.deepMid),
+                      accent.withValues(alpha: wash.transparent),
+                    ],
+                    stops: [0, wash.deepMidStop, 1],
+                  ),
+                ),
               ),
             ),
           ),
