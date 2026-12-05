@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/data/providers.dart';
-import 'package:frontend/src/models/playlist.dart';
-import 'package:frontend/src/models/track.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/format.dart';
-import 'package:frontend/src/widgets/sheet_handle.dart';
-import 'package:frontend/src/widgets/state_views.dart';
+import 'package:tempo/src/data/providers.dart';
+import 'package:tempo/src/models/playlist.dart';
+import 'package:tempo/src/models/track.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/format.dart';
+import 'package:tempo/src/widgets/sheet_handle.dart';
+import 'package:tempo/src/widgets/state_views.dart';
 
 Future<void> showAddToPlaylistDialog(
   BuildContext context,

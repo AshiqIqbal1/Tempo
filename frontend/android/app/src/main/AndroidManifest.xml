@@ -10,6 +10,7 @@
         android:label="Tempo"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
         android:usesCleartextTraffic="true"
         android:networkSecurityConfig="@xml/network_security_config">
         <activity
@@ -33,6 +34,15 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- tempo://connect?url=... is what the server's QR code holds.
+                 The stock camera app opens it, and the connect screen shows
+                 the address. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="tempo" android:host="connect"/>
+            </intent-filter>
         </activity>
         <service android:name="com.ryanheise.audioservice.AudioService"
             android:exported="true"
@@ -53,6 +63,11 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- app_links delivers connect links. Without this the Flutter engine
+             would also try to open the link as a route and fail. -->
+        <meta-data
+            android:name="flutter_deeplinking_enabled"
+            android:value="false" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

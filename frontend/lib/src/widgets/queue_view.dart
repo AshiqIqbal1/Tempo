@@ -1,13 +1,13 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/audio/handler.dart';
-import 'package:frontend/src/data/providers.dart';
-import 'package:frontend/src/models/track.dart';
-import 'package:frontend/src/services/service.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/sheet_handle.dart';
-import 'package:frontend/src/widgets/track_row.dart';
+import 'package:tempo/src/audio/handler.dart';
+import 'package:tempo/src/data/providers.dart';
+import 'package:tempo/src/models/track.dart';
+import 'package:tempo/src/services/service.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/sheet_handle.dart';
+import 'package:tempo/src/widgets/track_row.dart';
 import 'package:just_audio/just_audio.dart';
 
 /// The queue: what is playing and what comes next. Tap a song to jump to it,

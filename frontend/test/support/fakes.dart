@@ -5,13 +5,19 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/main.dart';
-import 'package:frontend/src/audio/eq_store.dart';
-import 'package:frontend/src/audio/handler.dart';
-import 'package:frontend/src/data/providers.dart';
-import 'package:frontend/src/models/track.dart';
-import 'package:frontend/src/services/server_config.dart';
-import 'package:frontend/src/services/service.dart';
+import 'package:tempo/main.dart';
+import 'package:tempo/src/audio/eq_store.dart';
+import 'package:tempo/src/audio/handler.dart';
+import 'package:tempo/src/audio/stream_quality.dart';
+import 'package:tempo/src/audio/stream_quality_providers.dart';
+import 'package:tempo/src/auth/auth.dart';
+import 'package:tempo/src/auth/session.dart';
+import 'package:tempo/src/auth/session_store.dart';
+import 'package:tempo/src/data/providers.dart';
+import 'package:tempo/src/links/connect_link.dart';
+import 'package:tempo/src/models/track.dart';
+import 'package:tempo/src/services/server_config.dart';
+import 'package:tempo/src/services/service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:just_audio/just_audio.dart';
@@ -36,8 +42,20 @@ class FakeAudioHandler extends BaseAudioHandler implements TempoAudioHandler {
 
   final List<Uri?> serverChanges = [];
 
+  /// Every session token the app handed the handler: the token on sign in,
+  /// null on sign out or expiry.
+  final List<String?> sessions = [];
+
   @override
   Stream<String> get playbackErrors => const Stream.empty();
+
+  @override
+  Future<void> setSession(String? token) async {
+    sessions.add(token);
+  }
+
+  @override
+  void setStreamQuality(StreamQuality quality) {}
 
   final List<List<TrackModel>> loadedQueues = [];
   final List<TrackModel> _queue = [];
@@ -230,14 +248,31 @@ Map<String, Object?> track(
   'duration': 180.0,
 };
 
+/// The person every [pumpTempo] test is signed in as unless it says otherwise.
+const testSession = Session(
+  token: 'test-token',
+  username: 'alice',
+  role: 'admin',
+);
+
 /// Pumps [home] (the server gate by default) with the fake server, fake
 /// audio handler and in-memory preferences.
+///
+/// The app starts signed in as [testSession]. Pass `session: null` for a
+/// signed-out start, and the same [sessionStore] to a second pump to play
+/// kill and reopen. [links] are the deep links the phone delivers. With
+/// [app] the screens sit under the real [TempoApp] (theme, link handling and
+/// cover headers) instead of a bare [MaterialApp].
 Future<SharedPreferences> pumpTempo(
   WidgetTester tester, {
   required FakeServer server,
   FakeAudioHandler? handler,
   String? savedServerUrl,
   Widget? home,
+  Session? session = testSession,
+  SessionStore? sessionStore,
+  DeepLinkSource? links,
+  bool app = false,
 }) async {
   SharedPreferences.setMockInitialValues(
     savedServerUrl == null ? {} : {serverUrlPrefsKey: savedServerUrl},
@@ -254,11 +289,40 @@ Future<SharedPreferences> pumpTempo(
         sharedPreferencesProvider.overrideWithValue(prefs),
         httpClientProvider.overrideWithValue(server.client),
         audioHandlerProvider.overrideWithValue(handler ?? FakeAudioHandler()),
+        initialSessionProvider.overrideWithValue(session),
+        sessionStoreProvider.overrideWithValue(
+          sessionStore ?? MemorySessionStore(session),
+        ),
+        if (links != null) deepLinkSourceProvider.overrideWithValue(links),
+        if (app)
+          networkKindProvider.overrideWith(
+            (ref) => Stream.value(NetworkKind.wifi),
+          ),
       ],
-      child: MaterialApp(home: home ?? const ServerGate()),
+      child: app
+          ? TempoApp(home: home)
+          : MaterialApp(home: home ?? const ServerGate()),
     ),
   );
   return prefs;
+}
+
+/// What the phone delivers when a `tempo://` link is opened: [initial] when
+/// the app is started by it, and whatever [open] sends while it runs.
+class FakeDeepLinks implements DeepLinkSource {
+  FakeDeepLinks([this.initial]);
+
+  final Uri? initial;
+  final _later = StreamController<Uri>.broadcast();
+
+  void open(Uri link) => _later.add(link);
+
+  @override
+  Stream<Uri> get links async* {
+    final first = initial;
+    if (first != null) yield first;
+    yield* _later.stream;
+  }
 }
 
 /// A [TrackModel] for tests that need a model rather than server JSON.

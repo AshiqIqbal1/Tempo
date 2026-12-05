@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/theme/appearance.dart';
+import 'package:tempo/src/theme/appearance.dart';
 
 /// Where Appearance is saved. `main()` overrides this with shared
 /// preferences; without an override nothing is kept between launches.

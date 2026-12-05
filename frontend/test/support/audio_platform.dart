@@ -17,6 +17,10 @@ class FakeAudioPlatform extends JustAudioPlatform {
   /// The stream URLs of every load, in the order the player asked for them.
   final loadedUrls = <List<String>>[];
 
+  /// The request headers of every source the player was given, in the order
+  /// it asked for them: first the sources of each load, then each insert.
+  final sourceHeaders = <Map<String, String>?>[];
+
   /// While set and not completed, loads wait for it.
   Completer<void>? loadGate;
 
@@ -127,6 +131,10 @@ class FakePlatformPlayer extends AudioPlayerPlatform {
         (child as UriAudioSourceMessage).uri,
     ];
     _platform.loadedUrls.add(List.of(_urls));
+    _platform.sourceHeaders.addAll([
+      for (final child in playlist.children)
+        (child as UriAudioSourceMessage).headers,
+    ]);
     _index = request.initialIndex ?? 0;
     _state = ProcessingStateMessage.loading;
     _errorCode = null;
@@ -153,6 +161,10 @@ class FakePlatformPlayer extends AudioPlayerPlatform {
     _urls.insertAll(request.index, [
       for (final child in request.children)
         (child as UriAudioSourceMessage).uri,
+    ]);
+    _platform.sourceHeaders.addAll([
+      for (final child in request.children)
+        (child as UriAudioSourceMessage).headers,
     ]);
     return ConcatenatingInsertAllResponse();
   }

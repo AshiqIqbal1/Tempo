@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/models/library.dart';
-import 'package:frontend/src/models/playlist.dart';
-import 'package:frontend/src/models/track.dart';
+import 'package:tempo/src/models/library.dart';
+import 'package:tempo/src/models/playlist.dart';
+import 'package:tempo/src/models/track.dart';
 
 void main() {
   group('TrackModel.tryParse', () {

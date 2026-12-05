@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/audio/stream_quality.dart';
-import 'package:frontend/src/audio/stream_quality_providers.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/page_header.dart';
-import 'package:frontend/src/widgets/settings_group.dart';
+import 'package:tempo/src/audio/stream_quality.dart';
+import 'package:tempo/src/audio/stream_quality_providers.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/page_header.dart';
+import 'package:tempo/src/widgets/settings_group.dart';
 
 /// What each quality is, in Settings.
 String _qualityDetail(StreamQuality q) => switch (q) {

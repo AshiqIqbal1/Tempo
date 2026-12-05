@@ -1,6 +1,6 @@
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/audio/stream_quality.dart';
+import 'package:tempo/src/audio/stream_quality.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// C5: streaming quality. Mobile data and Wi-Fi each have a quality; the

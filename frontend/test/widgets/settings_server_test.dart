@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/widgets/nav_bar.dart';
-import 'package:frontend/src/widgets/cover.dart';
-import 'package:frontend/src/services/server_config.dart';
-import 'package:frontend/src/widgets/state_views.dart';
+import 'package:tempo/src/widgets/nav_bar.dart';
+import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/services/server_config.dart';
+import 'package:tempo/src/widgets/state_views.dart';
 
 import '../support/fakes.dart';
 
@@ -34,6 +34,21 @@ Future<void> _openSettings(WidgetTester tester) async {
     ),
   );
   await tester.pumpAndSettle();
+}
+
+/// A new server is a new account: the session of the old one is dropped, so
+/// the app asks for a sign in there. This signs in as alice and returns right
+/// after tapping, without waiting for the library to load.
+Future<void> _signInAgain(WidgetTester tester, FakeServer server) async {
+  expect(find.byKey(const Key('login-username')), findsOneWidget);
+  server.json('POST', '/api/v1/login', {
+    'token': 'tok-new-server',
+    'expires_at': '2027-01-04T00:00:00Z',
+    'user': {'id': 1, 'username': 'alice', 'role': 'admin'},
+  });
+  await tester.enterText(find.byKey(const Key('login-username')), 'alice');
+  await tester.enterText(find.byKey(const Key('login-password')), 'password1');
+  await tester.tap(find.byKey(const Key('sign-in-submit')));
 }
 
 /// Opens Settings > Server, enters [url] and taps Connect, without waiting.
@@ -74,6 +89,9 @@ void main() {
 
     expect(prefs.getString(serverUrlPrefsKey), _new);
     expect(find.text('Connect to server'), findsNothing);
+    // The old account does not carry over to the new server.
+    await _signInAgain(tester, server);
+    await tester.pumpAndSettle();
     // Back on the library of the new server.
     expect(find.text('Album One'), findsOneWidget);
     expect(server.requestsTo('/tracks/shuffle').last.url.origin, _new);
@@ -106,6 +124,9 @@ void main() {
     expect(find.text('Old Album'), findsOneWidget);
 
     await _connectTo(tester, _new);
+    await tester.pumpAndSettle();
+    expect(find.text('Old Album'), findsNothing);
+    await _signInAgain(tester, server);
     await tester.pump();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
@@ -141,6 +162,8 @@ void main() {
       expect(find.text('Old Album'), findsOneWidget);
 
       await _connectTo(tester, _new);
+      await tester.pumpAndSettle();
+      await _signInAgain(tester, server);
       await tester.pumpAndSettle();
 
       expect(find.text('Old Album'), findsNothing);

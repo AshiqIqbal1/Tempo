@@ -2,11 +2,11 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/api/api_client.dart';
-import 'package:frontend/src/api/api_exception.dart';
-import 'package:frontend/src/data/library_repository.dart';
-import 'package:frontend/src/data/providers.dart';
-import 'package:frontend/src/models/waveform.dart';
+import 'package:tempo/src/api/api_client.dart';
+import 'package:tempo/src/api/api_exception.dart';
+import 'package:tempo/src/data/library_repository.dart';
+import 'package:tempo/src/data/providers.dart';
+import 'package:tempo/src/models/waveform.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 

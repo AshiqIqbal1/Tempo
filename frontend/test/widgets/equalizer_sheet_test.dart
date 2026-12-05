@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/audio/eq_store.dart';
-import 'package:frontend/src/widgets/equalizer.dart';
+import 'package:tempo/src/audio/eq_store.dart';
+import 'package:tempo/src/widgets/equalizer.dart';
 
 import '../support/fakes.dart';
 

@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/painting.dart';
-import 'package:frontend/src/theme/tokens.dart';
+import 'package:tempo/src/theme/tokens.dart';
 
 /// Minimum contrast of an accent on the app background (WCAG AA for text).
 const double kMinAccentContrast = 4.5;

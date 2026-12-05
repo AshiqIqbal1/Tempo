@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/widgets/nav_bar.dart';
-import 'package:frontend/src/models/playlist.dart';
-import 'package:frontend/src/views/artist_detail.dart';
-import 'package:frontend/src/views/playlist_detail.dart';
+import 'package:tempo/src/widgets/nav_bar.dart';
+import 'package:tempo/src/models/playlist.dart';
+import 'package:tempo/src/views/artist_detail.dart';
+import 'package:tempo/src/views/playlist_detail.dart';
 
 import '../support/fakes.dart';
 

@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/views/search.dart';
-import 'package:frontend/src/widgets/cover.dart';
-import 'package:frontend/src/widgets/state_view.dart';
-import 'package:frontend/src/widgets/track_row.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/views/search.dart';
+import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/widgets/state_view.dart';
+import 'package:tempo/src/widgets/track_row.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 

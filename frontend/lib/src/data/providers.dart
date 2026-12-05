@@ -1,14 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/api/api_client.dart';
-import 'package:frontend/src/api/media_urls.dart';
-import 'package:frontend/src/api/server_probe.dart';
-import 'package:frontend/src/data/library_repository.dart';
-import 'package:frontend/src/data/playlist_repository.dart';
-import 'package:frontend/src/models/library.dart';
-import 'package:frontend/src/models/playlist.dart';
-import 'package:frontend/src/models/track.dart';
-import 'package:frontend/src/models/waveform.dart';
-import 'package:frontend/src/services/server_config.dart';
+import 'package:tempo/src/api/api_client.dart';
+import 'package:tempo/src/api/media_urls.dart';
+import 'package:tempo/src/api/server_probe.dart';
+import 'package:tempo/src/auth/auth.dart';
+import 'package:tempo/src/auth/auth_repository.dart';
+import 'package:tempo/src/data/library_repository.dart';
+import 'package:tempo/src/data/playlist_repository.dart';
+import 'package:tempo/src/models/library.dart';
+import 'package:tempo/src/models/playlist.dart';
+import 'package:tempo/src/models/track.dart';
+import 'package:tempo/src/models/waveform.dart';
+import 'package:tempo/src/services/server_config.dart';
 import 'package:http/http.dart' as http;
 
 /// The single HTTP client for the whole app, so connections are reused.
@@ -25,8 +27,17 @@ final currentServerProvider = Provider<Uri>((ref) {
   return url;
 });
 
-ApiClient _apiFor(Ref ref, Uri server) =>
-    ApiClient(httpClient: ref.watch(httpClientProvider), baseUrl: server);
+/// An API client for [server] that sends the signed-in user's token and
+/// sends the user back to sign in when the server says it has expired.
+ApiClient _apiFor(Ref ref, Uri server) {
+  final auth = ref.read(authProvider.notifier);
+  return ApiClient(
+    httpClient: ref.watch(httpClientProvider),
+    baseUrl: server,
+    tokenReader: () => auth.token,
+    onSessionExpired: auth.expire,
+  );
+}
 
 final apiClientProvider = Provider<ApiClient>(
   (ref) => _apiFor(ref, ref.watch(currentServerProvider)),
@@ -34,6 +45,13 @@ final apiClientProvider = Provider<ApiClient>(
 
 final mediaUrlsProvider = Provider<MediaUrls>(
   (ref) => MediaUrls(ref.watch(currentServerProvider)),
+);
+
+final authRepositoryProvider = Provider<AuthRepository>(
+  (ref) => AuthRepository(
+    ref.watch(httpClientProvider),
+    ref.watch(currentServerProvider),
+  ),
 );
 
 final serverProbeProvider = Provider<ServerProbe>(

@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/cover.dart';
-import 'package:frontend/src/widgets/queue_view.dart';
-import 'package:frontend/src/widgets/track_row.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/widgets/queue_view.dart';
+import 'package:tempo/src/widgets/track_row.dart';
 
 import '../support/screen_harness.dart';
 

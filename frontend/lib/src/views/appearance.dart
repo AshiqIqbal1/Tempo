@@ -1,13 +1,13 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/services/service.dart';
-import 'package:frontend/src/theme/appearance.dart';
-import 'package:frontend/src/theme/appearance_providers.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/accent_scope.dart';
-import 'package:frontend/src/widgets/page_header.dart';
-import 'package:frontend/src/widgets/settings_group.dart';
+import 'package:tempo/src/services/service.dart';
+import 'package:tempo/src/theme/appearance.dart';
+import 'package:tempo/src/theme/appearance_providers.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/accent_scope.dart';
+import 'package:tempo/src/widgets/page_header.dart';
+import 'package:tempo/src/widgets/settings_group.dart';
 
 /// What each accent source is called in Settings.
 String accentSourceName(AccentSource source) => switch (source) {

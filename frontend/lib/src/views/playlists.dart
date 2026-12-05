@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/data/providers.dart';
-import 'package:frontend/src/models/playlist.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/views/playlist_detail.dart';
-import 'package:frontend/src/widgets/buttons.dart';
-import 'package:frontend/src/widgets/cover.dart';
-import 'package:frontend/src/widgets/format.dart';
-import 'package:frontend/src/widgets/state_view.dart';
-import 'package:frontend/src/widgets/state_views.dart';
+import 'package:tempo/src/data/providers.dart';
+import 'package:tempo/src/models/playlist.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/views/playlist_detail.dart';
+import 'package:tempo/src/widgets/buttons.dart';
+import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/widgets/format.dart';
+import 'package:tempo/src/widgets/state_view.dart';
+import 'package:tempo/src/widgets/state_views.dart';
 
 class PlaylistsView extends ConsumerStatefulWidget {
   const PlaylistsView({super.key, this.showBack = false});

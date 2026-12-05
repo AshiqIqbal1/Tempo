@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/models/waveform.dart';
+import 'package:tempo/src/models/waveform.dart';
 
 Map<String, Object?> _ready([List<int>? peaks]) => {
   'status': 'ready',

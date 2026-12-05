@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/api/api_client.dart';
-import 'package:frontend/src/api/api_exception.dart';
-import 'package:frontend/src/models/track.dart';
+import 'package:tempo/src/api/api_client.dart';
+import 'package:tempo/src/api/api_exception.dart';
+import 'package:tempo/src/models/track.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 

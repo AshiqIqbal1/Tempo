@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:frontend/src/theme/theme.dart';
+import 'package:tempo/src/theme/theme.dart';
 
 /// A small capitals label over a rounded card of rows (Settings, Appearance).
 class SettingsGroup extends StatelessWidget {

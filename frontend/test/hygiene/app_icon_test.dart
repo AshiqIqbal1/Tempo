@@ -3,7 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/main.dart' show tempoAudioServiceConfig;
+import 'package:tempo/main.dart' show tempoAudioServiceConfig;
 import 'package:xml/xml.dart';
 
 /// The Android launcher icon contract: option 11 (cover gradient mark raised

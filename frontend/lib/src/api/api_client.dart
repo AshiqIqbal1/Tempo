@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:frontend/src/api/api_exception.dart';
-import 'package:frontend/src/api/server_url.dart';
+import 'package:tempo/src/api/api_exception.dart';
+import 'package:tempo/src/api/server_url.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
@@ -20,12 +20,20 @@ http.Client createHttpClient() => IOClient(createIoHttpClient());
 /// All calls go through the injected [http.Client], which is shared and owned
 /// by the caller (this class never closes it). Failures are thrown as
 /// [ApiException] subtypes.
+///
+/// When [tokenReader] gives a token, every request carries it as a bearer
+/// token. The reader is asked for each request, so a sign in or sign out is
+/// picked up by clients that already exist. A request that was sent with a
+/// token and answered `401 session_expired` calls [onSessionExpired] once and
+/// throws [SessionExpiredException].
 class ApiClient {
   ApiClient({
     required http.Client httpClient,
     required this.baseUrl,
     this.requestTimeout = defaultRequestTimeout,
     this.followRedirects = true,
+    this.tokenReader,
+    this.onSessionExpired,
   }) : _http = httpClient;
 
   static const connectTimeout = Duration(seconds: 10);
@@ -40,6 +48,12 @@ class ApiClient {
   /// Whether GET redirects are followed. When false, a redirect fails with an
   /// [HttpStatusException] that carries its location.
   final bool followRedirects;
+
+  /// The session token for the next request, or null for none.
+  final String? Function()? tokenReader;
+
+  /// Called when the server rejects the session token as expired.
+  final void Function()? onSessionExpired;
 
   Uri resolve(String path, [Map<String, String>? query]) =>
       joinServerPath(baseUrl, path, query);
@@ -84,10 +98,14 @@ class ApiClient {
 
   Future<http.Response> _send(String method, Uri url, {Object? body}) async {
     final abort = Completer<void>();
+    final token = tokenReader?.call();
     final request =
         http.AbortableRequest(method, url, abortTrigger: abort.future)
           ..followRedirects = followRedirects
           ..headers['accept'] = 'application/json';
+    if (token != null && token.isNotEmpty) {
+      request.headers['authorization'] = 'Bearer $token';
+    }
     if (body != null) {
       request
         ..headers['content-type'] = 'application/json; charset=utf-8'
@@ -114,6 +132,10 @@ class ApiClient {
     }
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (token != null && _isSessionExpired(response)) {
+        onSessionExpired?.call();
+        throw const SessionExpiredException();
+      }
       throw HttpStatusException(
         response.statusCode,
         _serverMessage(response),
@@ -137,6 +159,19 @@ class ApiClient {
     } on FormatException {
       throw const BadResponseException();
     }
+  }
+
+  static bool _isSessionExpired(http.Response response) {
+    if (response.statusCode != 401) return false;
+    try {
+      final body = jsonDecode(utf8.decode(response.bodyBytes));
+      if (body case {'error': {'code': 'session_expired'}}) {
+        return true;
+      }
+    } on FormatException {
+      // Not the JSON error envelope, so not the server's expiry answer.
+    }
+    return false;
   }
 
   /// The message from a `{"error": {"message": "..."}}` envelope, if any.

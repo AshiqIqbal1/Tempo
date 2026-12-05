@@ -41,6 +41,15 @@ final class HttpStatusException extends ApiException {
   final Uri? location;
 }
 
+/// The server no longer accepts the session token (it expired, was signed
+/// out elsewhere, or its user was removed). The app goes back to sign in.
+final class SessionExpiredException extends ApiException {
+  const SessionExpiredException() : super(sessionExpiredMessage);
+}
+
+/// What the sign in screen says after a session ends on its own.
+const sessionExpiredMessage = 'Your session expired, please sign in again';
+
 /// The server answered 2xx with a body the app does not understand.
 final class BadResponseException extends ApiException {
   const BadResponseException()

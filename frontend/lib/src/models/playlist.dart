@@ -1,4 +1,4 @@
-import 'package:frontend/src/models/json.dart';
+import 'package:tempo/src/models/json.dart';
 
 class PlaylistModel {
   final int id;

@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:frontend/src/theme/accent.dart';
-import 'package:frontend/src/theme/tokens.dart';
+import 'package:tempo/src/theme/accent.dart';
+import 'package:tempo/src/theme/tokens.dart';
 
-export 'package:frontend/src/theme/accent.dart';
-export 'package:frontend/src/theme/tokens.dart';
+export 'package:tempo/src/theme/accent.dart';
+export 'package:tempo/src/theme/tokens.dart';
 
 /// Shorthand for the token groups, so screens read `Tk.space.md`.
 typedef Tk = TempoTokens;

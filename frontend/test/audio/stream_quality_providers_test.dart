@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/audio/stream_quality.dart';
-import 'package:frontend/src/audio/stream_quality_providers.dart';
+import 'package:tempo/src/audio/stream_quality.dart';
+import 'package:tempo/src/audio/stream_quality_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// C5: the quality in force comes from the saved choices and the network

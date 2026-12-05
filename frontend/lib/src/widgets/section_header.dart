@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:frontend/src/theme/theme.dart';
+import 'package:tempo/src/theme/theme.dart';
 
 /// A section title with an optional action on the right ("See all").
 class SectionHeader extends StatelessWidget {

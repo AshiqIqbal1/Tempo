@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/api/api_exception.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/buttons.dart';
-import 'package:frontend/src/widgets/state_view.dart';
+import 'package:tempo/src/api/api_exception.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/buttons.dart';
+import 'package:tempo/src/widgets/state_view.dart';
 
 /// Picks what to show for a load: [data] once there is a value (kept while
 /// refreshing), [error] after a failure, otherwise a spinner. A retry after

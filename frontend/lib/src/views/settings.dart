@@ -1,21 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/audio/eq_store.dart';
-import 'package:frontend/src/audio/stream_quality_providers.dart';
-import 'package:frontend/src/data/library_repository.dart';
-import 'package:frontend/src/data/providers.dart';
-import 'package:frontend/src/services/server_config.dart';
-import 'package:frontend/src/theme/appearance_providers.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/views/appearance.dart';
-import 'package:frontend/src/views/connect_server.dart';
-import 'package:frontend/src/views/streaming_quality.dart';
-import 'package:frontend/src/widgets/equalizer.dart';
-import 'package:frontend/src/widgets/settings_group.dart';
-import 'package:frontend/src/widgets/state_views.dart';
+import 'package:tempo/src/audio/eq_store.dart';
+import 'package:tempo/src/audio/stream_quality_providers.dart';
+import 'package:tempo/src/auth/auth.dart';
+import 'package:tempo/src/data/library_repository.dart';
+import 'package:tempo/src/data/providers.dart';
+import 'package:tempo/src/services/server_config.dart';
+import 'package:tempo/src/theme/appearance_providers.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/views/appearance.dart';
+import 'package:tempo/src/views/connect_server.dart';
+import 'package:tempo/src/views/streaming_quality.dart';
+import 'package:tempo/src/widgets/equalizer.dart';
+import 'package:tempo/src/widgets/settings_group.dart';
+import 'package:tempo/src/widgets/state_views.dart';
 
-/// Settings: Equalizer, Appearance, the library scan and the server, in
-/// grouped cards.
+/// Settings: Equalizer, Appearance, the library scan, the server and the
+/// signed-in account, in grouped cards.
 class SettingsView extends ConsumerStatefulWidget {
   const SettingsView({super.key});
 
@@ -88,6 +89,28 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     if (mounted) setState(() => _scanning = false);
   }
 
+  Future<void> _confirmSignOut() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Sign out of Tempo?'),
+        content: const Text('You will need to sign in again to listen.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('confirm-sign-out'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Sign out'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) await ref.read(authProvider.notifier).signOut();
+  }
+
   void _openServer(Uri? server) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -102,6 +125,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final source = ref.watch(appearanceProvider.select((a) => a.accentSource));
     final server = ref.watch(serverUrlProvider);
     final streaming = ref.watch(streamingSettingsProvider);
+    final auth = ref.watch(authProvider);
 
     return ListView(
       children: [
@@ -193,6 +217,26 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             ),
           ],
         ),
+        if (auth case SignedIn(:final session))
+          SettingsGroup(
+            label: 'Account',
+            cardKey: const Key('settings-group-Account'),
+            children: [
+              SettingsRow(
+                key: const Key('settings-row-account'),
+                icon: Icons.person_outline_rounded,
+                title: 'Signed in as ${session.username}',
+                subtitle: session.isAdmin ? 'Administrator' : 'Member',
+              ),
+              SettingsRow(
+                key: const Key('settings-row-sign-out'),
+                icon: Icons.logout_rounded,
+                title: 'Sign out',
+                subtitle: 'Stop using this server on this phone',
+                onTap: _confirmSignOut,
+              ),
+            ],
+          ),
         SizedBox(height: TempoTokens.space.lg),
       ],
     );

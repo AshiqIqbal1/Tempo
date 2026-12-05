@@ -2,8 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/theme/accent.dart';
-import 'package:frontend/src/theme/tokens.dart';
+import 'package:tempo/src/theme/accent.dart';
+import 'package:tempo/src/theme/tokens.dart';
 
 /// Independent WCAG 2.x oracle, so the tests do not trust the code under test.
 double _lin(int v8) {

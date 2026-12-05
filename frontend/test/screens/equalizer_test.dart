@@ -4,9 +4,9 @@ import 'dart:ui' show SemanticsAction;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/buttons.dart';
-import 'package:frontend/src/widgets/equalizer.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/buttons.dart';
+import 'package:tempo/src/widgets/equalizer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/screen_harness.dart';

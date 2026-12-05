@@ -1,6 +1,6 @@
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
-import 'package:frontend/src/theme/accent.dart';
+import 'package:tempo/src/theme/accent.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Where the accent colour comes from (Settings > Appearance).

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/widgets/buttons.dart';
+import 'package:tempo/src/widgets/buttons.dart';
 
 import '../support/fakes.dart';
 

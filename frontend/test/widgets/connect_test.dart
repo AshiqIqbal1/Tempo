@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/services/server_config.dart';
+import 'package:tempo/src/services/server_config.dart';
 
 import '../support/fakes.dart';
 

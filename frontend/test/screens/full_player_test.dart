@@ -2,11 +2,11 @@ import 'dart:ui' show SemanticsAction;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/src/models/track.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/cover.dart';
-import 'package:frontend/src/widgets/full_player.dart';
-import 'package:frontend/src/widgets/queue_view.dart';
+import 'package:tempo/src/models/track.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/widgets/full_player.dart';
+import 'package:tempo/src/widgets/queue_view.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 

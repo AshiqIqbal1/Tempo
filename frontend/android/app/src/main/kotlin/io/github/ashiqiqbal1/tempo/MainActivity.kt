@@ -1,4 +1,4 @@
-package com.example.frontend
+package io.github.ashiqiqbal1.tempo
 
 import com.ryanheise.audioservice.AudioServiceActivity
                                                             

@@ -1,14 +1,16 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/accent_scope.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/accent_scope.dart';
 
 /// Turns a cover url into an image. The app uses the cached network image;
 /// tests and screenshots swap in local images through [CoverImages].
 typedef CoverImageResolver = ImageProvider Function(String url);
 
 /// Optional override of how covers are fetched. Without one in the tree,
-/// covers come from the network through the on-disk cache.
+/// covers come from the network through the on-disk cache, with the
+/// signed-in session from [CoverHeaders].
 class CoverImages extends InheritedWidget {
   const CoverImages({super.key, required this.resolver, required super.child});
 
@@ -16,12 +18,35 @@ class CoverImages extends InheritedWidget {
 
   static ImageProvider resolve(BuildContext context, String url) {
     final scope = context.dependOnInheritedWidgetOfExactType<CoverImages>();
-    return scope?.resolver(url) ?? CachedNetworkImageProvider(url);
+    if (scope != null) return scope.resolver(url);
+    final headers = CoverHeaders.of(context);
+    return CachedNetworkImageProvider(
+      url,
+      headers: headers.isEmpty ? null : headers,
+    );
   }
 
   @override
   bool updateShouldNotify(CoverImages oldWidget) =>
       oldWidget.resolver != resolver;
+}
+
+/// The request headers every cover download carries: the signed-in session.
+/// The app puts this above its navigator, so covers on pushed screens have it
+/// too.
+class CoverHeaders extends InheritedWidget {
+  const CoverHeaders({super.key, required this.headers, required super.child});
+
+  final Map<String, String> headers;
+
+  /// The headers in force here, or none outside the app.
+  static Map<String, String> of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<CoverHeaders>()?.headers ??
+      const {};
+
+  @override
+  bool updateShouldNotify(CoverHeaders oldWidget) =>
+      !mapEquals(oldWidget.headers, headers);
 }
 
 /// A square album cover.

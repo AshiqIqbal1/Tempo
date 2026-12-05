@@ -38,7 +38,7 @@ fun releaseKeyProblem(): String? {
 val keyProblem = if (keyProps != null || !allowDebugSigning) releaseKeyProblem() else null
 
 android {
-    namespace = "com.example.frontend"
+    namespace = "io.github.ashiqiqbal1.tempo"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -48,10 +48,9 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.frontend"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
+        // A different id from the 2.x app, so 3.0 installs next to it as its
+        // own app.
+        applicationId = "io.github.ashiqiqbal1.tempo"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

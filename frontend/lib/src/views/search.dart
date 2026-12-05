@@ -3,13 +3,13 @@ import 'dart:async';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:frontend/src/data/providers.dart';
-import 'package:frontend/src/models/track.dart';
-import 'package:frontend/src/services/service.dart';
-import 'package:frontend/src/theme/theme.dart';
-import 'package:frontend/src/widgets/state_view.dart';
-import 'package:frontend/src/widgets/state_views.dart';
-import 'package:frontend/src/widgets/track_row.dart';
+import 'package:tempo/src/data/providers.dart';
+import 'package:tempo/src/models/track.dart';
+import 'package:tempo/src/services/service.dart';
+import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/state_view.dart';
+import 'package:tempo/src/widgets/state_views.dart';
+import 'package:tempo/src/widgets/track_row.dart';
 
 class SearchView extends ConsumerStatefulWidget {
   const SearchView({super.key});
