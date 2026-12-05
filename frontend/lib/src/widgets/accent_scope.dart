@@ -19,11 +19,16 @@ TempoAccent accentOfItem(MediaItem? item) =>
 /// when it is the chosen source.
 TempoAccent Function(String? coverHex) watchAccentResolver(WidgetRef ref) {
   final source = ref.watch(appearanceProvider.select((a) => a.accentSource));
+  final preset = ref.watch(appearanceProvider.select((a) => a.accentPreset));
   final wallpaper = source == AccentSource.wallpaper
       ? ref.watch(wallpaperAccentProvider).valueOrNull
       : null;
-  return (coverHex) =>
-      effectiveAccent(source: source, coverHex: coverHex, wallpaper: wallpaper);
+  return (coverHex) => effectiveAccent(
+    source: source,
+    preset: preset,
+    coverHex: coverHex,
+    wallpaper: wallpaper,
+  );
 }
 
 /// Re-tints the theme below [child] with [accent]: Material widgets that

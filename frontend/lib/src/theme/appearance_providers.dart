@@ -25,6 +25,11 @@ class AppearanceNotifier extends Notifier<Appearance> {
     return _set(state.copyWith(accentSource: source));
   }
 
+  /// Picks a colour: chooses "A colour you pick" and that colour in one go.
+  Future<void> pickAccentColour(AccentPreset preset) => _set(
+    state.copyWith(accentSource: AccentSource.fixed, accentPreset: preset),
+  );
+
   Future<void> setPureBlack(bool on) => _set(state.copyWith(pureBlack: on));
 
   Future<void> setMotion(bool on) => _set(state.copyWith(motion: on));

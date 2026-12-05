@@ -176,6 +176,45 @@ void main() {
       expect(find.text('Tempo orange'), findsOneWidget);
     });
 
+    _test('names the colour you picked', (tester) async {
+      await _open(
+        tester,
+        appearance: MemoryAppearanceStorage(
+          const Appearance(
+            accentSource: AccentSource.fixed,
+            accentPreset: AccentPreset.deepBlue,
+          ),
+        ),
+      );
+      expect(find.text('Deep blue'), findsOneWidget);
+      expect(find.text('Tempo orange'), findsNothing);
+    });
+
+    _test('names every colour you can pick', (tester) async {
+      for (final p in AccentPreset.values) {
+        await _open(
+          tester,
+          appearance: MemoryAppearanceStorage(
+            Appearance(accentSource: AccentSource.fixed, accentPreset: p),
+          ),
+        );
+        expect(find.text(p.label), findsOneWidget, reason: p.label);
+      }
+    });
+
+    _test('ignores the picked colour while the cover is the source', (
+      tester,
+    ) async {
+      await _open(
+        tester,
+        appearance: MemoryAppearanceStorage(
+          const Appearance(accentPreset: AccentPreset.rose),
+        ),
+      );
+      expect(find.text('Cover colour'), findsOneWidget);
+      expect(find.text('Rose'), findsNothing);
+    });
+
     _test('opens the Appearance page', (tester) async {
       await _open(tester);
       await tester.tap(find.byKey(const Key('settings-row-appearance')));
