@@ -110,6 +110,13 @@ jobs:
         env:
           TEMPO_ALLOW_DEBUG_SIGNING: "true"
         run: flutter build apk --release --split-per-abi
+      # The shrinker drops resources that are only looked up by name, so check
+      # the release APKs themselves rather than the source tree.
+      - name: Check APK resources
+        run: |
+          for apk in frontend/build/app/outputs/flutter-apk/*-release.apk; do
+            .github/scripts/check-apk-resources.sh "$apk" drawable/ic_stat_tempo
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tempo-apks
