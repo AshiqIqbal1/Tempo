@@ -210,7 +210,7 @@ func TestProviderDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a := cfg.Assistant; !a.Enabled() || a.Model != "gemini-3.8-flash" ||
+	if a := cfg.Assistant; !a.Enabled() || a.Model != DefaultGeminiModel ||
 		a.BaseURL != "https://generativelanguage.googleapis.com/v1beta/openai/" {
 		t.Errorf("gemini defaults = %+v", a)
 	}
@@ -229,12 +229,12 @@ func TestProviderDefaults(t *testing.T) {
 func TestProviderSettingsCanBeOverridden(t *testing.T) {
 	cfg, err := Load(assistantEnv(t, map[string]string{
 		"TEMPO_ASSISTANT_PROVIDER": "gemini", "TEMPO_ASSISTANT_API_KEY": secretValue,
-		"TEMPO_ASSISTANT_BASE_URL": " https://proxy.example.com/gemini/ ", "TEMPO_ASSISTANT_MODEL": " gemini-3.5-flash-lite ",
+		"TEMPO_ASSISTANT_BASE_URL": " https://proxy.example.com/gemini/ ", "TEMPO_ASSISTANT_MODEL": " gemini-3.8-flash ",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a := cfg.Assistant; a.BaseURL != "https://proxy.example.com/gemini/" || a.Model != "gemini-3.5-flash-lite" {
+	if a := cfg.Assistant; a.BaseURL != "https://proxy.example.com/gemini/" || a.Model != "gemini-3.8-flash" {
 		t.Errorf("Assistant = %+v", a)
 	}
 }

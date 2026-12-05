@@ -22,7 +22,9 @@ const (
 	// DefaultGeminiBaseURL is Gemini's OpenAI-compatible endpoint.
 	DefaultGeminiBaseURL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 	// DefaultGeminiModel is the Gemini model used when TEMPO_ASSISTANT_MODEL is unset.
-	DefaultGeminiModel = "gemini-3.8-flash"
+	// It is the one that serves a few hundred calls a day on Google's free tier;
+	// gemini-3.8-flash and gemini-3.5-flash stop at 20 a day.
+	DefaultGeminiModel = "gemini-3.5-flash-lite"
 	// DefaultClaudeModel is the Claude model used when TEMPO_ASSISTANT_MODEL is unset.
 	DefaultClaudeModel = "claude-haiku-5-5"
 	// DefaultMonthlyBudgetUSD is the monthly spend cap when

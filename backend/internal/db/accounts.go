@@ -147,9 +147,9 @@ func lockUser(tx *sql.Tx, id int64) (role string, disabled bool, err error) {
 	return role, at.Valid, err
 }
 
-// DeleteUser deletes an account with its sessions, invites and playlists. It
-// returns sql.ErrNoRows if there is no such account and ErrLastAdmin if it is
-// the last enabled admin.
+// DeleteUser deletes an account with its sessions, invites, playlists and
+// assistant conversations. It returns sql.ErrNoRows if there is no such
+// account and ErrLastAdmin if it is the last enabled admin.
 func (db *DB) DeleteUser(id int64) error {
 	return db.inTx(func(tx *sql.Tx) error {
 		role, disabled, err := lockUser(tx, id)

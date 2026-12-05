@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/api"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/assistant"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/config"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
@@ -113,6 +114,14 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 	// transcoder. Without ffmpeg the app keeps its plain seek bar.
 	waveforms := waveform.New(ctx, database, tcCfg.FFmpegPath)
 
+	// The assistant is off until a provider and its key are configured. It
+	// stops before the database closes, because it purges old conversations in
+	// the background.
+	assist := startAssistant(cfg.Assistant, database, logger)
+	if assist != nil {
+		defer assist.Close()
+	}
+
 	router := api.NewRouter(api.Options{
 		Store:          database,
 		MusicDir:       cfg.MusicDir,
@@ -122,6 +131,7 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 		Context:        ctx,
 		Transcoder:     transcoder,
 		Waveforms:      waveforms,
+		Assistant:      assist,
 		Hasher:         hasher,
 		SetupCode:      setupCode,
 		TrustedProxies: cfg.TrustedProxies,
@@ -146,6 +156,9 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 	// Either way, stop the scan between two transactions and let it finish the
 	// one it is in before the database closes.
 	stop()
+	if assist != nil {
+		assist.Close()
+	}
 	stopCtx, cancel := context.WithTimeout(context.Background(), scanStopTimeout)
 	defer cancel()
 	if err := scans.Wait(stopCtx); err != nil {
@@ -177,6 +190,29 @@ func dataDir(dbPath string) string {
 		return "."
 	}
 	return filepath.Dir(p)
+}
+
+// startAssistant returns the assistant service, or nil while it is off. The
+// claude and ollama providers pass the settings check but have no adapter yet,
+// so they leave the assistant off, with a warning that says why.
+func startAssistant(settings config.Assistant, database *db.DB, logger *slog.Logger) *assistant.Service {
+	if !settings.Enabled() {
+		return nil
+	}
+	cfg := assistant.FromSettings(settings)
+	if !cfg.Enabled() {
+		logger.Warn("the assistant stays off: its provider has no adapter yet or no key is set", "provider", settings.Provider)
+		return nil
+	}
+	logger.Info("assistant on", "provider", cfg.Provider, "model", cfg.Model,
+		"daily_cap", cfg.DailyCap, "calls_per_minute", cfg.CallsPerMinute)
+	return assistant.New(assistant.Options{
+		Config:  cfg,
+		Model:   assistant.NewOpenAIClient(cfg, nil),
+		Library: assistant.NewStoreLibrary(database),
+		Store:   database,
+		Logger:  logger,
+	})
 }
 
 // logAssistant records which assistant settings were loaded, so the operator
