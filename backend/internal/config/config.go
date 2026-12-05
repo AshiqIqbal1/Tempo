@@ -39,6 +39,9 @@ type Config struct {
 	// X-Forwarded-For header is believed when counting sign-in attempts per
 	// client. Empty trusts no one.
 	TrustedProxies []netip.Prefix
+	// Assistant holds the TEMPO_ASSISTANT_* settings: provider, model, key and
+	// spending limits for the chat assistant. It is off unless a provider is set.
+	Assistant Assistant
 }
 
 // Addr is the listen address for the configured port on all interfaces.
@@ -118,6 +121,10 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("TEMPO_ADMIN_USER %q is not valid: %w", cfg.AdminUser, err))
 		}
 	}
+
+	assistant, assistantErrs := loadAssistant(getenv)
+	cfg.Assistant = assistant
+	errs = append(errs, assistantErrs...)
 
 	return cfg, errors.Join(errs...)
 }

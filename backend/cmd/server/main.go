@@ -54,6 +54,7 @@ func main() {
 	}
 	logger := newLogger(cfg)
 	slog.SetDefault(logger) // also routes the standard log package through slog
+	logAssistant(logger, cfg.Assistant)
 
 	if err := run(cfg, tcCfg, logger); err != nil {
 		logger.Error("server failed", "error", err)
@@ -176,6 +177,17 @@ func dataDir(dbPath string) string {
 		return "."
 	}
 	return filepath.Dir(p)
+}
+
+// logAssistant records which assistant settings were loaded, so the operator
+// can see them take effect. It says only whether a key is set, never the key.
+// While the assistant is off it logs nothing.
+func logAssistant(logger *slog.Logger, a config.Assistant) {
+	if !a.Enabled() {
+		return
+	}
+	logger.Info("assistant settings loaded", "provider", a.Provider, "base_url", a.BaseURL, "model", a.Model,
+		"api_key_set", a.APIKey.IsSet(), "monthly_budget_usd", a.MonthlyBudgetUSD, "daily_call_limit", a.DailyCallLimit)
 }
 
 func newLogger(cfg config.Config) *slog.Logger {
