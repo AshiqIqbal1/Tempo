@@ -13,6 +13,11 @@ class TrackModel {
   /// string); `resolveAccent` turns it into the colour to draw.
   final String? accent;
 
+  /// Names the track's cover: `GET /api/v1/art/{artHash}`. Tracks with the
+  /// same cover have the same hash. Null for a track without a cover, and for
+  /// every track from a server that does not send `art_hash`.
+  final String? artHash;
+
   const TrackModel({
     required this.id,
     required this.title,
@@ -20,6 +25,7 @@ class TrackModel {
     required this.album,
     required this.duration,
     this.accent,
+    this.artHash,
   });
 
   /// Parses a track, or returns null when it has no usable id. Missing or
@@ -34,8 +40,16 @@ class TrackModel {
       album: readString(json, 'album', 'Unknown Album'),
       duration: readDouble(json, 'duration', 0),
       accent: readAccentField(json['accent']),
+      artHash: _artHash(json['art_hash']),
     );
   }
+
+  /// The hash is a path segment of a url the app builds, so anything that is
+  /// not the 64 lower-case hex digits of a SHA-256 is ignored.
+  static String? _artHash(Object? value) =>
+      value is String && _hash.hasMatch(value) ? value : null;
+
+  static final _hash = RegExp(r'^[0-9a-f]{64}$');
 
   Duration get durationValue =>
       Duration(milliseconds: (duration * 1000).toInt());

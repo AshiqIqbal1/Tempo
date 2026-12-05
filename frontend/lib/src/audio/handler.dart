@@ -16,12 +16,16 @@ MediaItem mediaItemFor(TrackModel t, MediaUrls urls, {bool withArt = true}) =>
       title: t.title,
       artist: t.artist,
       album: t.album,
-      artUri: withArt ? urls.thumbnail(t.id) : null,
+      artUri: withArt ? urls.thumbnailFor(t) : null,
       // The notification and lock screen fetch this themselves, so they need
       // the session too.
       artHeaders: withArt && urls.headers.isNotEmpty ? urls.headers : null,
       extras: withArt
-          ? {'artUrl': urls.art(t.id).toString(), 'accent': t.accent}
+          ? {
+              'artUrl': urls.artFor(t).toString(),
+              'thumbUrl': urls.thumbnailFor(t).toString(),
+              'accent': t.accent,
+            }
           : null,
       duration: t.durationValue,
     );

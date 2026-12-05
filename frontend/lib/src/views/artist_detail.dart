@@ -185,7 +185,7 @@ class _ArtistDetailViewState extends ConsumerState<ArtistDetailView> {
                     key: ValueKey(track.id),
                     title: track.title,
                     subtitle: track.album,
-                    coverUrl: thumbnails.thumbnail(track.id).toString(),
+                    coverUrl: thumbnails.thumbnailFor(track).toString(),
                     coverAccent: track.accent,
                     playing: playingId == track.id.toString(),
                     onTap: () => handler.loadQueue(tracks, index),
@@ -277,7 +277,7 @@ class _CoverFan extends StatelessWidget {
   /// artist over that cover.
   Widget _face(int index, TrackModel track, double side) {
     final cover = TempoCover(
-      url: urls.art(track.id).toString(),
+      url: urls.artFor(track).toString(),
       accent: track.accent,
       size: side,
       radius: TempoTokens.radius.cardAll,

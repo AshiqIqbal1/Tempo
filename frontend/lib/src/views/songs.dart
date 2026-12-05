@@ -385,7 +385,7 @@ class _SongRows extends StatelessWidget {
               key: ValueKey(track.id),
               title: track.title,
               subtitle: track.artist,
-              coverUrl: thumbnails.thumbnail(track.id).toString(),
+              coverUrl: thumbnails.thumbnailFor(track).toString(),
               coverAccent: track.accent,
               playing: playingId == track.id.toString(),
               onTap: () => onPlay(index),

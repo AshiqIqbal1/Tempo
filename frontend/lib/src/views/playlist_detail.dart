@@ -199,7 +199,7 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
               playlist: widget.playlist,
               coverUrls: [
                 for (final track in _tracks.take(4))
-                  thumbnails.thumbnail(track.id).toString(),
+                  thumbnails.thumbnailFor(track).toString(),
               ],
               count: _count,
               onPlay: _playing ? null : () => _play(0),
@@ -241,7 +241,7 @@ class _PlaylistDetailViewState extends ConsumerState<PlaylistDetailView> {
                     child: TrackRow(
                       title: track.title,
                       subtitle: track.artist,
-                      coverUrl: thumbnails.thumbnail(track.id).toString(),
+                      coverUrl: thumbnails.thumbnailFor(track).toString(),
                       coverAccent: track.accent,
                       playing: currentId == track.id.toString(),
                       onTap: () => _play(index),
