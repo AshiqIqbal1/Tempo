@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tempo/src/assistant/events.dart';
 import 'package:tempo/src/assistant/orb_machine.dart';
 import 'package:tempo/src/assistant/storage.dart';
+import 'package:tempo/src/assistant/voice_controller.dart';
 import 'package:tempo/src/assistant/voice_ports.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/assistant/voice_orb.dart';
@@ -230,6 +231,77 @@ void main() {
       expect(find.byType(VoicePage), findsNothing);
       expect(ui.player.queue.map((t) => t.id), [1]);
       expect(ui.player.playing, isTrue);
+    });
+  });
+
+  group('a command the server reads', () {
+    const timings = VoiceTimings(
+      silence: Duration(seconds: 30),
+      afterMusic: Duration(milliseconds: 100),
+      afterCommand: Duration(seconds: 2),
+    );
+
+    testWidgets('shows what was heard and picked, with an Undo that works', (
+      tester,
+    ) async {
+      ui.timings = timings;
+      ui.player.startWith([card(50).toTrack()]);
+      ui.backend.resolver = (_) => songResolution();
+      await openVoice(tester);
+      ui.input.say('play munbe vaa');
+      await settleUi(tester);
+
+      expect(find.byType(VoicePage), findsOneWidget, reason: 'time to undo');
+      expect(find.text('play munbe vaa'), findsOneWidget);
+      expect(find.text('Playing Munbe Vaa by A. R. Rahman.'), findsOneWidget);
+      expect(ui.client.spoken, ['Playing Munbe Vaa by A. R. Rahman.']);
+      expect(ui.player.queue.map((t) => t.id), [7]);
+
+      await tester.tap(find.byKey(const Key('voice-undo')));
+      await settleUi(tester);
+
+      expect(ui.player.queue.map((t) => t.id), [50]);
+      expect(find.byKey(const Key('voice-undo')), findsNothing);
+      expect(find.text('Undone.'), findsOneWidget);
+      expect(find.byType(VoicePage), findsOneWidget);
+    });
+
+    testWidgets('left alone, the page closes by itself', (tester) async {
+      ui.timings = timings;
+      ui.backend.resolver = (_) => songResolution();
+      await openVoice(tester);
+      ui.input.say('play munbe vaa');
+      await settleUi(tester);
+      expect(find.byType(VoicePage), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 3));
+      await settleUi(tester, rounds: 12);
+      expect(find.byType(VoicePage), findsNothing);
+      expect(ui.player.queue.map((t) => t.id), [7]);
+    });
+
+    testWidgets('an Undo shows even with captions off', (tester) async {
+      ui.storage.writeSettings(const AssistantSettings(captions: false));
+      ui.timings = timings;
+      ui.backend.resolver = (_) => songResolution();
+      await openVoice(tester);
+      ui.input.say('play munbe vaa');
+      await settleUi(tester);
+
+      expect(find.byKey(const Key('voice-caption')), findsNothing);
+      expect(find.byKey(const Key('voice-undo')), findsOneWidget);
+    });
+
+    testWidgets('a slow assistant is said under the orb', (tester) async {
+      await openVoice(tester);
+      ui.input.say('something to relax to');
+      await tester.pump(const Duration(seconds: 11));
+      await settleUi(tester);
+
+      const message =
+          'The assistant is taking too long. Try again, or ask for a song by name.';
+      expect(find.text(message), findsOneWidget);
+      expect(ui.client.spoken, [message]);
     });
   });
 

@@ -2,6 +2,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tempo/src/assistant/action_executor.dart';
 import 'package:tempo/src/assistant/backend.dart';
+import 'package:tempo/src/assistant/command_runner.dart';
 import 'package:tempo/src/assistant/handler_playback.dart';
 import 'package:tempo/src/assistant/playback.dart';
 import 'package:tempo/src/assistant/status.dart';
@@ -36,6 +37,29 @@ final assistantBackendProvider = Provider<AssistantBackend>(
   (ref) => AssistantApi(ref.watch(apiClientProvider)),
 );
 
+/// How long the app waits on the server, in the two places where a slow answer
+/// would make a person wait for nothing.
+class AssistantTimings {
+  const AssistantTimings({
+    this.command = const Duration(seconds: 4),
+    this.firstReply = const Duration(seconds: 10),
+  });
+
+  /// How long the server's command reader may take. It reads the library and
+  /// answers in a few milliseconds, so a longer wait means it is not going to,
+  /// and the sentence goes to the assistant.
+  final Duration command;
+
+  /// How long the assistant may take to start its reply, counted from sending.
+  /// After that the turn is dropped with a message, instead of leaving the
+  /// person on a spinner (or, in voice mode, in silence).
+  final Duration firstReply;
+}
+
+final assistantTimingsProvider = Provider<AssistantTimings>(
+  (ref) => const AssistantTimings(),
+);
+
 /// The player as the assistant may move it.
 final playbackPortProvider = Provider<PlaybackPort>(
   (ref) => HandlerPlayback(ref.watch(audioHandlerProvider)),
@@ -46,6 +70,17 @@ final playbackPortProvider = Provider<PlaybackPort>(
 final actionExecutorProvider = Provider<ActionExecutor>((ref) {
   ref.watch(assistantScopeProvider);
   return ActionExecutor(ref.watch(playbackPortProvider));
+});
+
+/// Does the commands the server reads without the model.
+final voiceCommandRunnerProvider = Provider<VoiceCommandRunner>((ref) {
+  ref.watch(assistantScopeProvider);
+  return VoiceCommandRunner(
+    player: ref.watch(playbackPortProvider),
+    executor: ref.watch(actionExecutorProvider),
+    playlists: () => ref.read(playlistRepositoryProvider),
+    playlistsChanged: () => ref.invalidate(playlistsProvider),
+  );
 });
 
 /// Whether the phone says it has no connection at all, now and as it

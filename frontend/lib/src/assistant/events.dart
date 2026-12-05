@@ -137,6 +137,7 @@ enum ControlKind {
   next('next'),
   previous('previous'),
   stop('stop'),
+  clearQueue('clear_queue'),
   seek('seek'),
   volumeUp('volume_up'),
   volumeDown('volume_down'),

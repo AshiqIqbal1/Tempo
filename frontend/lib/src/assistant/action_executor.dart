@@ -116,6 +116,13 @@ class ActionExecutor {
     }
   }
 
+  /// Ends the chance to undo the latest action, for an action that was done
+  /// some other way and has its own Undo.
+  void forgetUndo() {
+    _undoId = null;
+    _undoSnapshot = null;
+  }
+
   /// The failures to report, once. The next call returns none until another
   /// action fails.
   List<FailedAction> takeFailures() {
@@ -239,6 +246,10 @@ class ActionExecutor {
       case ControlKind.stop:
         await _player.stop();
         return done('Stopped');
+      case ControlKind.clearQueue:
+        if (!before.hasQueue) return done('The queue is already empty');
+        await _player.clearQueue();
+        return done('Cleared the queue');
       case ControlKind.seek:
         if (value == null || value < 0) return _failed(action, 'bad_value');
         await _player.seek(Duration(milliseconds: (value * 1000).round()));

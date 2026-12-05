@@ -185,6 +185,15 @@ class _VoicePageState extends ConsumerState<VoicePage>
                                     ],
                                   ),
                                 ),
+                              if (voice.undoId != null)
+                                Padding(
+                                  padding: EdgeInsets.only(top: sp.sm),
+                                  child: OutlinedButton(
+                                    key: const Key('voice-undo'),
+                                    onPressed: () => unawaited(_voice.undo()),
+                                    child: const Text('Undo'),
+                                  ),
+                                ),
                               if (errorLine != null)
                                 Text(
                                   errorLine,

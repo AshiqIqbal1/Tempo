@@ -4,6 +4,7 @@ import 'package:tempo/src/assistant/backend.dart';
 import 'package:tempo/src/assistant/events.dart';
 import 'package:tempo/src/assistant/request.dart';
 import 'package:tempo/src/assistant/status.dart';
+import 'package:tempo/src/assistant/voice_command.dart';
 
 AssistantStatus onStatus({
   String health = 'ok',
@@ -42,6 +43,33 @@ AssistantCard card(int id, {String? title, String album = 'Album'}) =>
       album: album,
       seconds: 200,
     );
+
+/// What the server's command reader answers for a song.
+VoiceResolution songResolution({
+  int id = 7,
+  String name = 'Munbe Vaa',
+  String artist = 'A. R. Rahman',
+  bool confident = true,
+  int confidence = 100,
+  int runnerUp = 0,
+}) => VoiceResolution(
+  action: VoiceAction.playSong,
+  confident: confident,
+  confidence: confidence,
+  runnerUp: runnerUp,
+  name: name,
+  subtitle: artist,
+  tracks: [
+    AssistantCard(
+      id: id,
+      title: name,
+      artist: artist,
+      album: 'Sillunu Oru Kaadhal',
+      seconds: 300,
+    ),
+  ],
+  total: 1,
+);
 
 /// One chat call the test drives by hand.
 class FakeChat {
@@ -87,6 +115,17 @@ class FakeAssistantBackend implements AssistantBackend {
   /// When set, every chat call plays these events and ends.
   List<AssistantEvent> Function(ChatRequest request)? script;
 
+  /// What resolveVoice answers for a sentence: a resolution, null for none, or
+  /// an exception to throw. Without it nothing is a command.
+  Object? Function(String text)? resolver;
+
+  /// When set, resolveVoice and chat wait for it, as a slow server would.
+  Completer<void>? resolveGate;
+  Completer<void>? chatGate;
+
+  /// The sentences the command reader was asked about.
+  final List<String> resolved = [];
+
   final List<ChatRequest> requests = [];
   final List<FakeChat> calls = [];
 
@@ -109,8 +148,20 @@ class FakeAssistantBackend implements AssistantBackend {
   }
 
   @override
+  Future<VoiceResolution?> resolveVoice(String text) async {
+    resolved.add(text);
+    await resolveGate?.future;
+    final answer = resolver?.call(text);
+    if (answer == null || answer is VoiceResolution) {
+      return answer as VoiceResolution?;
+    }
+    throw answer;
+  }
+
+  @override
   Future<ChatCall> chat(ChatRequest request) async {
     requests.add(request);
+    await chatGate?.future;
     final error = chatError;
     if (error != null) throw error;
     final call = FakeChat(request);

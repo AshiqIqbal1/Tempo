@@ -111,6 +111,15 @@ class FakePlayback implements PlaybackPort {
   }
 
   @override
+  Future<void> clearQueue() async {
+    _call('clearQueue');
+    queue = [];
+    index = null;
+    position = Duration.zero;
+    playing = false;
+  }
+
+  @override
   Future<void> seek(Duration to) async {
     _call('seek');
     position = to;

@@ -4,11 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tempo/src/api/api_exception.dart';
 import 'package:tempo/src/assistant/backend.dart';
 import 'package:tempo/src/assistant/chat_state.dart';
+import 'package:tempo/src/assistant/command_runner.dart';
 import 'package:tempo/src/assistant/events.dart';
 import 'package:tempo/src/assistant/local_commands.dart';
 import 'package:tempo/src/assistant/playback.dart';
 import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/assistant/request.dart';
+import 'package:tempo/src/assistant/voice_command.dart';
 import 'package:tempo/src/data/providers.dart';
 
 final chatControllerProvider = NotifierProvider<ChatController, ChatState>(
@@ -19,10 +21,17 @@ final chatControllerProvider = NotifierProvider<ChatController, ChatState>(
 /// reply, runs the actions it asks for on the player, and keeps the thread.
 ///
 /// One turn runs at a time. A local command (pause, next, previous, shuffle)
-/// never leaves the phone.
+/// never leaves the phone. After that the server reads the sentence as a
+/// command it knows ("play munbe vaa", "add this to gym") without the model,
+/// and only what it does not know goes on to the assistant.
 class ChatController extends Notifier<ChatState> {
   int _nextMessageId = 1;
   int _localCommands = 0;
+  int _voiceCommands = 0;
+
+  // Takes back a change to a playlist, by the id of the command that made it.
+  // A change to the player is taken back by the executor.
+  final Map<String, Future<bool> Function()> _undoers = {};
   ChatCall? _call;
   bool _cancelRequested = false;
   bool _disposed = false;
@@ -60,11 +69,16 @@ class ChatController extends Notifier<ChatState> {
   /// [onDelta] hears each piece of the reply as it arrives, for speech.
   /// [onBoundary] is called where the text pauses (a tool step, a card, the
   /// end), so a sentence still waiting for its end can be spoken.
+  /// [onAnnounce] is given what a command is about to do ("Playing Munbe Vaa
+  /// by A. R. Rahman.") and awaited before music starts, so it can be spoken
+  /// first. It answers false when the person has talked over it, and nothing
+  /// is started.
   Future<TurnResult> send(
     String text, {
     bool voice = false,
     void Function(String delta)? onDelta,
     void Function()? onBoundary,
+    Future<bool> Function(String line)? onAnnounce,
   }) async {
     final message = text.trim();
     if (message.isEmpty || state.busy) return const TurnResult.rejected();
@@ -87,6 +101,10 @@ class ChatController extends Notifier<ChatState> {
       ),
     );
     if (state.offline) return _refuse(_offlineError());
+    // The server's command reader comes before the assistant, so a command
+    // is quick and does not use the day's limit.
+    final command = await _runCommand(message, onAnnounce);
+    if (command != null) return command;
     if (state.limit != null) return _refuse(_limitError(state.limit!));
     return _runTurn(message, voice, onDelta, onBoundary);
   }
@@ -116,6 +134,7 @@ class ChatController extends Notifier<ChatState> {
   /// Starts an empty chat.
   void newChat() {
     cancel();
+    _undoers.clear();
     state = ChatState(offline: state.offline, limit: state.limit);
   }
 
@@ -166,6 +185,97 @@ class ChatController extends Notifier<ChatState> {
     );
   }
 
+  /// Asks the server whether [message] is a command it can read, and does it.
+  /// Returns null, with the chat free again, when it is not: the server does
+  /// not know it, cannot be asked, or is slow. The assistant then answers, and
+  /// says what went wrong if it cannot either.
+  Future<TurnResult?> _runCommand(
+    String message,
+    Future<bool> Function(String line)? onAnnounce,
+  ) async {
+    state = state.copyWith(busy: true);
+    _cancelRequested = false;
+    final found = await _resolve(message);
+    if (_disposed) return const TurnResult(TurnEnd.canceled);
+    if (_cancelRequested) {
+      state = state.copyWith(busy: false);
+      return const TurnResult(TurnEnd.canceled);
+    }
+    if (found == null) {
+      state = state.copyWith(busy: false);
+      return null;
+    }
+
+    final executor = ref.read(actionExecutorProvider);
+    final id = 'voice-${++_voiceCommands}';
+    final replyId = _nextMessageId++;
+    _addMessage(
+      ChatMessage(id: replyId, role: ChatRole.assistant, finished: false),
+    );
+    VoiceRun run;
+    try {
+      run = await ref
+          .read(voiceCommandRunnerProvider)
+          .run(
+            found,
+            id,
+            announce: (line) async {
+              _edit(replyId, (m) => m.copyWith(text: line));
+              return await onAnnounce?.call(line) ?? true;
+            },
+            canceled: () => _cancelRequested || _disposed,
+          );
+    } on Object {
+      run = const VoiceRun(
+        line: "I couldn't do that.",
+        label: "Couldn't do that",
+        ok: false,
+      );
+    }
+    if (_disposed) return const TurnResult(TurnEnd.canceled);
+    if (run.canceled) {
+      _edit(replyId, (m) => m.copyWith(finished: true));
+      state = state.copyWith(busy: false);
+      return const TurnResult(TurnEnd.canceled);
+    }
+
+    final undo = run.undo;
+    if (undo != null) _undoers[id] = undo;
+    final label = run.label;
+    _edit(
+      replyId,
+      (m) => m.copyWith(
+        text: run.line,
+        finished: true,
+        actions: [
+          if (label != null) ActionNote(actionId: id, label: label, ok: run.ok),
+        ],
+      ),
+    );
+    final undoable = undo != null ? id : executor.undoableId;
+    state = state.copyWith(
+      busy: false,
+      undoableId: undoable,
+      clearUndoable: undoable == null,
+    );
+    return TurnResult(
+      TurnEnd.command,
+      reply: run.line,
+      startedPlayback: run.startedPlayback,
+      undoId: undoable == id ? id : null,
+    );
+  }
+
+  Future<VoiceResolution?> _resolve(String message) async {
+    try {
+      return await _backend
+          .resolveVoice(message)
+          .timeout(ref.read(assistantTimingsProvider).command);
+    } on Object {
+      return null;
+    }
+  }
+
   Future<TurnResult> _runTurn(
     String message,
     bool voice,
@@ -194,9 +304,17 @@ class ChatController extends Notifier<ChatState> {
       failedActions: failures,
     );
 
+    final cap = ref.read(assistantTimingsProvider).firstReply;
+    final waited = Stopwatch()..start();
+    final opening = _backend.chat(request);
     final ChatCall call;
     try {
-      call = await _backend.chat(request);
+      call = await opening.timeout(cap);
+    } on TimeoutException {
+      // A call that opens after this is dropped.
+      unawaited(opening.then((late) => late.cancel(), onError: (_) {}));
+      executor.putBack(failures);
+      return _end(replyId, error: _slowError());
     } on Object catch (e) {
       // The server never heard it, so it never heard the failures either.
       executor.putBack(failures);
@@ -204,6 +322,20 @@ class ChatController extends Notifier<ChatState> {
     }
     _call = call;
     if (_cancelRequested) call.cancel();
+
+    // The reply has to start within the cap. Steps ("Searching your library")
+    // do not count: the person has heard nothing yet.
+    var slow = false;
+    var started = false;
+    final left = cap - waited.elapsed;
+    final slowTimer = Timer(left.isNegative ? Duration.zero : left, () {
+      slow = true;
+      call.cancel();
+    });
+    void replyStarted() {
+      started = true;
+      slowTimer.cancel();
+    }
 
     var finished = false;
     var startedPlayback = false;
@@ -217,10 +349,12 @@ class ChatController extends Notifier<ChatState> {
             _edit(replyId, (m) => m.copyWith(step: event.text));
             onBoundary?.call();
           case DeltaEvent():
+            replyStarted();
             reply.write(event.text);
             _edit(replyId, (m) => m.copyWith(text: m.text + event.text));
             onDelta?.call(event.text);
           case CardsEvent():
+            replyStarted();
             _edit(
               replyId,
               (m) => m.copyWith(
@@ -236,6 +370,7 @@ class ChatController extends Notifier<ChatState> {
             );
             onBoundary?.call();
           case AssistantAction():
+            replyStarted();
             final outcome = await executor.run(event);
             if (outcome != null) {
               startedPlayback = startedPlayback || outcome.startedPlayback;
@@ -259,6 +394,7 @@ class ChatController extends Notifier<ChatState> {
             }
             onBoundary?.call();
           case ConfirmEvent():
+            replyStarted();
             _edit(
               replyId,
               (m) => m.copyWith(
@@ -293,6 +429,7 @@ class ChatController extends Notifier<ChatState> {
     } on Object catch (e) {
       error ??= _fromException(e);
     }
+    slowTimer.cancel();
     _call = null;
     if (_disposed) return TurnResult(TurnEnd.canceled, reply: reply.toString());
 
@@ -304,6 +441,7 @@ class ChatController extends Notifier<ChatState> {
         played: startedPlayback,
       );
     }
+    if (slow && !started && !finished) error = _slowError();
     if (error == null && !finished) {
       error = const ChatError(
         kind: ChatErrorKind.unavailable,
@@ -372,6 +510,14 @@ class ChatController extends Notifier<ChatState> {
     kind: ChatErrorKind.offline,
     message: "You're offline. Pause, Next, Previous and Shuffle still work.",
     code: 'offline',
+  );
+
+  ChatError _slowError() => const ChatError(
+    kind: ChatErrorKind.unavailable,
+    message:
+        'The assistant is taking too long. Try again, or ask for a song by name.',
+    code: 'assistant_slow',
+    retryable: true,
   );
 
   ChatError _limitError(LimitNotice limit) => ChatError(
@@ -549,8 +695,18 @@ class ChatController extends Notifier<ChatState> {
   /// Undoes action [actionId], when it is still the latest.
   Future<void> undo(String actionId) async {
     final executor = ref.read(actionExecutorProvider);
-    final ok = await executor.undo(actionId);
+    final takeBack = _undoers.remove(actionId);
+    final ok = takeBack != null
+        ? await takeBack()
+        : await executor.undo(actionId);
+    // A change that could not be taken back can be tried again.
+    if (!ok && takeBack != null) _undoers[actionId] = takeBack;
     if (_disposed) return;
+    // A playlist change that could not be taken back keeps its Undo. After
+    // any other Undo, what is left to undo is the executor's own.
+    final String? next = takeBack != null
+        ? (ok ? null : actionId)
+        : executor.undoableId;
     state = state.copyWith(
       messages: [
         for (final m in state.messages)
@@ -561,8 +717,8 @@ class ChatController extends Notifier<ChatState> {
             ],
           ),
       ],
-      undoableId: executor.undoableId,
-      clearUndoable: executor.undoableId == null,
+      undoableId: next,
+      clearUndoable: next == null,
     );
   }
 
