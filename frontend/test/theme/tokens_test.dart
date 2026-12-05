@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/tempo_style.dart';
 
 /// The direction B values on the Tempo UI board (board.css `.dB` and
 /// board.js `DIRS.B`). If the board changes, this table changes with it.
@@ -15,6 +16,15 @@ void main() {
       expect(c.surface3.toARGB32(), 0xFF32323C);
       expect(c.navSurface.toARGB32(), 0xFF22222A);
       expect(c.miniBase.toARGB32(), 0xFF1A1A20);
+    });
+
+    test('the connect and sign-in screens use the same Dark grey', () {
+      expect(TempoStyle.background.toARGB32(), c.bg.toARGB32());
+      // The dimmest text there still reads on it (3:1 for secondary text).
+      final faint = Color.alphaBlend(TempoStyle.faint, TempoStyle.background);
+      final l1 = relativeLuminance(faint) + 0.05;
+      final l2 = relativeLuminance(TempoStyle.background) + 0.05;
+      expect(l1 / l2, greaterThanOrEqualTo(3));
     });
 
     test(
