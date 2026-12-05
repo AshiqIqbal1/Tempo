@@ -451,8 +451,8 @@ func albumTracksQuery(album, artist string, afterID int64, limit int) (string, [
 type playlistKey struct{ position, trackID int64 }
 
 // ListPlaylistTracks returns the tracks of a playlist after the cursor, in
-// playlist order. It returns an empty page for a playlist that does not
-// exist; use PlaylistExists to tell that apart.
+// playlist order. It does not check who may read the playlist, and returns an
+// empty page for one that does not exist; use PlaylistAccess first.
 func (db *DB) ListPlaylistTracks(playlistID int64, after string, limit int) (models.Page[models.Track], error) {
 	var page models.Page[models.Track]
 	if limit < 1 {

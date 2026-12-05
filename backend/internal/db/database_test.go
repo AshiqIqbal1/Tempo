@@ -149,7 +149,7 @@ func TestCreatePlaylistDuplicateIsConflict(t *testing.T) {
 		t.Errorf("duplicate create returned id %d, want 0", dup)
 	}
 
-	playlists, err := database.GetPlaylists()
+	playlists, err := database.GetPlaylists(testOwner(t, database))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +391,7 @@ func TestConcurrentReadsDuringWrites(t *testing.T) {
 		"Search":      func() error { _, err := database.SearchTracks("Track", 30); return err },
 		"GetAlbums":   func() error { _, err := database.GetAlbums(); return err },
 		"GetArtists":  func() error { _, err := database.GetArtists(); return err },
-		"GetPlaylist": func() error { _, err := database.GetPlaylists(); return err },
+		"GetPlaylist": func() error { _, err := database.GetPlaylists(testOwner(t, database)); return err },
 		"GetTrack":    func() error { _, err := database.GetTrack(seed); return err },
 		"GetRandom":   func() error { _, err := database.GetRandomTracks(50); return err },
 	}
@@ -552,7 +552,7 @@ func TestListReadsReportErrorsMidIteration(t *testing.T) {
 		"GetAlbums":         func() (int, error) { r, err := database.GetAlbums(); return len(r), err },
 		"GetTracksByArtist": func() (int, error) { r, err := database.GetTracksByArtist("Artist"); return len(r), err },
 		"GetTracksByAlbum":  func() (int, error) { r, err := database.GetTracksByAlbum("Album", "Artist"); return len(r), err },
-		"GetPlaylists":      func() (int, error) { r, err := database.GetPlaylists(); return len(r), err },
+		"GetPlaylists":      func() (int, error) { r, err := database.GetPlaylists(testOwner(t, database)); return len(r), err },
 		"GetPlaylistTracks": func() (int, error) { r, err := database.GetPlaylistTracks(playlistID, 5000, 0); return len(r), err },
 	}
 	for name, read := range reads {

@@ -339,15 +339,20 @@ func ensurePlaylist(tx *sql.Tx, name string) (int64, error) {
 	return id, err
 }
 
-func (db *DB) GetPlaylists() ([]models.Playlist, error) {
+// GetPlaylists returns the playlists a user can see: the ones they own and the
+// shared system playlists, in name order. A playlist that has no owner and is
+// not a system playlist (the single-user releases made those, and the first
+// admin adopts them) is visible to no one.
+func (db *DB) GetPlaylists(userID int64) ([]models.Playlist, error) {
 	rows, err := db.read.Query(`
 		SELECT p.id, p.name, COUNT(t.id) as track_count
 		FROM playlists p
 		LEFT JOIN playlist_tracks pt ON p.id = pt.playlist_id
-		LEFT JOIN tracks t ON t.id = pt.track_id AND t.` + notMissing + `
+		LEFT JOIN tracks t ON t.id = pt.track_id AND t.`+notMissing+`
+		WHERE p.owner_id = ? OR p.kind = 'system'
 		GROUP BY p.id
-		ORDER BY p.name
-	`)
+		ORDER BY p.name, p.id
+	`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -499,11 +504,13 @@ func (db *DB) PlaylistExists(id int64) (bool, error) {
 	return exists, err
 }
 
-// PlaylistIsSystem reports whether the playlist is one of the shared auto
-// playlists, or returns sql.ErrNoRows when it does not exist.
-func (db *DB) PlaylistIsSystem(id int64) (bool, error) {
-	var system bool
-	err := db.read.QueryRow("SELECT kind = 'system' FROM playlists WHERE id = ?", id).Scan(&system)
+// PlaylistAccess reports whether a playlist the user can see is one of the
+// shared system playlists. It returns sql.ErrNoRows when the playlist does not
+// exist and when it is someone else's, so a caller cannot tell the two apart.
+func (db *DB) PlaylistAccess(id, userID int64) (system bool, err error) {
+	err = db.read.QueryRow(
+		"SELECT kind = 'system' FROM playlists WHERE id = ? AND (owner_id = ? OR kind = 'system')", id, userID,
+	).Scan(&system)
 	return system, err
 }
 

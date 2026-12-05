@@ -396,7 +396,7 @@ func TestMissingTracksAreHiddenButKeepTheirPlaylistEntries(t *testing.T) {
 	if got, _ := database.GetPlaylistTracks(playlist, 100, 0); len(got) != 1 || got[0].Title != "Stay" {
 		t.Errorf("GetPlaylistTracks = %+v, want only Stay", got)
 	}
-	if lists, _ := database.GetPlaylists(); len(lists) != 1 || lists[0].TrackCount != 1 {
+	if lists, _ := database.GetPlaylists(testOwner(t, database)); len(lists) != 1 || lists[0].TrackCount != 1 {
 		t.Errorf("GetPlaylists = %+v, want one playlist counting 1 track", lists)
 	}
 	if n := playlistEntryCount(t, conn); n != entries {

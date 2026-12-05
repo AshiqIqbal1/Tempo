@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -580,5 +581,116 @@ func TestDeleteInvite(t *testing.T) {
 	}
 	if _, err := database.RedeemInvite(tokenHash("c"), "x", "h", t0); !errors.Is(err, ErrInviteInvalid) {
 		t.Errorf("a revoked invite can still be redeemed (err=%v)", err)
+	}
+}
+
+func playlistNames(lists []models.Playlist) []string {
+	names := make([]string, len(lists))
+	for i, p := range lists {
+		names[i] = p.Name
+	}
+	return names
+}
+
+// A user's playlists are their own and the shared system ones, in name order.
+// A playlist without an owner that is not a system playlist (the single-user
+// releases made those, and the first admin adopts them) belongs to no one yet.
+func TestGetPlaylistsReturnsTheUsersOwnAndTheSystemOnes(t *testing.T) {
+	database, path := openTestDB(t)
+	conn := rawDB(t, path)
+	ann := mustUser(t, database, "ann", models.RoleUser)
+	ben := mustUser(t, database, "ben", models.RoleUser)
+	if _, err := database.CreatePlaylist(ann.ID, "Gym"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.CreatePlaylist(ben.ID, "Commute"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.CreatePlaylist(ben.ID, "Gym"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec("INSERT INTO playlists (name) VALUES ('Unadopted')"); err != nil {
+		t.Fatal(err)
+	}
+	nt := track("/music/a.mp3")
+	nt.Playlists = []string{"2021-2026"}
+	if _, _, err := database.InsertTrack(nt); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		who  string
+		id   int64
+		want []string
+	}{
+		{"ann", ann.ID, []string{"2021-2026", "Gym"}},
+		{"ben", ben.ID, []string{"2021-2026", "Commute", "Gym"}},
+		{"a user that does not exist", 9999, []string{"2021-2026"}},
+	} {
+		lists, err := database.GetPlaylists(tc.id)
+		if err != nil {
+			t.Fatalf("GetPlaylists(%s): %v", tc.who, err)
+		}
+		if got := playlistNames(lists); !slices.Equal(got, tc.want) {
+			t.Errorf("GetPlaylists(%s) = %v, want %v", tc.who, got, tc.want)
+		}
+		for _, p := range lists {
+			if p.Name == "2021-2026" && p.TrackCount != 1 {
+				t.Errorf("GetPlaylists(%s): the system playlist counts %d tracks, want 1", tc.who, p.TrackCount)
+			}
+		}
+	}
+}
+
+func TestPlaylistAccess(t *testing.T) {
+	database, path := openTestDB(t)
+	conn := rawDB(t, path)
+	ann := mustUser(t, database, "ann", models.RoleUser)
+	ben := mustUser(t, database, "ben", models.RoleUser)
+	hers, err := database.CreatePlaylist(ann.ID, "Gym")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec("INSERT INTO playlists (name) VALUES ('Unadopted')"); err != nil {
+		t.Fatal(err)
+	}
+	var unadopted int64
+	if err := conn.QueryRow("SELECT id FROM playlists WHERE name = 'Unadopted'").Scan(&unadopted); err != nil {
+		t.Fatal(err)
+	}
+	nt := track("/music/a.mp3")
+	nt.Playlists = []string{"2021-2026"}
+	if _, _, err := database.InsertTrack(nt); err != nil {
+		t.Fatal(err)
+	}
+	shared, err := database.GetPlaylistByName("2021-2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		playlist   int64
+		user       int64
+		wantSystem bool
+		wantHidden bool
+	}{
+		{"the owner's own playlist", hers, ann.ID, false, false},
+		{"someone else's playlist", hers, ben.ID, false, true},
+		{"a system playlist, for its first user", shared.ID, ann.ID, true, false},
+		{"a system playlist, for another user", shared.ID, ben.ID, true, false},
+		{"a playlist nobody owns yet", unadopted, ann.ID, false, true},
+		{"a playlist that does not exist", 9999, ann.ID, false, true},
+	} {
+		system, err := database.PlaylistAccess(tc.playlist, tc.user)
+		if tc.wantHidden {
+			if !errors.Is(err, sql.ErrNoRows) {
+				t.Errorf("%s: err=%v, want sql.ErrNoRows", tc.name, err)
+			}
+			continue
+		}
+		if err != nil || system != tc.wantSystem {
+			t.Errorf("%s: system=%v err=%v, want system=%v and no error", tc.name, system, err, tc.wantSystem)
+		}
 	}
 }

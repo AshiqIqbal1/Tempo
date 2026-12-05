@@ -21,7 +21,7 @@ var (
 )
 
 func (a *Router) listPlaylists(w http.ResponseWriter, r *http.Request) error {
-	playlists, err := a.store.GetPlaylists()
+	playlists, err := a.store.GetPlaylists(principalFrom(r).user.ID)
 	if err != nil {
 		return internalError(err)
 	}
@@ -62,15 +62,12 @@ func (a *Router) playlistTracks(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if _, err := a.visiblePlaylist(r, id); err != nil {
+		return err
+	}
 	tracks, err := a.store.GetPlaylistTracks(id, limit, offset)
 	if err != nil {
 		return internalError(err)
-	}
-	if len(tracks) == 0 {
-		// Only an empty page needs the extra lookup to tell "empty" from "missing".
-		if err := a.requirePlaylist(id); err != nil {
-			return err
-		}
 	}
 	return a.writeTracks(w, r, tracks)
 }
@@ -145,31 +142,32 @@ func (a *Router) deletePlaylist(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// requireEditablePlaylist returns 404 for a missing playlist, and 403 when a
-// regular user asks to change a shared auto playlist. Playlists that are not
-// shared are not checked against their owner here; that is C2.
-func (a *Router) requireEditablePlaylist(r *http.Request, id int64) error {
-	system, err := a.store.PlaylistIsSystem(id)
+// visiblePlaylist returns whether a playlist is one of the shared system
+// playlists. It is a 404 when the playlist does not exist and when it belongs
+// to another user, with the same answer for both: nobody learns which ids are
+// in use. Admins are users here too, so they do not see other people's
+// playlists either.
+func (a *Router) visiblePlaylist(r *http.Request, id int64) (system bool, err error) {
+	system, err = a.store.PlaylistAccess(id, principalFrom(r).user.ID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return errPlaylistNotFound
+		return false, errPlaylistNotFound
 	case err != nil:
-		return internalError(err)
+		return false, internalError(err)
+	}
+	return system, nil
+}
+
+// requireEditablePlaylist returns 404 for a playlist the user cannot see, and
+// 403 when a regular user asks to change a shared system playlist. Only an
+// administrator may change those.
+func (a *Router) requireEditablePlaylist(r *http.Request, id int64) error {
+	system, err := a.visiblePlaylist(r, id)
+	if err != nil {
+		return err
 	}
 	if system && principalFrom(r).user.Role != models.RoleAdmin {
 		return errSystemPlaylistReadOnly
-	}
-	return nil
-}
-
-// requirePlaylist returns a 404 error when the playlist does not exist.
-func (a *Router) requirePlaylist(id int64) error {
-	exists, err := a.store.PlaylistExists(id)
-	if err != nil {
-		return internalError(err)
-	}
-	if !exists {
-		return errPlaylistNotFound
 	}
 	return nil
 }
