@@ -90,6 +90,15 @@ The server reads these environment variables and refuses to start, with a messag
 | `TEMPO_ADMIN_USER` | (unset) | Optional. With `TEMPO_ADMIN_PASSWORD_FILE`, creates the first admin at startup instead of using the setup code. Set both or neither. |
 | `TEMPO_ADMIN_PASSWORD_FILE` | (unset) | Optional. Path of a file that holds that admin's password (at least 8 characters). It is read only while no admin exists, so you can delete it after the first start. |
 | `TEMPO_TRUSTED_PROXIES` | (unset) | Optional. Comma-separated IP addresses or CIDR ranges of reverse proxies, for example `127.0.0.1` or `172.18.0.0/16`. Only a request that comes from one of these has its `X-Forwarded-For` header believed, so each real client gets its own sign-in limit. Leave unset when clients connect directly. |
+| `TEMPO_ASSISTANT_PROVIDER` | `off` | Optional. The model service for the chat assistant: `off`, `gemini`, `claude` or `ollama`. The other `TEMPO_ASSISTANT_*` settings matter only when this is not `off`. |
+| `TEMPO_ASSISTANT_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta/openai/` for `gemini`; required for `ollama` | Optional. Address of the model service: an `http` or `https` address with no user name, password or query string. |
+| `TEMPO_ASSISTANT_MODEL` | `gemini-3.8-flash` for `gemini`, `claude-haiku-5-5` for `claude`; required for `ollama` | Optional. Name of the model to use. |
+| `TEMPO_ASSISTANT_API_KEY_FILE` | (unset) | Path of a file that holds the API key. Required for `gemini` and `claude`. |
+| `TEMPO_ASSISTANT_API_KEY` | (unset) | The API key itself, instead of a file. Set this or `TEMPO_ASSISTANT_API_KEY_FILE`, not both. Prefer the file: environment variables show up in `docker inspect`. |
+| `TEMPO_ASSISTANT_MONTHLY_BUDGET_USD` | `5` | Optional. The most the assistant may spend in a month on a paid provider, in US dollars with up to two decimals, such as `5` or `12.50`. `0` allows no spending. |
+| `TEMPO_ASSISTANT_DAILY_CALL_LIMIT` | (unset) | Optional. A whole number of model calls allowed per day, to protect a free quota. Unset means no limit. |
+
+The chat assistant is not available yet. Its settings are read and checked now, so a mistake shows up at startup and not on the day it is switched on. A key file holds the key alone (a line break after it is fine, and it must be under 4 KB); with Docker, mount it into the container and point `TEMPO_ASSISTANT_API_KEY_FILE` at the path inside. The key is never written to the log or to an error message. Provider, address, model and the two limits are checked even while the provider is `off`; the key is read only when it is not.
 
 The `TEMPO_TRANSCODE_*` settings are described under [Streaming quality](#streaming-quality) and are checked the same way.
 
