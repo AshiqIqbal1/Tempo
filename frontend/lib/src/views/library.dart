@@ -11,6 +11,7 @@ import 'package:tempo/src/views/album_detail.dart';
 import 'package:tempo/src/views/artist_detail.dart';
 import 'package:tempo/src/views/playlists.dart';
 import 'package:tempo/src/views/songs.dart';
+import 'package:tempo/src/widgets/artist_photo.dart';
 import 'package:tempo/src/widgets/buttons.dart';
 import 'package:tempo/src/widgets/cover.dart';
 import 'package:tempo/src/widgets/format.dart';
@@ -636,6 +637,7 @@ class _ArtistsRow extends ConsumerWidget {
     final artists = (value.valueOrNull ?? const <ArtistSummary>[])
         .take(_rowPageSize)
         .toList();
+    final media = ref.watch(mediaUrlsProvider);
     final gutter = TempoTokens.size.gutter;
     final height =
         TempoTokens.size.artistCircle +
@@ -678,7 +680,10 @@ class _ArtistsRow extends ConsumerWidget {
           scrollDirection: Axis.horizontal,
           padding: EdgeInsets.symmetric(horizontal: gutter),
           itemCount: artists.length,
-          itemBuilder: (context, i) => _ArtistCircle(artist: artists[i]),
+          itemBuilder: (context, i) => _ArtistCircle(
+            artist: artists[i],
+            photoUrl: _photoUrl(media, artists[i]),
+          ),
         ),
       );
     }
@@ -697,10 +702,17 @@ class _ArtistsRow extends ConsumerWidget {
   }
 }
 
+/// The address of an artist's photo, or null when the server sent none.
+String? _photoUrl(MediaUrls media, ArtistSummary artist) {
+  final hash = artist.photoHash;
+  return hash == null ? null : media.artistPhoto(hash).toString();
+}
+
 class _ArtistCircle extends StatelessWidget {
-  const _ArtistCircle({required this.artist});
+  const _ArtistCircle({required this.artist, this.photoUrl});
 
   final ArtistSummary artist;
+  final String? photoUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -718,15 +730,23 @@ class _ArtistCircle extends StatelessWidget {
           customBorder: const CircleBorder(),
           onTap: () => _open(
             context,
-            ArtistDetailView(artist: name, trackCount: artist.trackCount),
+            ArtistDetailView(
+              artist: name,
+              trackCount: artist.trackCount,
+              photoUrl: photoUrl,
+            ),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TempoCover(
-                url: null,
-                circle: true,
+              ArtistPhoto(
+                url: photoUrl,
                 size: TempoTokens.size.artistCircle,
+                fallback: TempoCover(
+                  url: null,
+                  circle: true,
+                  size: TempoTokens.size.artistCircle,
+                ),
               ),
               SizedBox(height: TempoTokens.space.sm),
               Text(
@@ -817,6 +837,7 @@ class ArtistBrowser extends ConsumerWidget {
     final artistsOnServer = artistsProvider(ref.watch(currentServerProvider));
     final value = ref.watch(artistsOnServer);
     final artists = value.valueOrNull ?? const <ArtistSummary>[];
+    final media = ref.watch(mediaUrlsProvider);
     final state = _browseState(
       value,
       title: 'Artists',
@@ -846,7 +867,11 @@ class ArtistBrowser extends ConsumerWidget {
                 SliverList(
                   delegate: SliverChildBuilderDelegate((context, index) {
                     final a = artists[index];
-                    return _ArtistRow(name: a.name, trackCount: a.trackCount);
+                    return _ArtistRow(
+                      name: a.name,
+                      trackCount: a.trackCount,
+                      photoUrl: _photoUrl(media, a),
+                    );
                   }, childCount: artists.length),
                 ),
                 SliverToBoxAdapter(
@@ -860,10 +885,15 @@ class ArtistBrowser extends ConsumerWidget {
 }
 
 class _ArtistRow extends StatelessWidget {
-  const _ArtistRow({required this.name, required this.trackCount});
+  const _ArtistRow({
+    required this.name,
+    required this.trackCount,
+    this.photoUrl,
+  });
 
   final String name;
   final int trackCount;
+  final String? photoUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -878,8 +908,11 @@ class _ArtistRow extends StatelessWidget {
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) =>
-                ArtistDetailView(artist: name, trackCount: trackCount),
+            builder: (_) => ArtistDetailView(
+              artist: name,
+              trackCount: trackCount,
+              photoUrl: photoUrl,
+            ),
           ),
         ),
         child: ConstrainedBox(
@@ -891,14 +924,18 @@ class _ArtistRow extends StatelessWidget {
             ),
             child: Row(
               children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: c.surface2,
-                    shape: BoxShape.circle,
-                  ),
-                  child: SizedBox.square(
-                    dimension: TempoTokens.size.rowCover,
-                    child: Icon(Icons.person_rounded, color: c.textSecondary),
+                ArtistPhoto(
+                  url: photoUrl,
+                  size: TempoTokens.size.rowCover,
+                  fallback: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: c.surface2,
+                      shape: BoxShape.circle,
+                    ),
+                    child: SizedBox.square(
+                      dimension: TempoTokens.size.rowCover,
+                      child: Icon(Icons.person_rounded, color: c.textSecondary),
+                    ),
                   ),
                 ),
                 SizedBox(width: TempoTokens.space.md),

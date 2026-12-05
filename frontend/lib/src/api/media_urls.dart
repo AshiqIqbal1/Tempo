@@ -33,4 +33,9 @@ class MediaUrls {
 
   Uri thumbnail(int trackId) =>
       joinServerPath(baseUrl, '/tracks/$trackId/art/thumbnail');
+
+  /// The photo of an artist, named by the hash the server sent in the artist
+  /// list. The hash names the bytes, so the picture at a url never changes.
+  Uri artistPhoto(String hash) =>
+      joinServerPath(baseUrl, '/api/v1/artist-photos/$hash');
 }

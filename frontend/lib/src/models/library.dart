@@ -6,12 +6,29 @@ class ArtistSummary {
   final String name;
   final int trackCount;
 
-  const ArtistSummary({required this.name, required this.trackCount});
+  /// Names the artist's photo: `GET /api/v1/artist-photos/{photoHash}`. Null
+  /// when the server has no photo of the artist, which is the case until an
+  /// admin turns artist photos on.
+  final String? photoHash;
+
+  const ArtistSummary({
+    required this.name,
+    required this.trackCount,
+    this.photoHash,
+  });
 
   static ArtistSummary? tryParse(Map<String, dynamic> json) => ArtistSummary(
     name: readString(json, 'artist', 'Unknown Artist'),
     trackCount: readInt(json, 'track_count') ?? 0,
+    photoHash: _photoHash(json['photo_hash']),
   );
+
+  /// The hash is a path segment of a url the app builds, so anything that is
+  /// not the 64 lower-case hex digits of a SHA-256 is ignored.
+  static String? _photoHash(Object? value) =>
+      value is String && _hash.hasMatch(value) ? value : null;
+
+  static final _hash = RegExp(r'^[0-9a-f]{64}$');
 }
 
 /// One row of `GET /albums`.

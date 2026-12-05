@@ -109,6 +109,22 @@ void main() {
       expect(jsonDecode(seen.body), {'track_id': 5});
     });
 
+    test('PUT sends a JSON body and decodes the answer', () async {
+      late http.Request seen;
+      final api = _client((req) async {
+        seen = req;
+        return _json({'enabled': true});
+      });
+      final body = await api.putJson('/api/v1/artist-photos', {
+        'enabled': true,
+      });
+      expect(seen.method, 'PUT');
+      expect(seen.url.path, '/api/v1/artist-photos');
+      expect(seen.headers['content-type'], startsWith('application/json'));
+      expect(jsonDecode(seen.body), {'enabled': true});
+      expect(body, {'enabled': true});
+    });
+
     test('DELETE accepts 204 with no body', () async {
       final api = _client((req) async => http.Response('', 204));
       await api.delete('/playlists/1');

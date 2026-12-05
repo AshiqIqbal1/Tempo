@@ -6,6 +6,7 @@ import 'package:tempo/src/audio/stream_quality_providers.dart';
 import 'package:tempo/src/auth/auth.dart';
 import 'package:tempo/src/data/library_repository.dart';
 import 'package:tempo/src/data/providers.dart';
+import 'package:tempo/src/models/artist_photos.dart';
 import 'package:tempo/src/services/server_config.dart';
 import 'package:tempo/src/theme/appearance_providers.dart';
 import 'package:tempo/src/theme/theme.dart';
@@ -29,6 +30,8 @@ class SettingsView extends ConsumerStatefulWidget {
 class _SettingsViewState extends ConsumerState<SettingsView> {
   String _equalizer = 'Off';
   bool _scanning = false;
+  bool _savingPhotos = false;
+  bool _refreshingPhotos = false;
 
   @override
   void initState() {
@@ -96,6 +99,77 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     if (mounted) setState(() => _scanning = false);
   }
 
+  /// Turning artist photos on sends artist names to an outside service, so it
+  /// asks first and says what is sent. Turning them off asks nothing.
+  Future<void> _setArtistPhotos(bool on) async {
+    if (on) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Fetch artist photos?'),
+          content: const Text(
+            'Your server will send the names of your artists to Deezer, an '
+            'outside service, to fetch their pictures. Nothing else is sent: '
+            'no song titles, files or listening history.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const Key('confirm-artist-photos'),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Turn on'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+    setState(() => _savingPhotos = true);
+    try {
+      await ref.read(libraryRepositoryProvider).setArtistPhotos(enabled: on);
+      ref.invalidate(artistPhotosStatusProvider);
+      if (mounted && on) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Looking up artist photos. Pull to refresh the Library to see them.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) showErrorSnackBar(context, e);
+    }
+    if (mounted) setState(() => _savingPhotos = false);
+  }
+
+  Future<void> _refreshArtistPhotos() async {
+    setState(() => _refreshingPhotos = true);
+    try {
+      final result = await ref
+          .read(libraryRepositoryProvider)
+          .refreshArtistPhotos();
+      ref.invalidate(artistPhotosStatusProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              result == PhotoRefresh.alreadyRunning
+                  ? 'Photos are already being looked up'
+                  : 'Looking up artist photos. Pull to refresh the Library to see them.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) showErrorSnackBar(context, e);
+    }
+    if (mounted) setState(() => _refreshingPhotos = false);
+  }
+
   Future<void> _confirmSignOut() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -126,6 +200,73 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     );
   }
 
+  /// The admin's artist photo switch, a refresh row once it is on, and a note
+  /// that says what turning it on sends. [value] is what the server said.
+  List<Widget> _artistPhotosGroup(AsyncValue<ArtistPhotosStatus> value) {
+    final status = value.valueOrNull;
+    final enabled = status?.enabled ?? false;
+    final c = context.colors;
+    return [
+      SettingsGroup(
+        label: 'Artist photos',
+        cardKey: const Key('settings-group-ArtistPhotos'),
+        children: [
+          SettingsRow(
+            key: const Key('settings-row-artist-photos'),
+            icon: Icons.face_rounded,
+            title: 'Fetch artist photos',
+            subtitle: status == null
+                ? (value.hasError
+                      ? 'Could not read this setting'
+                      : 'Checking...')
+                : 'Look artists up at Deezer. Off by default.',
+            onTap: status == null || _savingPhotos
+                ? null
+                : () => _setArtistPhotos(!enabled),
+            trailing: Switch(
+              key: const Key('settings-switch-artist-photos'),
+              value: enabled,
+              onChanged: status == null || _savingPhotos
+                  ? null
+                  : _setArtistPhotos,
+            ),
+          ),
+          if (status != null && enabled)
+            SettingsRow(
+              key: const Key('settings-row-artist-photos-refresh'),
+              icon: _refreshingPhotos ? null : Icons.refresh_rounded,
+              leading: _refreshingPhotos
+                  ? SizedBox.square(
+                      dimension: TempoTokens.size.icon,
+                      child: CircularProgressIndicator(
+                        strokeWidth: TempoTokens.size.spinnerStroke,
+                      ),
+                    )
+                  : null,
+              title: 'Refresh photos',
+              subtitle: status.summary,
+              onTap: _refreshingPhotos ? null : _refreshArtistPhotos,
+            ),
+        ],
+      ),
+      Padding(
+        padding: EdgeInsets.fromLTRB(
+          TempoTokens.size.gutter,
+          TempoTokens.space.xs,
+          TempoTokens.size.gutter,
+          0,
+        ),
+        child: Text(
+          key: const Key('settings-note-artist-photos'),
+          'Turning this on sends the names of your artists to Deezer '
+          '(deezer.com), an outside service, to fetch their pictures. '
+          'Nothing else is sent.',
+          style: TempoTokens.type.bodySmall.copyWith(color: c.textSecondary),
+        ),
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -141,6 +282,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       assistantAvailabilityProvider.select((a) => a.visible),
     );
     final assistant = ref.watch(assistantSettingsProvider);
+    // The artist photo setting is the admin's, so a member's phone neither
+    // shows it nor asks the server for it.
+    final isAdmin = auth is SignedIn && auth.session.isAdmin;
+    final photos = isAdmin ? ref.watch(artistPhotosStatusProvider) : null;
 
     return ListView(
       children: [
@@ -265,6 +410,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             ),
           ],
         ),
+        if (photos != null) ..._artistPhotosGroup(photos),
         SettingsGroup(
           label: 'Server',
           cardKey: const Key('settings-group-Server'),

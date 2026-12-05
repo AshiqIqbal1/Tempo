@@ -6,6 +6,7 @@ import 'package:tempo/src/auth/auth.dart';
 import 'package:tempo/src/auth/auth_repository.dart';
 import 'package:tempo/src/data/library_repository.dart';
 import 'package:tempo/src/data/playlist_repository.dart';
+import 'package:tempo/src/models/artist_photos.dart';
 import 'package:tempo/src/models/library.dart';
 import 'package:tempo/src/models/playlist.dart';
 import 'package:tempo/src/models/track.dart';
@@ -90,6 +91,13 @@ final searchResultsProvider = FutureProvider.autoDispose
 final artistsProvider = FutureProvider.autoDispose
     .family<List<ArtistSummary>, Uri>(
       (ref, server) => LibraryRepository(_apiFor(ref, server)).artists(),
+    );
+
+/// The artist photo setting. Only Settings asks, and only for an admin, so a
+/// member's phone never makes this admin-only call.
+final artistPhotosStatusProvider =
+    FutureProvider.autoDispose<ArtistPhotosStatus>(
+      (ref) => ref.watch(libraryRepositoryProvider).artistPhotosStatus(),
     );
 
 final albumsProvider = FutureProvider.autoDispose
