@@ -17,6 +17,7 @@ void main() {
       expect(a.accentSource, AccentSource.cover);
       expect(a.pureBlack, isFalse);
       expect(a.motion, isTrue);
+      expect(a.accentPreset, AccentPreset.tempoOrange);
     });
 
     test('copyWith changes one thing and equality follows the values', () {
@@ -311,6 +312,189 @@ void main() {
         TempoTokens.motion.accentGlide.inMilliseconds,
         inInclusiveRange(350, 450),
       );
+    });
+  });
+
+  group('accent colours you can pick', () {
+    const raw = {
+      AccentPreset.rose: 0xFFFF5C8A,
+      AccentPreset.teal: 0xFF2EC4B6,
+      AccentPreset.deepBlue: 0xFF2F5BEA,
+      AccentPreset.violet: 0xFF9B7BFF,
+      AccentPreset.emerald: 0xFF2FD08A,
+      AccentPreset.gold: 0xFFF2B53A,
+      AccentPreset.skyBlue: 0xFF4CC2FF,
+      AccentPreset.magenta: 0xFFE35BEF,
+      AccentPreset.lavender: 0xFFB9A6FF,
+    };
+
+    test('ten presets, Tempo orange first, with these names', () {
+      expect(AccentPreset.values.first, AccentPreset.tempoOrange);
+      expect(AccentPreset.values.map((p) => p.label).toList(), [
+        'Tempo orange',
+        'Rose',
+        'Teal',
+        'Deep blue',
+        'Violet',
+        'Emerald',
+        'Gold',
+        'Sky blue',
+        'Magenta',
+        'Lavender',
+      ]);
+    });
+
+    test('each preset has the colour the owner picked', () {
+      raw.forEach(
+        (p, argb) => expect(p.color.toARGB32(), argb, reason: p.label),
+      );
+      expect(AccentPreset.tempoOrange.color.toARGB32(), 0xFFFF5A36);
+    });
+
+    test('fixed with Tempo orange is the fallback, as before', () {
+      final a = effectiveAccent(
+        source: AccentSource.fixed,
+        preset: AccentPreset.tempoOrange,
+      );
+      expect(a.color.toARGB32(), 0xFFFF5A36);
+      expect(a.isFallback, isTrue);
+    });
+
+    test('fixed resolves the picked colour through resolveAccent', () {
+      for (final p in raw.keys) {
+        final a = effectiveAccent(
+          source: AccentSource.fixed,
+          preset: p,
+          coverHex: '#3FD6D3',
+          wallpaper: const Color(0xFFFFB627),
+        );
+        expect(a, resolveAccent('#${raw[p]!.toRadixString(16).substring(2)}'));
+        expect(a.isFallback, isFalse, reason: p.label);
+      }
+    });
+
+    test('a preset is ignored when the source is cover or wallpaper', () {
+      expect(
+        effectiveAccent(
+          source: AccentSource.cover,
+          preset: AccentPreset.rose,
+          coverHex: '#3FD6D3',
+        ).color.toARGB32(),
+        0xFF3FD6D3,
+      );
+      expect(
+        effectiveAccent(
+          source: AccentSource.wallpaper,
+          preset: AccentPreset.rose,
+          wallpaper: const Color(0xFFFFB627),
+        ).color.toARGB32(),
+        0xFFFFB627,
+      );
+    });
+
+    test('Deep blue is lightened to read on the background', () {
+      final a = effectiveAccent(
+        source: AccentSource.fixed,
+        preset: AccentPreset.deepBlue,
+      );
+      expect(a.color.toARGB32(), isNot(0xFF2F5BEA));
+      expect(
+        contrastRatio(a.color, TempoTokens.colors.bg),
+        greaterThanOrEqualTo(4.5),
+      );
+    });
+
+    test('every preset reads on both backgrounds, and shows on a panel', () {
+      for (final p in AccentPreset.values) {
+        final a = effectiveAccent(source: AccentSource.fixed, preset: p);
+        for (final bg in [
+          TempoTokens.colors.bg,
+          TempoTokens.colorsPureBlack.bg,
+        ]) {
+          expect(
+            contrastRatio(a.color, bg),
+            greaterThanOrEqualTo(4.5),
+            reason: '${p.label} on ${bg.toARGB32().toRadixString(16)}',
+          );
+        }
+        expect(
+          contrastRatio(a.color, TempoTokens.colors.surface2),
+          greaterThanOrEqualTo(3.0),
+          reason: '${p.label} on a panel',
+        );
+        final best = [
+          TempoTokens.colors.onAccentDark,
+          TempoTokens.colors.white,
+        ].map((c) => contrastRatio(a.color, c)).reduce((x, y) => x > y ? x : y);
+        expect(contrastRatio(a.color, a.onColor), best, reason: p.label);
+      }
+    });
+
+    test('the preset is kept under its own key and read back', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      for (final p in AccentPreset.values) {
+        await PrefsAppearanceStorage(
+          prefs,
+        ).write(Appearance(accentSource: AccentSource.fixed, accentPreset: p));
+        expect(prefs.getString(AppearanceKeys.accentColour), p.name);
+        expect(
+          PrefsAppearanceStorage(prefs).read().accentPreset,
+          p,
+          reason: p.label,
+        );
+      }
+    });
+
+    test('a missing or unknown stored colour is Tempo orange', () async {
+      SharedPreferences.setMockInitialValues({
+        AppearanceKeys.accentSource: 'fixed',
+      });
+      var store = PrefsAppearanceStorage(await SharedPreferences.getInstance());
+      expect(store.read().accentPreset, AccentPreset.tempoOrange);
+      expect(store.read().accentSource, AccentSource.fixed);
+
+      for (final bad in <Object>['chartreuse', 7, true]) {
+        SharedPreferences.setMockInitialValues({
+          AppearanceKeys.accentSource: 'fixed',
+          AppearanceKeys.pureBlack: true,
+          AppearanceKeys.accentColour: bad,
+        });
+        store = PrefsAppearanceStorage(await SharedPreferences.getInstance());
+        final a = store.read();
+        expect(a.accentPreset, AccentPreset.tempoOrange, reason: '$bad');
+        expect(a.accentSource, AccentSource.fixed);
+        expect(a.pureBlack, isTrue);
+      }
+    });
+
+    test('someone on Tempo orange today keeps it', () async {
+      SharedPreferences.setMockInitialValues({
+        AppearanceKeys.accentSource: 'fixed',
+        AppearanceKeys.pureBlack: false,
+        AppearanceKeys.motion: true,
+      });
+      final a = PrefsAppearanceStorage(
+        await SharedPreferences.getInstance(),
+      ).read();
+      expect(
+        effectiveAccent(source: a.accentSource, preset: a.accentPreset).color,
+        TempoTokens.colors.fallbackAccent,
+      );
+    });
+
+    test('copyWith and equality include the preset', () {
+      const a = Appearance();
+      expect(
+        a.copyWith(accentPreset: AccentPreset.rose).accentPreset,
+        AccentPreset.rose,
+      );
+      expect(a.copyWith(accentPreset: AccentPreset.rose), isNot(a));
+      expect(
+        a.copyWith(accentPreset: AccentPreset.rose).hashCode,
+        isNot(a.hashCode),
+      );
+      expect(a.copyWith(), a);
     });
   });
 }

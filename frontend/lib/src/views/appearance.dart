@@ -13,8 +13,13 @@ import 'package:tempo/src/widgets/settings_group.dart';
 String accentSourceName(AccentSource source) => switch (source) {
   AccentSource.cover => 'Cover colour',
   AccentSource.wallpaper => 'Wallpaper colour',
-  AccentSource.fixed => 'Tempo orange',
+  AccentSource.fixed => 'A colour you pick',
 };
+
+/// What Settings shows for the accent: the colour's own name when one is
+/// picked, otherwise the source.
+String accentSummary(AccentSource source, AccentPreset preset) =>
+    source == AccentSource.fixed ? preset.label : accentSourceName(source);
 
 /// Settings > Appearance: where the accent comes from, a pure black
 /// background, and whether colour glides between songs. Each choice applies
@@ -70,10 +75,18 @@ class AppearancePage extends ConsumerWidget {
                 _AccentChoice(
                   key: const Key('accent-fixed'),
                   title: accentSourceName(AccentSource.fixed),
-                  subtitle: 'Always #FF5A36',
+                  subtitle:
+                      '${appearance.accentPreset.label}, whatever is playing',
                   selected: appearance.accentSource == AccentSource.fixed,
-                  swatch: c.fallbackAccent,
+                  swatch: resolveAccent(appearance.accentPreset.hex).color,
                   onTap: () => notifier.setAccentSource(AccentSource.fixed),
+                ),
+                _SwatchGrid(
+                  key: const Key('accent-swatches'),
+                  chosen: appearance.accentSource == AccentSource.fixed
+                      ? appearance.accentPreset
+                      : null,
+                  onPick: notifier.pickAccentColour,
                 ),
               ],
             ),
@@ -168,6 +181,140 @@ class _AccentChoice extends StatelessWidget {
                 ),
               ),
         onTap: onTap,
+      ),
+    );
+  }
+}
+
+/// The ten colours you can pick, five to a row, each a radio.
+class _SwatchGrid extends StatelessWidget {
+  const _SwatchGrid({super.key, required this.chosen, required this.onPick});
+
+  /// The picked colour while "A colour you pick" is chosen, else null.
+  final AccentPreset? chosen;
+  final ValueChanged<AccentPreset> onPick;
+
+  static const int _perRow = 5;
+
+  @override
+  Widget build(BuildContext context) {
+    const all = AccentPreset.values;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        TempoTokens.space.sm,
+        TempoTokens.space.xs,
+        TempoTokens.space.sm,
+        TempoTokens.space.md,
+      ),
+      child: Column(
+        children: [
+          for (var start = 0; start < all.length; start += _perRow)
+            Padding(
+              padding: EdgeInsets.only(
+                top: start == 0 ? 0 : TempoTokens.space.sm,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final p in all.skip(start).take(_perRow))
+                    Expanded(
+                      child: _Swatch(
+                        preset: p,
+                        selected: p == chosen,
+                        onTap: () => onPick(p),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One round colour with its name under it. The chosen one has a ring and a
+/// dark check. It is a radio for screen readers, labelled with its name.
+class _Swatch extends StatelessWidget {
+  const _Swatch({
+    required this.preset,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final AccentPreset preset;
+  final bool selected;
+  final VoidCallback onTap;
+
+  static const double _disc = 44;
+  static const double _ring = 2;
+  static const double _gap = 3;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    const outer = _disc + 2 * (_ring + _gap);
+    return Semantics(
+      key: Key('accent-swatch-${preset.name}'),
+      container: true,
+      label: preset.label,
+      button: true,
+      inMutuallyExclusiveGroup: true,
+      checked: selected,
+      onTap: onTap,
+      child: ExcludeSemantics(
+        child: InkResponse(
+          onTap: onTap,
+          radius: outer / 2 + 4,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: outer,
+                  height: outer,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: selected ? c.text : Colors.transparent,
+                      width: _ring,
+                    ),
+                  ),
+                  child: DecoratedBox(
+                    key: const Key('accent-swatch-disc'),
+                    decoration: BoxDecoration(
+                      color: preset.color,
+                      shape: BoxShape.circle,
+                    ),
+                    child: SizedBox.square(
+                      dimension: _disc,
+                      child: selected
+                          ? Icon(
+                              Icons.check_rounded,
+                              key: const Key('accent-swatch-check'),
+                              size: 22,
+                              color: TempoTokens.colors.onAccentDark,
+                            )
+                          : null,
+                    ),
+                  ),
+                ),
+                SizedBox(height: TempoTokens.space.xs),
+                Text(
+                  preset.label,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TempoTokens.type.caption.copyWith(
+                    color: selected ? c.text : c.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

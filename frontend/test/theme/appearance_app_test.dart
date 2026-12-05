@@ -432,4 +432,96 @@ void main() {
       expect(on, resolveAccent(_purple).onColor);
     });
   });
+
+  group('picked accent colour in the app', () {
+    testWidgets('a picked colour tints the app whatever is playing', (
+      tester,
+    ) async {
+      setPhone(tester);
+      final seen = _Seen();
+      final handler = FakeHandler()..nowPlaying(track(1, accent: _teal));
+      await tester.pumpWidget(
+        host(
+          seen.probe,
+          handler: handler,
+          appearance: MemoryAppearanceStorage(
+            const Appearance(
+              accentSource: AccentSource.fixed,
+              accentPreset: AccentPreset.rose,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(seen.accent, resolveAccent('#FF5C8A').color);
+    });
+
+    testWidgets('Deep blue reaches the app lightened', (tester) async {
+      setPhone(tester);
+      final seen = _Seen();
+      await tester.pumpWidget(
+        host(
+          seen.probe,
+          appearance: MemoryAppearanceStorage(
+            const Appearance(
+              accentSource: AccentSource.fixed,
+              accentPreset: AccentPreset.deepBlue,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(seen.accent, resolveAccent('#2F5BEA').color);
+      expect(seen.accent!.toARGB32(), isNot(0xFF2F5BEA));
+    });
+
+    test('picking a colour selects it and saves both choices', () async {
+      SharedPreferences.setMockInitialValues({});
+      final first = ProviderContainer(
+        overrides: [
+          appearanceStorageProvider.overrideWithValue(
+            PrefsAppearanceStorage(await SharedPreferences.getInstance()),
+          ),
+        ],
+      );
+      addTearDown(first.dispose);
+      await first
+          .read(appearanceProvider.notifier)
+          .pickAccentColour(AccentPreset.violet);
+      const want = Appearance(
+        accentSource: AccentSource.fixed,
+        accentPreset: AccentPreset.violet,
+      );
+      expect(first.read(appearanceProvider), want);
+
+      final second = ProviderContainer(
+        overrides: [
+          appearanceStorageProvider.overrideWithValue(
+            PrefsAppearanceStorage(await SharedPreferences.getInstance()),
+          ),
+        ],
+      );
+      addTearDown(second.dispose);
+      expect(second.read(appearanceProvider), want);
+    });
+
+    test('switching to the cover keeps the picked colour for later', () async {
+      final c = ProviderContainer(
+        overrides: [
+          appearanceStorageProvider.overrideWithValue(
+            MemoryAppearanceStorage(),
+          ),
+        ],
+      );
+      addTearDown(c.dispose);
+      final n = c.read(appearanceProvider.notifier);
+      await n.pickAccentColour(AccentPreset.gold);
+      await n.setAccentSource(AccentSource.cover);
+      expect(c.read(appearanceProvider).accentPreset, AccentPreset.gold);
+      await n.setAccentSource(AccentSource.fixed);
+      expect(c.read(appearanceProvider).accentPreset, AccentPreset.gold);
+    });
+  });
 }

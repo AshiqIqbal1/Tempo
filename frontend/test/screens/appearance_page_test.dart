@@ -1,4 +1,4 @@
-import 'dart:ui' show Tristate;
+import 'dart:ui' show CheckedState, Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -83,8 +83,8 @@ void main() {
       expect(find.text('Cover colour'), findsOneWidget);
       expect(find.text("Follows the song that's playing"), findsOneWidget);
       expect(find.text('Wallpaper colour'), findsOneWidget);
-      expect(find.text('Tempo orange'), findsOneWidget);
-      expect(find.text('Always #FF5A36'), findsOneWidget);
+      expect(find.text('A colour you pick'), findsOneWidget);
+      expect(find.text('Tempo orange, whatever is playing'), findsOneWidget);
       expect(find.text('Pure black'), findsOneWidget);
       expect(find.text('Colour glides between songs'), findsOneWidget);
     });
@@ -343,5 +343,183 @@ void main() {
         });
       }
     }
+  });
+
+  group('A colour you pick', () {
+    testWidgets('a third row, then ten round swatches, five to a row', (
+      tester,
+    ) async {
+      await _open(tester);
+      expect(find.text('A colour you pick'), findsOneWidget);
+      expect(find.text('Tempo orange, whatever is playing'), findsOneWidget);
+      expect(find.text('Always #FF5A36'), findsNothing);
+      expect(find.text('Cover colour'), findsOneWidget);
+      expect(find.text('Wallpaper colour'), findsOneWidget);
+
+      final tops = <double>{};
+      final lefts = <double>[];
+      for (final p in AccentPreset.values) {
+        final f = find.byKey(Key('accent-swatch-${p.name}'));
+        expect(f, findsOneWidget, reason: p.label);
+        final disc = find.descendant(
+          of: f,
+          matching: find.byKey(const Key('accent-swatch-disc')),
+        );
+        expect(tester.getSize(disc), const Size.square(44), reason: p.label);
+        expect(find.text(p.label), findsOneWidget, reason: p.label);
+        tops.add(tester.getTopLeft(disc).dy);
+        lefts.add(tester.getTopLeft(disc).dx);
+      }
+      expect(tops, hasLength(2));
+      expect(lefts.sublist(0, 5), orderedEquals(lefts.sublist(5)));
+    });
+
+    testWidgets('each swatch shows its own colour', (tester) async {
+      await _open(tester);
+      for (final p in AccentPreset.values) {
+        final disc = tester.widget<DecoratedBox>(
+          find.descendant(
+            of: find.byKey(Key('accent-swatch-${p.name}')),
+            matching: find.byKey(const Key('accent-swatch-disc')),
+          ),
+        );
+        expect(
+          (disc.decoration as BoxDecoration).color,
+          p.color,
+          reason: p.label,
+        );
+      }
+    });
+
+    testWidgets('with the cover colour chosen no swatch is checked', (
+      tester,
+    ) async {
+      await _open(tester);
+      expect(find.byKey(const Key('accent-swatch-check')), findsNothing);
+      expect(_selected(tester, 'accent-fixed'), isFalse);
+    });
+
+    testWidgets('a swatch selects the row and that colour, and saves', (
+      tester,
+    ) async {
+      final storage = MemoryAppearanceStorage();
+      final handler = FakeHandler()
+        ..nowPlaying(track(1, accent: '#3FD6D3'), queue: [track(1)]);
+      await _open(tester, appearance: storage, handler: handler);
+      await _tap(tester, 'accent-swatch-rose');
+      expect(_selected(tester, 'accent-fixed'), isTrue);
+      expect(_selected(tester, 'accent-cover'), isFalse);
+      expect(_now(tester).accentSource, AccentSource.fixed);
+      expect(_now(tester).accentPreset, AccentPreset.rose);
+      expect(storage.read().accentPreset, AccentPreset.rose);
+      expect(_ctx(tester).accent.color, resolveAccent('#FF5C8A').color);
+      expect(find.text('Rose, whatever is playing'), findsOneWidget);
+    });
+
+    testWidgets('only the chosen swatch has the check', (tester) async {
+      await _open(tester);
+      await _tap(tester, 'accent-swatch-teal');
+      expect(find.byKey(const Key('accent-swatch-check')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('accent-swatch-teal')),
+          matching: find.byKey(const Key('accent-swatch-check')),
+        ),
+        findsOneWidget,
+      );
+      await _tap(tester, 'accent-swatch-gold');
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('accent-swatch-teal')),
+          matching: find.byKey(const Key('accent-swatch-check')),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('accent-swatch-gold')),
+          matching: find.byKey(const Key('accent-swatch-check')),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the row alone keeps the colour picked before', (tester) async {
+      final storage = MemoryAppearanceStorage(
+        const Appearance(accentPreset: AccentPreset.magenta),
+      );
+      await _open(tester, appearance: storage);
+      await _tap(tester, 'accent-fixed');
+      expect(_now(tester).accentSource, AccentSource.fixed);
+      expect(_now(tester).accentPreset, AccentPreset.magenta);
+      expect(find.text('Magenta, whatever is playing'), findsOneWidget);
+    });
+
+    testWidgets('Tempo orange swatch gives the fallback accent', (
+      tester,
+    ) async {
+      final storage = MemoryAppearanceStorage(
+        const Appearance(
+          accentSource: AccentSource.fixed,
+          accentPreset: AccentPreset.violet,
+        ),
+      );
+      await _open(tester, appearance: storage);
+      await _tap(tester, 'accent-swatch-tempoOrange');
+      expect(_ctx(tester).accent.color.toARGB32(), 0xFFFF5A36);
+      expect(storage.read().accentPreset, AccentPreset.tempoOrange);
+    });
+
+    testWidgets('each swatch is a radio for screen readers', (tester) async {
+      final handle = tester.ensureSemantics();
+      await _open(tester);
+      await _tap(tester, 'accent-swatch-skyBlue');
+      for (final p in AccentPreset.values) {
+        final node = tester.getSemantics(
+          find.byKey(Key('accent-swatch-${p.name}')),
+        );
+        expect(node.label, p.label, reason: p.label);
+        final flags = node.getSemanticsData();
+        expect(
+          flags.flagsCollection.isInMutuallyExclusiveGroup,
+          isTrue,
+          reason: p.label,
+        );
+        expect(
+          flags.flagsCollection.isChecked,
+          p == AccentPreset.skyBlue
+              ? CheckedState.isTrue
+              : CheckedState.isFalse,
+          reason: p.label,
+        );
+      }
+      handle.dispose();
+    });
+
+    testWidgets('the swatch is a 48 dp target at least', (tester) async {
+      await _open(tester);
+      for (final p in AccentPreset.values) {
+        final size = tester.getSize(find.byKey(Key('accent-swatch-${p.name}')));
+        expect(size.height, greaterThanOrEqualTo(48), reason: p.label);
+        expect(size.width, greaterThanOrEqualTo(44), reason: p.label);
+      }
+    });
+
+    testWidgets('the picked colour comes back after a restart', (tester) async {
+      final storage = MemoryAppearanceStorage();
+      await _open(tester, appearance: storage);
+      await _tap(tester, 'accent-swatch-emerald');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _open(tester, appearance: storage);
+      expect(_selected(tester, 'accent-fixed'), isTrue);
+      expect(_now(tester).accentPreset, AccentPreset.emerald);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('accent-swatch-emerald')),
+          matching: find.byKey(const Key('accent-swatch-check')),
+        ),
+        findsOneWidget,
+      );
+    });
   });
 }

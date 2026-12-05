@@ -129,7 +129,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final source = ref.watch(appearanceProvider.select((a) => a.accentSource));
+    final accentName = ref.watch(
+      appearanceProvider.select(
+        (a) => accentSummary(a.accentSource, a.accentPreset),
+      ),
+    );
     final server = ref.watch(serverUrlProvider);
     final streaming = ref.watch(streamingSettingsProvider);
     final auth = ref.watch(authProvider);
@@ -235,7 +239,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               key: const Key('settings-row-appearance'),
               icon: Icons.palette_outlined,
               title: 'Appearance',
-              subtitle: accentSourceName(source),
+              subtitle: accentName,
               onTap: _openAppearance,
             ),
           ],
