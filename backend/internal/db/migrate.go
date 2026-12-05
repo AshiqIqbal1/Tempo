@@ -37,6 +37,7 @@ var migrations = []migration{
 	{5, "scan state on tracks: size, mtime, scanned_at, missing_since", migrateV5, nil},
 	{6, "genre on tracks and the play_events table", migrateV6, nil},
 	{7, "each cover stored once, by content hash", migrateV7, reclaimArtSpace},
+	{8, "chat conversations, messages and model usage", migrateV8, nil},
 }
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
