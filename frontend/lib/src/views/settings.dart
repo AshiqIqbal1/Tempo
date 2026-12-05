@@ -47,6 +47,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   Future<void> _openEqualizer() async {
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => const EqualizerSheet(),
@@ -61,10 +62,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   }
 
   void _openAppearance() {
-    // On the root navigator, so the system back button leaves it.
     Navigator.of(
       context,
-      rootNavigator: true,
     ).push(MaterialPageRoute<void>(builder: (_) => const AppearancePage()));
   }
 
