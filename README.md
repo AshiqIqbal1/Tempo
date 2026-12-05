@@ -34,8 +34,9 @@ If your phone and server aren't on the same network (or your WiFi has AP isolati
 - Queue view with swipe-to-remove
 - Add to playlist via long-press, swipe a playlist track to remove it
 - Landscape support
+- Assistant tab with chat and a voice mode, when the server has the assistant switched on
 - Several accounts on one server, with invite codes
-- Manual library rescan from Settings (admins)
+- The library updates itself when you add music, and admins can rescan from Settings
 - Settings > Appearance: accent colour source, pure black background, and whether the colour glides between songs
 - Settings > Streaming quality: one choice for mobile data (default Medium) and one for Wi-Fi (default Original)
 
@@ -50,7 +51,7 @@ cp .env.example .env        # set TEMPO_MUSIC_DIR to your music folder
 docker compose up -d --build
 ```
 
-The music folder is mounted read-only. The server listens on port `8081`, scans the folder in the background, and its API is available straight away. The settings in `.env` are `TEMPO_MUSIC_DIR`, `TEMPO_UID`, `TEMPO_GID` and the assistant settings, see [Configuration](#configuration).
+The music folder is mounted read-only. The server listens on port `8081`, scans the folder in the background, and its API is available straight away. New music you copy in later is picked up on its own, see [Automatic updates](docs/operations.md#automatic-updates). The settings in `.env` are `TEMPO_MUSIC_DIR`, `TEMPO_UID`, `TEMPO_GID` and the assistant settings, see [Configuration](#configuration).
 
 The image is about 130 MB and runs as a non-root user (UID 10001). If your music files are not world-readable, set `TEMPO_UID` and `TEMPO_GID` to the owner of the folder.
 
@@ -106,6 +107,7 @@ The server reads these environment variables and refuses to start, with a messag
 | `TEMPO_PORT` | `8081` | no | Port to listen on. |
 | `TEMPO_LOG_LEVEL` | `info` | no | `debug`, `info`, `warn` or `error`. The setup code is printed whatever this is. |
 | `TEMPO_LOG_FORMAT` | `text` | no | `text` or `json`. |
+| `TEMPO_SCAN_INTERVAL` | `6h` | no | How often the whole library is scanned on a schedule, as a duration of at least `1m` such as `30m` or `12h`. `0` or `off` turns the schedule off. The scan is incremental, so an unchanged library costs little. See [Automatic updates](docs/operations.md#automatic-updates). |
 | `TEMPO_ADMIN_USER` | (unset) | no | With `TEMPO_ADMIN_PASSWORD_FILE`, creates the first admin at startup instead of using the setup code. Set both or neither. |
 | `TEMPO_ADMIN_PASSWORD_FILE` | (unset) | yes, file only | Path of a file that holds that admin's password (at least 8 characters). It is read only while no admin exists, so you can delete it after the first start. There is no variable that holds the password itself. |
 | `TEMPO_TRUSTED_PROXIES` | (unset) | no | Comma-separated IP addresses or CIDR ranges of reverse proxies, for example `127.0.0.1` or `172.18.0.0/16`. Only a request that comes from one of these has its `X-Forwarded-For` header believed, so each real client gets its own sign-in limit. Leave unset when clients connect directly. See [HTTPS](#https). |
@@ -158,7 +160,7 @@ Every route except `GET /health`, `POST /setup`, `POST /login` and `POST /regist
 
 **Signing in.** The app has a sign-in screen. Other clients use `POST /login` with `{"username":"...","password":"...","device_name":"Pixel 8"}` (`device_name` is optional), which returns a `token`. Sessions last 30 days and are renewed while you use them. `POST /logout` ends the current one, and the app's Settings > Sign out does the same. A wrong password and an unknown username both give `401 invalid username or password`. An expired, revoked or unknown token gets `401` with the code `session_expired`, and the app then asks you to sign in again.
 
-**Adding people.** There are two ways, both done by an admin, and neither has a screen in the app yet, so use the API with your admin token (`TOKEN` below is the `token` from setup or login):
+**Adding people.** There are two ways, both done by an admin, and neither has a screen in the app, so use the API with your admin token (`TOKEN` below is the `token` from setup or login):
 
 ```bash
 # a single-use invite code, valid 7 days, shown once
@@ -270,7 +272,7 @@ docker run --rm -u 0 -v <data-volume>:/data --entrypoint chown <image> -R 10001:
 
 ## Assistant
 
-The assistant answers questions about your library and starts music ("play something by Daft Punk", "pause", "make me a playlist for a road trip"). It is a server feature with an HTTP API, and it is **off until you give it a provider and a key**. While it is off nothing is sent anywhere, and `GET /api/v1/assistant/status` reports `"enabled":false`.
+The assistant answers questions about your library and starts music ("play something by Daft Punk", "pause", "make me a playlist for a road trip"). The server runs it and the app has an Assistant tab for it. It is **off until you give it a provider and a key**, and the tab is hidden until the server says it is on. While it is off nothing is sent anywhere, and `GET /api/v1/assistant/status` reports `"enabled":false`.
 
 **Turn it on.** The first provider is Google's Gemini on its free tier. Get an API key from Google AI Studio, put it alone in a file, and set (in `.env` for Docker Compose, with the file mounted as in [Configuration](#configuration)):
 
@@ -310,7 +312,7 @@ The routes of the server, from its router. Routes are also reachable under `/api
 | POST | `/invites` | admin | Make a single-use invite code for a regular user, valid 7 days |
 | DELETE | `/invites/{id}` | admin | Cancel an invite |
 | POST | `/scan` | admin | Start an incremental scan, or report the one already running |
-| GET | `/scan` | admin | Status of the running scan, or the last one |
+| GET | `/scan` | admin | What the scans are doing: state, live progress counts, last run time and last error |
 | GET | `/tracks?limit=20&offset=0` | session | Paginated track list |
 | GET | `/tracks/shuffle?limit=100` | session | Random tracks |
 | GET | `/tracks/search?q=love&limit=30` | session | Search titles, artists, albums and genres, best matches first |
@@ -409,13 +411,14 @@ backend/
 
 frontend/lib/src/
 ├── api/                       # HTTP client, errors, server URL checks
+├── assistant/                 # assistant chat, voice and consent
 ├── audio/                     # playback engine, streaming quality by network
 ├── auth/                      # sign-in, session storage
 ├── data/                      # repositories and data providers
 ├── links/                     # tempo://connect links
 ├── models/                    # track, playlist, artist, album, waveform
 ├── theme/                     # design tokens, theme, accent, appearance settings
-├── views/                     # connect, sign-in, library, search, playlists, settings
+├── views/                     # connect, sign-in, library, search, playlists, assistant, settings
 ├── widgets/                   # players, equalizer, queue
 └── services/                  # audio handler and server address providers
 ```

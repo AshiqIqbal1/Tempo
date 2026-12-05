@@ -100,10 +100,14 @@ The cache is controlled by `TEMPO_TRANSCODE_CACHE_DIR`, `TEMPO_TRANSCODE_CACHE_M
 
 ## Library scans
 
-`GET /scan` (admin only) reports the scan that is running, or the last one: its state (`idle`, `running`, `completed`, `failed` or `canceled`), what started it, when, a short error if it failed (the details are in the server log), and counts of files seen, unchanged, added, updated, restored, missing and unreadable.
+`GET /scan` (admin only) reports what the scans are doing:
 
 ```json
-{"scan":{"state":"running","trigger":"api","started_at":"...","summary":{"seen":0,"unchanged":0,"added":0,"updated":0,"restored":0,"missing":0,"unreadable":0}}}
+{"scan":{"state":"completed","trigger":"api","started_at":"...","finished_at":"...","summary":{"seen":0,"unchanged":0,"added":0,"updated":0,"restored":0,"missing":0,"unreadable":0}},
+ "state":"idle","progress":{"seen":0,"unchanged":0,"added":0,"updated":0,"restored":0,"missing":0,"unreadable":0},
+ "last_run_at":"...","last_error":null}
 ```
 
-`POST /scan` starts an incremental scan, or reports the one already running: `{"status":"scan started"}` or `{"status":"already scanning"}`, with the same `scan` object. How scans behave is described in [Operations](operations.md#library-scans).
+`state` is `running` or `idle`. `progress` holds the counts of files seen, unchanged, added, updated, restored, missing and unreadable: live while a scan runs, the last scan's counts when idle. `last_run_at` is when the last scan finished and `last_error` is a short message if it failed (the details are in the server log); both are `null` when there is nothing to report, and a scan that ends well clears the error. The `scan` object is the running scan or the last one: its `state` is `idle`, `running`, `completed`, `failed` or `canceled`, `trigger` says what started it (`startup`, `api`, `watcher` or `schedule`), and `error` and `finished_at` appear when they apply.
+
+`POST /scan` starts an incremental scan, or reports the one already running: `{"status":"scan started"}` or `{"status":"already scanning"}`, with the same fields as `GET /scan`. How scans behave, including the watcher and the schedule, is described in [Operations](operations.md#library-scans).

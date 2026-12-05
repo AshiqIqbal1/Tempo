@@ -4,7 +4,7 @@ Details for running a Tempo server. The short versions are in the [README](../RE
 
 ## Library scans
 
-The server scans `MUSIC_DIR` when it starts, and whenever an admin asks, from the app's Settings screen or with `POST /scan`. Only one scan runs at a time; asking while one runs just reports it. `GET /scan` reports progress, see the [API reference](api.md#library-scans).
+The server scans `MUSIC_DIR` when it starts, when music appears in it (see [Automatic updates](#automatic-updates)), every six hours, and whenever an admin asks, from the app's Settings screen or with `POST /scan`. Only one scan runs at a time; asking while one runs just reports it. `GET /scan` reports progress, see the [API reference](api.md#library-scans).
 
 - **Incremental.** A scan remembers each file's size and modification time and reads only files that are new or changed, so a rescan of an unchanged library takes well under a second per few thousand files. Edited tags, durations and covers reach the library on the next scan and the track keeps its id.
 - **Deleted files.** A track whose file is gone is marked missing: it disappears from lists, search and playlists, but its playlist entries are kept. If a file comes back at the same path, the track returns with the same id. Moving or renaming a file is not recognised: the old path goes missing and the new path is a new track.
@@ -13,6 +13,15 @@ The server scans `MUSIC_DIR` when it starts, and whenever an admin asks, from th
 - **Stopping.** `SIGTERM` stops a running scan between two database writes. Whatever was stored is complete, and the next scan finishes the rest.
 
 Supported formats: mp3, flac, m4a, m4b, ogg, opus.
+
+### Automatic updates
+
+New music does not need a manual scan.
+
+- **Watcher.** The server watches `MUSIC_DIR` and every folder below it. When files are added, changed, removed or renamed, it waits until the folder has been quiet for 10 seconds (copying an album is one scan, not one per file, and a copy that never pauses is scanned after two minutes anyway), then scans only the folders that changed. The scan log line `scan started` lists them in `dirs`; a change in more than 200 folders at once scans everything instead. A new album is in the library about 10 seconds after the copy ends, plus the time to read its files. If a scan is already running, the changes wait for it and go in the next one. The watcher only reads, so a read-only mount works.
+- **Schedule.** Every 6 hours the server scans everything, which is cheap because unchanged files are skipped. This catches what the watcher cannot see. Set `TEMPO_SCAN_INTERVAL` to change it (for example `30m` or `12h`), or `off` to turn it off.
+- **When the watcher cannot start**, the server logs a warning that names the reason, and the schedule carries on. The reasons: the music folder is on a network filesystem (NFS or SMB), where the kernel does not report changes that another machine makes; the limit on watched folders was reached, which on Linux means raising `fs.inotify.max_user_watches` (one watch is needed per folder); too many open files or watchers (`fs.inotify.max_user_instances`); or the filesystem does not report changes at all. To check the mount type, run `stat -f -c %T /path/to/music` on the host. On `nfs` or `cifs`, rely on the schedule and lower `TEMPO_SCAN_INTERVAL` if six hours is too slow.
+- **Safety.** A scan of a few folders keeps the guards above: it fails and marks nothing missing if `MUSIC_DIR` is unreadable or empty while the library has tracks, or if it would leave the library with no audio file at all. A folder that was removed or renamed marks the tracks under it missing, like a full scan.
 
 ## Shutdown
 
