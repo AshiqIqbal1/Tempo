@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 )
 
@@ -54,26 +54,26 @@ func (a *Router) searchTracks(w http.ResponseWriter, r *http.Request) error {
 	return a.writeTracks(w, r, tracks)
 }
 
+// searchResults serves the released app's search: the best matches for ?q=,
+// at most limit of them, with no cursor.
 func (a *Router) searchResults(r *http.Request) ([]models.Track, error) {
 	q := r.URL.Query()
-	limit, err := limitParam(q, 30)
+	limit, err := limitParam(q, searchPageSize)
 	if err != nil {
 		return nil, err
 	}
-	text := q.Get("q")
-	if text == "" {
+	text, err := searchText(q, "q")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(text) == "" {
 		return nil, nil
 	}
-	// SQLite reads a NUL as the end of the LIKE pattern, and invalid UTF-8
-	// can never match a stored title.
-	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-		return nil, badRequest("The search text must be valid UTF-8 without NUL characters.")
-	}
-	tracks, err := a.store.SearchTracks(text, limit)
+	page, err := a.store.QueryTracks(db.Query{Text: text, Limit: limit})
 	if err != nil {
-		return nil, internalError(err)
+		return nil, pageError(err)
 	}
-	return tracks, nil
+	return page.Items, nil
 }
 
 func (a *Router) listArtists(w http.ResponseWriter, r *http.Request) error {

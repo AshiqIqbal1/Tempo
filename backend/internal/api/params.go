@@ -7,6 +7,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
 )
 
 const (
@@ -74,4 +77,67 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 		}
 	}
 	return badRequest("The request body must be a JSON object with the expected fields.")
+}
+
+// errBadSearchText is returned for text that cannot be searched: SQLite reads
+// a NUL as the end of a pattern, and invalid UTF-8 can never match a stored tag.
+var errBadSearchText = badRequest("The search text must be valid UTF-8 without NUL characters.")
+
+// searchText returns the named parameter, or errBadSearchText if it cannot be searched.
+func searchText(q url.Values, name string) (string, error) {
+	v := q.Get(name)
+	if !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
+		return "", errBadSearchText
+	}
+	return v, nil
+}
+
+// yearParam reads a whole number of years from 1 to 9999. An empty value is
+// the same as leaving the parameter out and gives 0.
+func yearParam(q url.Values, name string) (int, error) {
+	v := strings.TrimSpace(q.Get(name))
+	if name == "decade" {
+		v = strings.TrimSuffix(strings.TrimSuffix(v, "s"), "S") // 1990s
+	}
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > 9999 {
+		return 0, badRequest("The " + name + " parameter must be a whole year from 1 to 9999, such as 1994 or 1990s.")
+	}
+	return n, nil
+}
+
+// trackQuery reads what the track lists share: q (words to find in the title,
+// artist, album or genre), the artist, album and genre filters, year, decade,
+// limit and after. A missing limit is defaultLimit.
+func trackQuery(q url.Values, defaultLimit int) (db.Query, error) {
+	limit, err := limitParam(q, defaultLimit)
+	if err != nil {
+		return db.Query{}, err
+	}
+	query := db.Query{After: q.Get("after"), Limit: limit}
+	for name, dst := range map[string]*string{"q": &query.Text, "artist": &query.Artist, "album": &query.Album, "genre": &query.Genre} {
+		if *dst, err = searchText(q, name); err != nil {
+			return db.Query{}, err
+		}
+	}
+	if query.Year, err = yearParam(q, "year"); err != nil {
+		return db.Query{}, err
+	}
+	if query.Decade, err = yearParam(q, "decade"); err != nil {
+		return db.Query{}, err
+	}
+	return query, nil
+}
+
+// hasCriteria reports whether the query says anything about which tracks it wants.
+func hasCriteria(q db.Query) bool {
+	for _, s := range []string{q.Text, q.Artist, q.Album, q.Genre} {
+		if strings.TrimSpace(s) != "" {
+			return true
+		}
+	}
+	return q.Year != 0 || q.Decade != 0
 }

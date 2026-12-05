@@ -191,3 +191,45 @@ func TestStoreLibraryHistoryIsEmptyForAUserWhoPlayedNothing(t *testing.T) {
 		t.Errorf("History = %+v, %v; want an available, empty result", res, err)
 	}
 }
+
+// The tools search through the shared query layer, so a name typed without its
+// accents, or with a slip of the keys, still finds the track.
+func TestStoreLibrarySearchIgnoresAccentsAndTypos(t *testing.T) {
+	store, err := db.New(filepath.Join(t.TempDir(), "tempo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	for i, r := range []struct{ title, artist, album string }{
+		{"Halo", "Beyoncé", "I Am... Sasha Fierce"},
+		{"Karma Police", "Radiohead", "OK Computer"},
+		{"Paranoid Android", "Radiohead", "OK Computer"},
+	} {
+		if _, _, err := store.InsertTrack(db.NewTrack{Track: models.Track{
+			Title: r.title, Artist: r.artist, Album: r.album, Duration: 200,
+			Path: filepath.Join("/music", string(rune('a'+i)), r.title+".mp3"),
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib := assistant.NewStoreLibrary(store)
+	for _, tc := range []struct {
+		query     string
+		wantFirst string
+		wantTotal int
+	}{
+		{"beyonce", "Halo", 1},
+		{"radiohed karma", "Karma Police", 1},
+		{"paranoyd", "Paranoid Android", 1},
+		{"radiohead", "Karma Police", 2},
+	} {
+		res, err := lib.Search(context.Background(), assistant.SearchParams{Query: tc.query, Sort: "relevance", Limit: 10})
+		if err != nil || res.Total != tc.wantTotal || len(res.Tracks) == 0 || res.Tracks[0].Title != tc.wantFirst {
+			t.Errorf("Search(%q) = %+v, %v; want %d match, %q first", tc.query, res, err, tc.wantTotal, tc.wantFirst)
+		}
+	}
+	res, err := lib.Search(context.Background(), assistant.SearchParams{Query: "zzzzqqqq", Sort: "relevance", Limit: 10})
+	if err != nil || res.Total != 0 || len(res.Tracks) != 0 {
+		t.Errorf("Search(nothing) = %+v, %v; want no matches", res, err)
+	}
+}

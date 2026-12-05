@@ -2,14 +2,17 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 )
 
-// The queries in this file serve the assistant's library tools. They are the
-// first version of a shared library query and are meant to be replaced by it.
+// The queries in this file serve the assistant's library tools. A search with
+// words and the default order runs on the shared track query (see Query), so
+// it ignores accents and forgives typos. The other orders, and searches with
+// only filters, still use the queries here.
 
 // TrackFilter selects tracks. Every field that is set must match.
 type TrackFilter struct {
@@ -94,6 +97,16 @@ func (db *DB) FindTracks(f TrackFilter) ([]models.LibraryTrack, int, error) {
 	limit := f.Limit
 	if limit <= 0 {
 		limit = defaultFindLimit
+	}
+	if text := strings.TrimSpace(strings.Join(f.Words, " ")); text != "" && (f.Sort == "" || f.Sort == "relevance") {
+		tracks, total, err := db.rankedLibraryTracks(Query{
+			Text: text, Artist: f.Artist, Album: f.Album, Genre: f.Genre,
+			YearMin: f.YearMin, YearMax: f.YearMax, Limit: limit,
+		})
+		if errors.Is(err, ErrInvalidQuery) {
+			return nil, 0, nil // text that cannot be searched finds nothing
+		}
+		return tracks, total, err
 	}
 	where, args := f.where()
 	var total int

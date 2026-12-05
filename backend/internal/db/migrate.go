@@ -38,6 +38,7 @@ var migrations = []migration{
 	{6, "genre on tracks and the play_events table", migrateV6, nil},
 	{7, "each cover stored once, by content hash", migrateV7, reclaimArtSpace},
 	{8, "chat conversations, messages and model usage", migrateV8, nil},
+	{9, "full-text index of track title, artist, album and genre", migrateV9, nil},
 }
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
@@ -618,4 +619,67 @@ func databaseBytes(path string) (int64, error) {
 		size += wal.Size()
 	}
 	return size, nil
+}
+
+// migrateV9 adds the full-text index that search runs on: track_search, an
+// FTS5 table with one row per track that is not missing, keyed by the track id.
+//
+// It uses the trigram tokenizer, which indexes every run of three characters
+// of a column, so a search for any piece of a title, artist, album or genre of
+// three characters or more is a lookup. The tokenizer ignores case and, with
+// remove_diacritics, accents. The index is contentless: it stores no text,
+// only what it needs to find a row, and search reads the track columns from
+// the tracks table. The text it indexes goes through foldSQL first, for the
+// letters the tokenizer does not fold (see Fold).
+//
+// Triggers keep the index in step with the tracks table for every write, the
+// scanner's included, and for rows that other tools write. A new track is
+// indexed unless it is missing. A deleted track leaves the index. A track
+// whose title, artist, album or genre changes is indexed again, and one that a
+// scan marks missing leaves the index and returns to it when the scan restores
+// it. A migration that rebuilds the tracks table drops these triggers and has
+// to create them again.
+//
+// Existing tracks are indexed here, in the same transaction, so a database is
+// never searched before its index is complete.
+func migrateV9(ctx context.Context, tx *sql.Tx) error {
+	cols := []string{"title", "artist", "album", "genre"}
+	row := func(prefix string) (names, values string) {
+		var n, v []string
+		for _, c := range cols {
+			n = append(n, c)
+			v = append(v, foldSQL(prefix+c))
+		}
+		return strings.Join(n, ", "), strings.Join(v, ", ")
+	}
+	names, newValues := row("new.")
+	_, oldValues := row("")
+	return execAll(ctx, tx,
+		`CREATE VIRTUAL TABLE track_search USING fts5(
+			`+names+`,
+			content = '',
+			contentless_delete = 1,
+			tokenize = 'trigram remove_diacritics 1'
+		)`,
+		`INSERT INTO track_search (rowid, `+names+`)
+			SELECT id, `+oldValues+` FROM tracks WHERE missing_since IS NULL`,
+		`CREATE TRIGGER tracks_search_insert AFTER INSERT ON tracks
+		WHEN new.missing_since IS NULL
+		BEGIN
+			INSERT INTO track_search (rowid, `+names+`) VALUES (new.id, `+newValues+`);
+		END`,
+		`CREATE TRIGGER tracks_search_delete AFTER DELETE ON tracks
+		BEGIN
+			DELETE FROM track_search WHERE rowid = old.id;
+		END`,
+		`CREATE TRIGGER tracks_search_update AFTER UPDATE OF title, artist, album, genre, missing_since ON tracks
+		WHEN old.title IS NOT new.title OR old.artist IS NOT new.artist
+		  OR old.album IS NOT new.album OR old.genre IS NOT new.genre
+		  OR (old.missing_since IS NULL) IS NOT (new.missing_since IS NULL)
+		BEGIN
+			DELETE FROM track_search WHERE rowid = old.id;
+			INSERT INTO track_search (rowid, `+names+`)
+				SELECT new.id, `+newValues+` WHERE new.missing_since IS NULL;
+		END`,
+	)
 }

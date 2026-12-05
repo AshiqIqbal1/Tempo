@@ -274,22 +274,6 @@ func (db *DB) GetRandomTracks(limit int) ([]models.Track, error) {
 	`, limit)
 }
 
-func (db *DB) SearchTracks(query string, limit int) ([]models.Track, error) {
-	q := "%" + escapeLike(query) + "%"
-	prefix := escapeLike(query) + "%"
-	return db.queryTracks(`
-		SELECT `+trackColumns+`
-		FROM tracks
-		WHERE `+notMissing+` AND (title LIKE ? ESCAPE '\' OR artist LIKE ? ESCAPE '\' OR album LIKE ? ESCAPE '\')
-		ORDER BY
-			CASE WHEN title LIKE ? ESCAPE '\' THEN 0
-			     WHEN artist LIKE ? ESCAPE '\' THEN 1
-			     ELSE 2 END,
-			title
-		LIMIT ?
-	`, q, q, q, prefix, prefix, limit)
-}
-
 func (db *DB) GetTrack(id int64) (*models.Track, error) {
 	var track models.Track
 	err := db.read.QueryRow(`

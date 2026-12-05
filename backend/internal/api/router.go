@@ -28,12 +28,13 @@ import (
 // row. GetSession returns sql.ErrNoRows for a token that is unknown, expired
 // or belongs to a disabled user. RecordPlay returns sql.ErrNoRows when the
 // track does not exist.
-// The List methods are keyset-paginated: they return up to limit items after
-// the cursor, and db.ErrInvalidCursor for a cursor they did not make.
+// The List methods and QueryTracks are keyset-paginated: they return up to
+// limit items after the cursor, and db.ErrInvalidCursor for a cursor they did
+// not make. QueryTracks returns db.ErrInvalidQuery for text it cannot search.
 type Store interface {
 	GetTracks(limit, offset int) ([]models.Track, error)
 	GetRandomTracks(limit int) ([]models.Track, error)
-	SearchTracks(query string, limit int) ([]models.Track, error)
+	QueryTracks(q db.Query) (models.Page[models.Track], error)
 	GetTrack(id int64) (*models.Track, error)
 	TrackExists(id int64) (bool, error)
 	GetTrackArtwork(trackID int64, size models.ArtSize) (models.Artwork, error)
@@ -42,7 +43,6 @@ type Store interface {
 	GetAlbums() ([]models.AlbumGroup, error)
 	GetTracksByArtist(artist string) ([]models.Track, error)
 	GetTracksByAlbum(album, artist string) ([]models.Track, error)
-	ListTracks(after string, limit int) (models.Page[models.Track], error)
 	ListAlbums(after string, limit int) (models.Page[models.AlbumGroup], error)
 	ListArtists(search, after string, limit int) (models.Page[models.ArtistGroup], error)
 	ListArtistTracks(artist, after string, limit int) (models.Page[models.Track], error)
