@@ -121,7 +121,7 @@ class _AlbumDetailViewState extends ConsumerState<AlbumDetailView> {
                   boxShadow: TempoTokens.shadow.coverLarge,
                 ),
                 child: TempoCover(
-                  url: thumbnails.art(first.id).toString(),
+                  url: thumbnails.artFor(first).toString(),
                   accent: first.accent,
                   size: z.mosaicLarge,
                   radius: TempoTokens.radius.heroAll,

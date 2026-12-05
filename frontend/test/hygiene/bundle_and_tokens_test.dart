@@ -72,6 +72,55 @@ void main() {
       expect(deps.containsKey('google_fonts'), isFalse, reason: section);
     }
   });
+
+  // Each of these shipped in the APK without any code using it (a 258 KB
+  // icon font and a native recorder library), so they stay out.
+  test('unused packages are not dependencies', () {
+    final pubspec = _pubspec();
+    for (final section in ['dependencies', 'dev_dependencies']) {
+      final deps = pubspec[section] as YamlMap? ?? YamlMap();
+      for (final unused in [
+        'audio_waveforms',
+        'cupertino_icons',
+        'flutter_launcher_icons',
+      ]) {
+        expect(
+          deps.containsKey(unused),
+          isFalse,
+          reason: '$unused in $section',
+        );
+      }
+    }
+  });
+
+  test('every package imported from lib is declared', () {
+    final deps = (_pubspec()['dependencies'] as YamlMap).keys.toSet();
+    final import = RegExp(r'''import\s+['"]package:([a-z_0-9]+)/''');
+    final missing = <String>{};
+    for (final f in Directory('lib').listSync(recursive: true)) {
+      if (f is! File || !f.path.endsWith('.dart')) continue;
+      for (final m in import.allMatches(f.readAsStringSync())) {
+        final name = m.group(1)!;
+        if (name != 'tempo' && !deps.contains(name)) missing.add(name);
+      }
+    }
+    expect(missing, isEmpty);
+  });
+
+  test('every direct dependency is imported by lib', () {
+    final deps = (_pubspec()['dependencies'] as YamlMap).keys
+        .cast<String>()
+        .where((d) => d != 'flutter');
+    final source = [
+      for (final f in Directory('lib').listSync(recursive: true))
+        if (f is File && f.path.endsWith('.dart')) f.readAsStringSync(),
+    ].join('\n');
+    final unused = [
+      for (final d in deps)
+        if (!source.contains('package:$d/')) d,
+    ];
+    expect(unused, isEmpty);
+  });
 }
 
 YamlMap _pubspec() =>

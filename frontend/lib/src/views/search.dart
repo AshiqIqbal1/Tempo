@@ -180,7 +180,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                 return TrackRow(
                   title: track.title,
                   subtitle: '${track.artist} · ${track.album}',
-                  coverUrl: thumbnails.thumbnail(track.id).toString(),
+                  coverUrl: thumbnails.thumbnailFor(track).toString(),
                   coverAccent: track.accent,
                   playing: currentId == track.id.toString(),
                   onTap: () => handler.loadQueue(results, index),

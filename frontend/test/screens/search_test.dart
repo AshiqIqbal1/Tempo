@@ -121,6 +121,25 @@ void main() {
       expect(icon.color, _c.onInverseSurface);
     });
 
+    _serverTest('rows of one album share the cover url the server named', (
+      tester,
+      server,
+    ) async {
+      final hash = 'ab12cd34' * 8;
+      server.json([
+        for (final id in [1, 2, 3]) {...trackJson(id), 'art_hash': hash},
+        trackJson(4),
+      ]);
+      await _open(tester);
+      await _type(tester, 'night');
+
+      final rows = tester.widgetList<TrackRow>(find.byType(TrackRow)).toList();
+      final named = '$testServer/api/v1/art/$hash?size=thumb';
+      expect([for (final r in rows.take(3)) r.coverUrl], [named, named, named]);
+      // A track the server gave no hash keeps the per-track route.
+      expect(rows[3].coverUrl, '$testServer/tracks/4/art/thumbnail');
+    });
+
     _serverTest('songs are cover rows: 52 dp cover, title, artist and album', (
       tester,
       server,

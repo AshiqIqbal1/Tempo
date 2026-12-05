@@ -166,7 +166,7 @@ class _QueueSheetState extends ConsumerState<QueueSheet> {
                               title: current.title,
                               subtitle: current.artist,
                               coverUrl: thumbnails
-                                  .thumbnail(current.id)
+                                  .thumbnailFor(current)
                                   .toString(),
                               coverAccent: current.accent,
                               playing: true,
@@ -191,7 +191,7 @@ class _QueueSheetState extends ConsumerState<QueueSheet> {
                                     _QueueRow(
                                       track: next.track,
                                       thumbnailUrl: thumbnails
-                                          .thumbnail(next.track.id)
+                                          .thumbnailFor(next.track)
                                           .toString(),
                                       highlight: true,
                                       onTap: () {
@@ -203,7 +203,7 @@ class _QueueSheetState extends ConsumerState<QueueSheet> {
                                     _QueueRow(
                                       track: entry.track,
                                       thumbnailUrl: thumbnails
-                                          .thumbnail(entry.track.id)
+                                          .thumbnailFor(entry.track)
                                           .toString(),
                                       highlight:
                                           nextIsListed &&

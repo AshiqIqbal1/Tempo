@@ -60,6 +60,40 @@ void main() {
     test('does not need the server path', () {
       expect(TrackModel.tryParse({'id': 1, 'title': 'No path'}), isNotNull);
     });
+
+    group('art_hash', () {
+      final hash = 'ab12cd34' * 8;
+
+      test('is kept when it is a SHA-256 in lower-case hex', () {
+        expect(TrackModel.tryParse({'id': 1, 'art_hash': hash})!.artHash, hash);
+      });
+
+      test('is null for a track without a cover or from an older server', () {
+        expect(TrackModel.tryParse({'id': 1})!.artHash, isNull);
+        expect(TrackModel.tryParse({'id': 1, 'art_hash': ''})!.artHash, isNull);
+        expect(
+          TrackModel.tryParse({'id': 1, 'art_hash': null})!.artHash,
+          isNull,
+        );
+      });
+
+      test('is dropped when it could not be a path segment of a url', () {
+        for (final bad in [
+          'short',
+          hash.toUpperCase(),
+          '../$hash',
+          '$hash/x',
+          '${hash}0',
+          12345,
+        ]) {
+          expect(
+            TrackModel.tryParse({'id': 1, 'art_hash': bad})!.artHash,
+            isNull,
+            reason: '$bad',
+          );
+        }
+      });
+    });
   });
 
   group('PlaylistModel.tryParse', () {

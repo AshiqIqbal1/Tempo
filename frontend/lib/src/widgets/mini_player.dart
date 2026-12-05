@@ -66,9 +66,11 @@ class MiniPlayer extends ConsumerWidget {
                         child: Row(
                           children: [
                             TempoCover(
-                              url: thumbnails
-                                  .thumbnail(int.tryParse(item.id) ?? 0)
-                                  .toString(),
+                              url:
+                                  (item.extras?['thumbUrl'] as String?) ??
+                                  thumbnails
+                                      .thumbnail(int.tryParse(item.id) ?? 0)
+                                      .toString(),
                               accent: readAccentField(item.extras?['accent']),
                               size: z.miniCover,
                               radius: TempoTokens.radius.thumbAll,

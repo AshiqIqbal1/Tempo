@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tempo/src/models/track.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/widgets/cover_cache.dart';
 import 'package:tempo/src/widgets/full_player.dart';
 import 'package:tempo/src/widgets/queue_view.dart';
 import 'package:http/http.dart' as http;
@@ -203,7 +204,7 @@ void main() {
       await _open(tester);
       final image =
           tester.widget<Image>(find.byType(Image)).image as ResizeImage;
-      expect(image.width, (328 * 2).ceil());
+      expect(image.width, coverDecodeWidth(328, 2));
       expect(image.allowUpscaling, isFalse);
     });
 

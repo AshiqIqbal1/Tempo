@@ -688,7 +688,7 @@ class _UpNext extends ConsumerWidget {
               child: Row(
                 children: [
                   TempoCover(
-                    url: thumbnails.thumbnail(track.id).toString(),
+                    url: thumbnails.thumbnailFor(track).toString(),
                     accent: track.accent,
                     size: TempoTokens.size.upNextCover,
                   ),

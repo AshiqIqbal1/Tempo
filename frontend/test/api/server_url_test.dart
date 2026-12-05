@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tempo/src/api/media_urls.dart';
 import 'package:tempo/src/api/server_url.dart';
 import 'package:tempo/src/audio/stream_quality.dart';
+import 'package:tempo/src/models/track.dart';
 
 void main() {
   group('normalizeServerUrl', () {
@@ -94,6 +95,69 @@ void main() {
         urls.thumbnail(7).toString(),
         'http://192.168.1.10:8081/tracks/7/art/thumbnail',
       );
+    });
+
+    group('a track with an art hash', () {
+      final hash = 'ab12cd34' * 8;
+      final urls = MediaUrls(Uri.parse('http://192.168.1.10:8081'));
+      final named = TrackModel(
+        id: 7,
+        title: 't',
+        artist: 'a',
+        album: 'b',
+        duration: 1,
+        artHash: hash,
+      );
+      final unnamed = TrackModel(
+        id: 7,
+        title: 't',
+        artist: 'a',
+        album: 'b',
+        duration: 1,
+      );
+
+      test('gets cover and thumbnail URLs named by the hash', () {
+        expect(
+          urls.artFor(named).toString(),
+          'http://192.168.1.10:8081/api/v1/art/$hash?size=full',
+        );
+        expect(
+          urls.thumbnailFor(named).toString(),
+          'http://192.168.1.10:8081/api/v1/art/$hash?size=thumb',
+        );
+      });
+
+      test('two tracks of one album share one URL', () {
+        final other = TrackModel(
+          id: 8,
+          title: 'u',
+          artist: 'a',
+          album: 'b',
+          duration: 1,
+          artHash: hash,
+        );
+        expect(urls.thumbnailFor(other), urls.thumbnailFor(named));
+        expect(urls.artFor(other), urls.artFor(named));
+      });
+
+      test('falls back to the per-track routes without a hash', () {
+        expect(
+          urls.artFor(unnamed).toString(),
+          'http://192.168.1.10:8081/tracks/7/art',
+        );
+        expect(
+          urls.thumbnailFor(unnamed).toString(),
+          'http://192.168.1.10:8081/tracks/7/art/thumbnail',
+        );
+      });
+
+      test('keeps the server path prefix', () {
+        final under = MediaUrls(Uri.parse('https://example.com/tempo'));
+        expect(
+          under.thumbnailFor(named).toString(),
+          'https://example.com/tempo/api/v1/art/$hash?size=thumb',
+        );
+      });
     });
 
     test('builds the artist photo URL under /api/v1', () {

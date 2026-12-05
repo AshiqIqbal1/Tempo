@@ -1,5 +1,6 @@
 import 'package:tempo/src/api/server_url.dart';
 import 'package:tempo/src/audio/stream_quality.dart';
+import 'package:tempo/src/models/track.dart';
 
 /// Stream and artwork URLs for tracks on one server.
 ///
@@ -33,6 +34,24 @@ class MediaUrls {
 
   Uri thumbnail(int trackId) =>
       joinServerPath(baseUrl, '/tracks/$trackId/art/thumbnail');
+
+  /// The full cover of [track]. When the server named the cover with a hash
+  /// the url is the hash's, so every track of an album shares one url, and so
+  /// one entry in the image cache; otherwise it is the per-track route.
+  Uri artFor(TrackModel track) =>
+      _byHash(track.artHash, 'full') ?? art(track.id);
+
+  /// The thumbnail of [track]'s cover, by hash when there is one (see
+  /// [artFor]).
+  Uri thumbnailFor(TrackModel track) =>
+      _byHash(track.artHash, 'thumb') ?? thumbnail(track.id);
+
+  Uri? _byHash(String? hash, String size) => hash == null
+      ? null
+      : joinServerPath(
+          baseUrl,
+          '/api/v1/art/$hash',
+        ).replace(queryParameters: {'size': size});
 
   /// The photo of an artist, named by the hash the server sent in the artist
   /// list. The hash names the bytes, so the picture at a url never changes.

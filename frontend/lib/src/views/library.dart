@@ -702,7 +702,7 @@ class _PickTile extends StatelessWidget {
             child: Row(
               children: [
                 TempoCover(
-                  url: thumbnails.thumbnail(track.id).toString(),
+                  url: thumbnails.thumbnailFor(track).toString(),
                   accent: track.accent,
                   size: cover,
                   radius: BorderRadius.zero,

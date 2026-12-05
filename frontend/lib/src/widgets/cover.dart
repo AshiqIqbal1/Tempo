@@ -3,9 +3,11 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/widgets/accent_scope.dart';
+import 'package:tempo/src/widgets/cover_cache.dart';
 
-/// Turns a cover url into an image. The app uses the cached network image;
-/// tests and screenshots swap in local images through [CoverImages].
+/// Turns a cover url into an image. The app uses the cached network image,
+/// kept in the covers' own cache ([coverCacheManager]); tests and screenshots
+/// swap in local images through [CoverImages].
 typedef CoverImageResolver = ImageProvider Function(String url);
 
 /// Optional override of how covers are fetched. Without one in the tree,
@@ -23,6 +25,7 @@ class CoverImages extends InheritedWidget {
     return CachedNetworkImageProvider(
       url,
       headers: headers.isEmpty ? null : headers,
+      cacheManager: coverCacheManager,
     );
   }
 
@@ -51,10 +54,12 @@ class CoverHeaders extends InheritedWidget {
 
 /// A square album cover.
 ///
-/// The image is decoded at the size it is shown (displayed size times the
-/// device pixel ratio, never more than the source), not at full size, so a
-/// grid of covers does not hold a grid of full-resolution bitmaps. With no
-/// [size] it fills the space its parent gives it and decodes for that.
+/// The image is decoded at about the size it is shown, not at full size, so a
+/// grid of covers does not hold a grid of full-resolution bitmaps. The width
+/// is the displayed size times the device pixel ratio, taken up to the next
+/// step of [coverDecodeSteps] (see [coverDecodeWidth]) and never more than the
+/// source, so covers at similar sizes share one decode. With no [size] it
+/// fills the space its parent gives it and decodes for that.
 ///
 /// Until the image has decoded, a cover shows its own accent as a soft
 /// gradient tile (the fallback accent when the server sent none), then fades
@@ -109,7 +114,7 @@ class TempoCover extends StatelessWidget {
       content = Image(
         image: ResizeImage(
           CoverImages.resolve(context, u),
-          width: (side * dpr).ceil(),
+          width: coverDecodeWidth(side, dpr),
           allowUpscaling: false,
         ),
         fit: BoxFit.cover,

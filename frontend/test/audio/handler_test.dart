@@ -78,6 +78,31 @@ void main() {
     },
   );
 
+  test('a track with an art hash uses the hash URLs for its art', () {
+    final hash = 'ab12cd34' * 8;
+    final item = mediaItemFor(
+      TrackModel(
+        id: 5,
+        title: 'Jóga',
+        artist: 'Björk',
+        album: 'Homogénic',
+        duration: 1,
+        artHash: hash,
+      ),
+      MediaUrls(Uri.parse('http://tempo.test:8081')),
+    );
+    expect(
+      item.artUri.toString(),
+      'http://tempo.test:8081/api/v1/art/$hash?size=thumb',
+    );
+    expect(
+      item.extras?['artUrl'],
+      'http://tempo.test:8081/api/v1/art/$hash?size=full',
+    );
+    // The mini player draws its cover from the same thumbnail url.
+    expect(item.extras?['thumbUrl'], item.artUri.toString());
+  });
+
   group('with the native player', () {
     late FakeAudioPlatform platform;
     late TempoAudioHandler handler;
