@@ -18,8 +18,17 @@ import 'fake_voice.dart';
 import 'support.dart';
 
 class _Rig {
-  _Rig({MicStatus mic = MicStatus.granted, AssistantSettings? settings})
-    : micPort = FakeMic(mic) {
+  _Rig({
+    MicStatus mic = MicStatus.granted,
+    AssistantSettings? settings,
+    VoiceTimings timings = const VoiceTimings(
+      silence: Duration(milliseconds: 80),
+      afterMusic: Duration(milliseconds: 40),
+      // No window: a loss of the audio is another app's, as in a test that
+      // plays the focus by hand.
+      recognizerGrab: Duration.zero,
+    ),
+  }) : micPort = FakeMic(mic) {
     final storage = MemoryAssistantStorage();
     if (settings != null) storage.writeSettings(settings);
     client.autoFinish = true;
@@ -34,12 +43,7 @@ class _Rig {
         speechClientProvider.overrideWithValue(client),
         micPermissionProvider.overrideWithValue(micPort),
         voiceAudioProvider.overrideWithValue(audio),
-        voiceTimingsProvider.overrideWithValue(
-          const VoiceTimings(
-            silence: Duration(milliseconds: 80),
-            afterMusic: Duration(milliseconds: 40),
-          ),
-        ),
+        voiceTimingsProvider.overrideWithValue(timings),
       ],
     );
     container.listen(chatControllerProvider, (_, _) {});
@@ -653,6 +657,112 @@ void main() {
       await rig.settle();
       expect(rig.phase, OrbPhase.listening);
       expect(rig.audio.begins, 2);
+    });
+  });
+
+  // The phone's own recognizer asks for the audio focus when it starts to
+  // listen and keeps it until the listen ends. The audio session reports that
+  // as a loss, which is not another app. Measured on a Samsung A15 on Android
+  // 16: the recognizer service asked for the focus 40 to 125 ms after the
+  // listen began.
+  group('when the phone recognizer takes the audio itself', () {
+    _Rig phone() {
+      final r = _Rig(
+        timings: const VoiceTimings(
+          silence: Duration(seconds: 5),
+          afterMusic: Duration(milliseconds: 40),
+          recognizerGrab: Duration(milliseconds: 150),
+          focusReturn: Duration(milliseconds: 150),
+        ),
+      );
+      addTearDown(r.dispose);
+      return r;
+    }
+
+    test('opening voice mode keeps listening and shows no notice', () async {
+      final r = phone();
+      r.input.holdFocusWhileListening(r.audio);
+      await r.open();
+      await r.settle(2);
+
+      expect(r.phase, OrbPhase.listening);
+      expect(r.state.notice, isNull);
+      expect(r.input.cancels, 0, reason: 'the listen is not given up');
+      expect(r.input.listening, isTrue);
+    });
+
+    test(
+      'every turn goes through with it taking the audio each time',
+      () async {
+        final r = phone();
+        r.input.holdFocusWhileListening(r.audio);
+        r.backend.script = (_) => _reply('Sure. Here you go.');
+        await r.open();
+        r.input.say('play something');
+        await r.settle(2);
+
+        expect(r.backend.requests.single.message, 'play something');
+        expect(r.client.spoken, ['Sure.', 'Here you go.']);
+        expect(r.phase, OrbPhase.listening, reason: 'listens again');
+        expect(r.input.listens, 2);
+        expect(r.state.notice, isNull);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(r.phase, OrbPhase.listening, reason: 'nothing pauses it later');
+        expect(r.state.notice, isNull);
+      },
+    );
+
+    test('the same loss after that moment is another app', () async {
+      final r = phone();
+      r.input.holdFocusWhileListening(r.audio);
+      await r.open();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      r.audio.takeAudio();
+      await r.settle();
+
+      expect(r.phase, OrbPhase.paused);
+      expect(r.state.orb.reason, PauseReason.audioTaken);
+      expect(r.state.notice, 'Paused: another app is using the audio');
+    });
+
+    test('a loss that is not given back once the listen is over is '
+        'another app', () async {
+      final r = phone();
+      await r.open();
+      r.audio.takeAudio();
+      await r.settle();
+      expect(r.phase, OrbPhase.listening, reason: 'put down to the recognizer');
+
+      r.input.heardNothing();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+
+      expect(r.phase, OrbPhase.paused);
+      expect(r.state.orb.reason, PauseReason.audioTaken);
+      expect(r.state.notice, 'Paused: another app is using the audio');
+    });
+
+    test('a loss that is given back once the listen is over is not', () async {
+      final r = phone();
+      await r.open();
+      r.audio.takeAudio();
+      await r.settle();
+      r.input.heardNothing();
+      r.audio.giveAudioBack();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+
+      expect(r.state.orb.reason, isNot(PauseReason.audioTaken));
+      expect(r.state.notice, isNull);
+    });
+
+    test('another app that takes the audio for good pauses at once', () async {
+      final r = phone();
+      await r.open();
+      r.audio.takeAudioForGood();
+      await r.settle();
+
+      expect(r.phase, OrbPhase.paused);
+      expect(r.state.orb.reason, PauseReason.audioTaken);
+      expect(r.state.notice, 'Paused: another app is using the audio');
     });
   });
 

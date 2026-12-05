@@ -68,12 +68,27 @@ abstract class MicPermission {
   Future<void> openSettings();
 }
 
+/// What the audio session says about the focus voice mode holds.
+enum AudioFocusChange {
+  /// Someone took the focus and did not say they will give it back, such as
+  /// another app that started playing.
+  lostForGood,
+
+  /// Someone took the focus for a while and will give it back: a call, a
+  /// prompt, or the phone's own recognizer while it listens.
+  lostForNow,
+
+  /// The focus is back.
+  regained,
+}
+
 /// The audio session of voice mode: transient focus while it listens and
-/// speaks, and word when another app takes the audio.
+/// speaks, and word when the focus is taken or comes back. The session cannot
+/// say who took it; the voice controller works that out.
 abstract class VoiceAudio {
   Future<void> begin();
   Future<void> end();
 
-  /// Fires when another app takes the audio (a call, a Bluetooth drop).
-  Stream<void> get lost;
+  /// The focus voice mode holds, taken and given back.
+  Stream<AudioFocusChange> get focus;
 }

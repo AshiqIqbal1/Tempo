@@ -35,6 +35,8 @@ class VoiceTimings {
   const VoiceTimings({
     this.silence = const Duration(seconds: 8),
     this.afterMusic = const Duration(milliseconds: 1500),
+    this.recognizerGrab = const Duration(milliseconds: 1500),
+    this.focusReturn = const Duration(milliseconds: 1500),
   });
 
   /// How long the orb listens to nobody before it goes still.
@@ -43,6 +45,15 @@ class VoiceTimings {
   /// How long voice mode stays after it said it started music, before it
   /// closes.
   final Duration afterMusic;
+
+  /// How long after a listen starts a loss of the audio is taken to be the
+  /// phone's recognizer asking for it. The recognizer asked 40 to 125 ms after
+  /// the listen started on the phone this was measured on.
+  final Duration recognizerGrab;
+
+  /// How long the audio may take to come back after the recognizer is done
+  /// before it is taken that another app has it.
+  final Duration focusReturn;
 }
 
 final voiceTimingsProvider = Provider<VoiceTimings>(
@@ -128,7 +139,8 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   late SpeechClient _speech;
   Timer? _silence;
   Timer? _closing;
-  StreamSubscription<void>? _lostSub;
+  Timer? _focusReturn;
+  StreamSubscription<AudioFocusChange>? _focusSub;
   int _listenId = 0;
   int _turnId = 0;
   bool _started = false;
@@ -137,6 +149,15 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   bool _musicWasPlaying = false;
   bool _assistantStartedPlayback = false;
   bool _disposed = false;
+
+  // The audio focus voice mode holds, as the audio session reported it. The
+  // phone's recognizer takes the focus for itself while it listens, which the
+  // session reports as a loss. [_grabUntil] ends the moment after a listen
+  // starts in which a loss is put down to the recognizer, and [_grabbed] says
+  // one was.
+  bool _focusHeld = true;
+  bool _grabbed = false;
+  DateTime? _grabUntil;
 
   // Taken once, in build: leaving runs while the provider is being disposed,
   // and a provider cannot be read after that.
@@ -153,7 +174,11 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     // from the last run may be left over.
     _silence?.cancel();
     _closing?.cancel();
-    _lostSub = null;
+    _focusReturn?.cancel();
+    _focusSub = null;
+    _focusHeld = true;
+    _grabbed = false;
+    _grabUntil = null;
     _listenId = 0;
     _turnId = 0;
     _started = false;
@@ -244,7 +269,9 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     }
     _audioOpen = true;
     await _audio.begin();
-    _lostSub ??= _audio.lost.listen((_) => unawaited(_audioLost()));
+    _focusHeld = true;
+    _grabbed = false;
+    _focusSub ??= _audio.focus.listen(_onFocus);
     if (_left) return;
     final ready = await _input.initialize();
     if (_left) return;
@@ -267,11 +294,12 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   void _listen() {
     if (_left || _disposed) return;
     final id = ++_listenId;
+    _grabUntil = DateTime.now().add(_timings.recognizerGrab);
     _silence?.cancel();
     _set(state.copyWith(heard: '', level: 0, clearPending: true));
     _silence = Timer(_timings.silence, () {
       if (id != _listenId) return;
-      _listenId++;
+      _endListen();
       unawaited(_input.cancel());
       _orb(OrbEvent.silenceTimeout);
       _set(state.copyWith(notice: 'Tap the orb to talk'));
@@ -295,7 +323,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     _silence?.cancel();
     _set(state.copyWith(heard: heard.text, clearNotice: true));
     if (!heard.isFinal) return;
-    _listenId++;
+    _endListen();
     final text = heard.text.trim();
     if (text.isEmpty) {
       _nothingUnderstood();
@@ -308,7 +336,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   }
 
   void _onEnd(SpeechEnd end) {
-    _listenId++;
+    _endListen();
     _silence?.cancel();
     _nothingUnderstood();
   }
@@ -326,7 +354,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
 
   Future<void> _submit(String text) async {
     _silence?.cancel();
-    _listenId++;
+    _endListen();
     unawaited(_input.cancel());
     final turn = ++_turnId;
     _orb(OrbEvent.transcriptSent);
@@ -400,6 +428,8 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
             await retryMic();
           case PauseReason.audioTaken:
             await _audio.begin();
+            _focusHeld = true;
+            _grabbed = false;
             _wake();
           default:
             _wake();
@@ -453,10 +483,48 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
 
   // ---- interruptions and leaving ----
 
+  void _onFocus(AudioFocusChange change) {
+    if (_left || _disposed) return;
+    switch (change) {
+      case AudioFocusChange.regained:
+        _focusHeld = true;
+        _grabbed = false;
+        _focusReturn?.cancel();
+      case AudioFocusChange.lostForGood:
+        unawaited(_audioLost());
+      case AudioFocusChange.lostForNow:
+        _focusHeld = false;
+        final until = _grabUntil;
+        if (until != null && DateTime.now().isBefore(until)) {
+          // The recognizer asked for the audio as it started to listen. It
+          // is part of this app, so it is not another app, and the listen
+          // goes on.
+          _grabbed = true;
+          return;
+        }
+        unawaited(_audioLost());
+    }
+  }
+
+  /// A listen is over, whether the person finished, the recognizer gave up or
+  /// the app cancelled it. The recognizer gives the audio back when it is
+  /// done, so a loss that was put down to it must end soon after. If it does
+  /// not, something else has the audio.
+  void _endListen() {
+    _listenId++;
+    if (!_grabbed || _focusHeld) return;
+    _focusReturn?.cancel();
+    _focusReturn = Timer(_timings.focusReturn, () {
+      if (!_focusHeld) unawaited(_audioLost());
+    });
+  }
+
   Future<void> _audioLost() async {
     if (_left) return;
+    _focusReturn?.cancel();
+    _grabbed = false;
     _turnId++;
-    _listenId++;
+    _endListen();
     _silence?.cancel();
     await _queue.stop();
     _chat.cancel();
@@ -475,9 +543,10 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     _listenId++;
     _silence?.cancel();
     _closing?.cancel();
+    _focusReturn?.cancel();
     // Not awaited: the answer to a cancel carries nothing the next steps need.
-    unawaited(_lostSub?.cancel());
-    _lostSub = null;
+    unawaited(_focusSub?.cancel());
+    _focusSub = null;
     await _queue.stop();
     _chat.cancel();
     await _input.cancel();

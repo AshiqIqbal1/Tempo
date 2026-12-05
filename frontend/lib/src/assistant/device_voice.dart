@@ -236,16 +236,25 @@ class PermissionHandlerMic implements MicPermission {
   }
 }
 
+/// What the audio session's [event] means for voice mode.
+AudioFocusChange focusChangeFor(AudioInterruptionEvent event) {
+  if (!event.begin) return AudioFocusChange.regained;
+  return event.type == AudioInterruptionType.unknown
+      ? AudioFocusChange.lostForGood
+      : AudioFocusChange.lostForNow;
+}
+
 /// [VoiceAudio] over the audio session. It asks for transient focus while
 /// voice mode is open, marks the audio as assistant audio, and reports when
-/// another app takes the focus. The reply is spoken by the phone's own voice
-/// engine, whose audio attributes `flutter_tts` does not let the app set.
+/// the focus is taken and when it comes back. The reply is spoken by the
+/// phone's own voice engine, whose audio attributes `flutter_tts` does not let
+/// the app set.
 class AudioSessionVoiceAudio implements VoiceAudio {
-  final _lost = StreamController<void>.broadcast();
+  final _focus = StreamController<AudioFocusChange>.broadcast();
   StreamSubscription<AudioInterruptionEvent>? _sub;
 
   @override
-  Stream<void> get lost => _lost.stream;
+  Stream<AudioFocusChange> get focus => _focus.stream;
 
   @override
   Future<void> begin() async {
@@ -261,9 +270,9 @@ class AudioSessionVoiceAudio implements VoiceAudio {
         ),
       );
       await _sub?.cancel();
-      _sub = session.interruptionEventStream.listen((event) {
-        if (event.begin) _lost.add(null);
-      });
+      _sub = session.interruptionEventStream.listen(
+        (event) => _focus.add(focusChangeFor(event)),
+      );
       await session.setActive(true);
     } on Object {
       // No audio session on this platform: voice mode still works.
