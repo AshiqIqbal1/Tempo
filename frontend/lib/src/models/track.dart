@@ -37,6 +37,15 @@ class TrackModel {
     );
   }
 
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'title': title,
+    'artist': artist,
+    'album': album,
+    'duration': duration,
+    'accent': ?accent,
+  };
+
   Duration get durationValue =>
       Duration(milliseconds: (duration * 1000).toInt());
 }

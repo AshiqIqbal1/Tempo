@@ -7,6 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/assistant/storage.dart';
 import 'package:tempo/src/audio/handler.dart';
+import 'package:tempo/src/audio/queue_providers.dart';
+import 'package:tempo/src/audio/queue_keeper.dart';
+import 'package:tempo/src/audio/queue_store.dart';
 import 'package:tempo/src/audio/stream_quality.dart';
 import 'package:tempo/src/audio/stream_quality_providers.dart';
 import 'package:tempo/src/auth/auth.dart';
@@ -62,6 +65,7 @@ Future<void> main() async {
         audioHandlerProvider.overrideWithValue(_audioHandler),
         sharedPreferencesProvider.overrideWithValue(prefs),
         sessionStoreProvider.overrideWithValue(sessionStore),
+        queueStoreProvider.overrideWithValue(PrefsQueueStore(prefs)),
         initialSessionProvider.overrideWithValue(session),
         deepLinkSourceProvider.overrideWithValue(links),
         appearanceStorageProvider.overrideWithValue(
@@ -197,7 +201,11 @@ class _ServerGateState extends ConsumerState<ServerGate> {
       ref
           .read(audioHandlerProvider)
           .setSession(state is SignedIn ? state.session.token : null);
-      if (previous is SignedIn && state is SignedOut) _showSignIn();
+      if (previous is SignedIn && state is SignedOut) {
+        // The next person to sign in must not find this one's queue.
+        unawaited(ref.read(queueStoreProvider)?.clear() ?? Future.value());
+        _showSignIn();
+      }
     }, fireImmediately: true);
   }
 
@@ -243,13 +251,17 @@ class HomeScreen extends ConsumerStatefulWidget {
 /// with the server.
 enum _Tab { library, search, assistant, playlists, settings }
 
-class _HomeScreenState extends ConsumerState<HomeScreen> {
+class _HomeScreenState extends ConsumerState<HomeScreen>
+    with WidgetsBindingObserver {
   _Tab _selected = _Tab.library;
   StreamSubscription<String>? _errorSub;
+  QueueKeeper? _keeper;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _keepQueue();
     _errorSub = ref.read(audioHandlerProvider).playbackErrors.listen((message) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -258,8 +270,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     });
   }
 
+  /// Brings back the queue the last launch left, paused, and saves it from
+  /// here on. It belongs to this server and user, as this screen does.
+  void _keepQueue() {
+    final store = ref.read(queueStoreProvider);
+    final server = ref.read(serverUrlProvider);
+    final auth = ref.read(authProvider);
+    if (store == null || server == null || auth is! SignedIn) return;
+    _keeper = QueueKeeper(
+      handler: ref.read(audioHandlerProvider),
+      store: store,
+      scope: '$server|${auth.session.username}',
+    )..start();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _keeper?.flush();
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _keeper?.stop();
     _errorSub?.cancel();
     super.dispose();
   }
