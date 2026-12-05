@@ -195,6 +195,8 @@ The first provider is Google's Gemini on its free tier, with `gemini-3.5-flash-l
 | `done` | `{"conversation_id":1,"turns":1,"usage":{...}}`, the last event of a reply that worked |
 | `error` | `{"code":"...","message":"...","retryable":false,"retry_after_seconds":0,"reset_at":"..."}`, the last event of a reply that failed |
 
+**In the app.** When the status says the assistant is on, the app shows an Assistant tab; when it says off, or the server has no assistant, the tab is hidden. The first time, the app shows the consent text from `GET /api/v1/assistant/consent` and keeps the answer for that account on that phone until the server changes the text. The chat shows the reply as plain text with cards that play on a tap, and a playlist is saved only when the person taps Save. Pause, Next, Previous and Shuffle, said or typed as those exact words, run on the phone without the server. The microphone button and voice mode listen with the phone's own speech recognizer and speak with the phone's own voices (chosen under Settings, Assistant, Voice). Depending on the phone, the recognizer may use its maker's online service; the Tempo server never receives audio. The app asks for the microphone only when one of the two is used.
+
 ### Frontend
 
 Build and install. A release build needs `frontend/android/key.properties` first (see [Release builds](#release-builds) below), or `TEMPO_ALLOW_DEBUG_SIGNING=true` for a local throwaway build:
