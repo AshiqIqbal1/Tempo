@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AshiqIqbal1/Tempo/backend/internal/assistant"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
@@ -109,6 +110,9 @@ type Options struct {
 	// Waveforms serves GET /api/v1/tracks/{id}/waveform. It may be nil, in
 	// which case every track reports its waveform as unavailable.
 	Waveforms *waveform.Analyzer
+	// Assistant serves the /api/v1/assistant routes. It may be nil, in which case
+	// the assistant is reported off and chat is refused. The caller closes it.
+	Assistant *assistant.Service
 	// SetupCode is the one-time code that creates the first admin through
 	// POST /setup. Leave it empty when an admin exists or setup is closed.
 	SetupCode string
@@ -134,6 +138,7 @@ type Router struct {
 
 	transcoder *transcode.Manager
 	waveforms  *waveform.Analyzer
+	assistant  *assistant.Service
 
 	hasher      PasswordHasher
 	now         func() time.Time
@@ -164,6 +169,7 @@ func NewRouter(opts Options) *Router {
 
 		transcoder: opts.Transcoder,
 		waveforms:  opts.Waveforms,
+		assistant:  opts.Assistant,
 
 		hasher:         opts.Hasher,
 		now:            opts.Now,
@@ -225,6 +231,11 @@ func NewRouter(opts Options) *Router {
 	a.handleV1("GET /tracks/{id}/waveform", a.trackWaveform)
 	a.handleV1("POST /history/plays", a.recordPlay)
 	a.handleV1("GET /art/{hash}", a.artByHash)
+
+	// New in /api/v1 only: the assistant. Chat is a stream of server-sent events.
+	a.handleV1("GET /assistant/status", a.assistantStatus)
+	a.handleV1("GET /assistant/consent", a.assistantConsent)
+	a.handleV1("POST /assistant/chat", a.assistantChat)
 
 	// Routes that are the same in both trees.
 	a.publicBoth("GET /health", a.health)
