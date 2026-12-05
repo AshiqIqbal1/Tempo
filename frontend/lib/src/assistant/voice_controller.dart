@@ -1,0 +1,493 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tempo/src/assistant/chat_controller.dart';
+import 'package:tempo/src/assistant/chat_state.dart';
+import 'package:tempo/src/assistant/device_voice.dart';
+import 'package:tempo/src/assistant/orb_machine.dart';
+import 'package:tempo/src/assistant/playback.dart';
+import 'package:tempo/src/assistant/providers.dart';
+import 'package:tempo/src/assistant/sentence_splitter.dart';
+import 'package:tempo/src/assistant/speech.dart';
+import 'package:tempo/src/assistant/voice_ports.dart';
+
+final speechInputProvider = Provider<SpeechInput>((ref) => SpeechToTextInput());
+
+final speechClientProvider = Provider<SpeechClient>(
+  (ref) => DeviceSpeechClient(),
+);
+
+/// The voices the phone offers, best first, for the Voice setting.
+final deviceVoicesProvider = FutureProvider.autoDispose<List<SpeechVoice>>(
+  (ref) => ref.read(speechClientProvider).voices(),
+);
+
+final micPermissionProvider = Provider<MicPermission>(
+  (ref) => const PermissionHandlerMic(),
+);
+
+final voiceAudioProvider = Provider<VoiceAudio>(
+  (ref) => AudioSessionVoiceAudio(),
+);
+
+/// The waits of voice mode.
+class VoiceTimings {
+  const VoiceTimings({
+    this.silence = const Duration(seconds: 8),
+    this.afterMusic = const Duration(milliseconds: 1500),
+  });
+
+  /// How long the orb listens to nobody before it goes still.
+  final Duration silence;
+
+  /// How long voice mode stays after it said it started music, before it
+  /// closes.
+  final Duration afterMusic;
+}
+
+final voiceTimingsProvider = Provider<VoiceTimings>(
+  (ref) => const VoiceTimings(),
+);
+
+/// Whether the microphone prompt has been shown and refused during this run
+/// of the app. It is not asked again until the app restarts: the person's
+/// "no" is not a question to repeat each time voice mode opens.
+final micPromptRefusedProvider = StateProvider<bool>((ref) => false);
+
+class VoiceState {
+  const VoiceState({
+    this.orb = OrbState.initial,
+    this.heard = '',
+    this.reply = '',
+    this.pending,
+    this.notice,
+    this.level = 0,
+    this.closing = false,
+    this.canOpenSettings = false,
+  });
+
+  final OrbState orb;
+
+  /// What the person said, live while they speak.
+  final String heard;
+
+  /// What the assistant said, or why it could not.
+  final String reply;
+
+  /// A heard sentence waiting to be confirmed or fixed.
+  final String? pending;
+
+  /// A line under the orb: "Music paused while listening".
+  final String? notice;
+
+  /// The microphone level, 0 to 1.
+  final double level;
+
+  /// The assistant started music and voice mode is about to close.
+  final bool closing;
+
+  /// The microphone is off and the phone's settings can turn it on.
+  final bool canOpenSettings;
+
+  VoiceState copyWith({
+    OrbState? orb,
+    String? heard,
+    String? reply,
+    String? pending,
+    bool clearPending = false,
+    String? notice,
+    bool clearNotice = false,
+    double? level,
+    bool? closing,
+    bool? canOpenSettings,
+  }) => VoiceState(
+    orb: orb ?? this.orb,
+    heard: heard ?? this.heard,
+    reply: reply ?? this.reply,
+    pending: clearPending ? null : pending ?? this.pending,
+    notice: clearNotice ? null : notice ?? this.notice,
+    level: level ?? this.level,
+    closing: closing ?? this.closing,
+    canOpenSettings: canOpenSettings ?? this.canOpenSettings,
+  );
+}
+
+final voiceControllerProvider =
+    NotifierProvider.autoDispose<VoiceController, VoiceState>(
+      VoiceController.new,
+    );
+
+/// Voice mode: listens, sends what was heard, speaks the reply, and listens
+/// again, hands free.
+///
+/// The orb's state comes from [reduceOrb]. Everything that takes time is
+/// guarded by a counter, so a result, a sentence or a reply that arrives after
+/// the person talked over it, after silence, or after leaving is dropped.
+class VoiceController extends AutoDisposeNotifier<VoiceState> {
+  late SpeechQueue _queue;
+  late SpeechClient _speech;
+  Timer? _silence;
+  Timer? _closing;
+  StreamSubscription<void>? _lostSub;
+  int _listenId = 0;
+  int _turnId = 0;
+  bool _started = false;
+  bool _audioOpen = false;
+  bool _left = false;
+  bool _musicWasPlaying = false;
+  bool _assistantStartedPlayback = false;
+  bool _disposed = false;
+
+  // Taken once, in build: leaving runs while the provider is being disposed,
+  // and a provider cannot be read after that.
+  late SpeechInput _input;
+  late VoiceAudio _audio;
+  late ChatController _chat;
+  late VoiceTimings _timings;
+  late MicPermission _mic;
+  late PlaybackPort _player;
+
+  @override
+  VoiceState build() {
+    // An invalidated provider builds again on this same object, so nothing
+    // from the last run may be left over.
+    _silence?.cancel();
+    _closing?.cancel();
+    _lostSub = null;
+    _listenId = 0;
+    _turnId = 0;
+    _started = false;
+    _audioOpen = false;
+    _left = false;
+    _musicWasPlaying = false;
+    _assistantStartedPlayback = false;
+    _disposed = false;
+    _input = ref.read(speechInputProvider);
+    _audio = ref.read(voiceAudioProvider);
+    _chat = ref.read(chatControllerProvider.notifier);
+    _timings = ref.read(voiceTimingsProvider);
+    _mic = ref.read(micPermissionProvider);
+    _player = ref.read(playbackPortProvider);
+    _speech = ref.read(speechClientProvider);
+    _queue = SpeechQueue(
+      _speech,
+      onStarted: () => _orb(OrbEvent.speechStarted),
+    );
+    ref.onDispose(() {
+      _disposed = true;
+      unawaited(leave());
+    });
+    return const VoiceState();
+  }
+
+  void _set(VoiceState next) {
+    if (!_disposed) state = next;
+  }
+
+  void _orb(OrbEvent event) {
+    if (_disposed) return;
+    final next = reduceOrb(state.orb, event);
+    if (next != state.orb) state = state.copyWith(orb: next);
+  }
+
+  // ---- opening ----
+
+  /// Opens voice mode: checks the microphone, pauses the music, and starts
+  /// listening.
+  Future<void> start() async {
+    if (_started || _left) return;
+    _started = true;
+    await _applyVoice();
+    var status = await _mic.status();
+    if (status == MicStatus.denied && !ref.read(micPromptRefusedProvider)) {
+      status = await _mic.request();
+      if (_disposed) return;
+      if (status != MicStatus.granted) {
+        ref.read(micPromptRefusedProvider.notifier).state = true;
+      }
+    }
+    if (_left) return;
+    if (status != MicStatus.granted) {
+      _micOff('Microphone is off');
+      return;
+    }
+    await _begin();
+  }
+
+  /// Gives the speech engine the voice chosen in Settings, or the phone's own.
+  Future<void> _applyVoice() async {
+    final settings = ref.read(assistantSettingsProvider);
+    final name = settings.voiceName;
+    final locale = settings.voiceLocale;
+    try {
+      await _speech.useVoice(
+        name == null || locale == null
+            ? null
+            : SpeechVoice(name: name, locale: locale),
+      );
+    } on Object {
+      // The phone keeps the voice it had.
+    }
+  }
+
+  void _micOff(String notice) {
+    _orb(OrbEvent.micDenied);
+    _set(state.copyWith(notice: notice, canOpenSettings: true));
+  }
+
+  Future<void> _begin() async {
+    if (!_musicWasPlaying && _player.snapshot().playing) {
+      _musicWasPlaying = true;
+      // A recognizer cannot tell a song from the person, so the music stops.
+      await _player.pause();
+      _set(state.copyWith(notice: 'Music paused while listening'));
+    }
+    _audioOpen = true;
+    await _audio.begin();
+    _lostSub ??= _audio.lost.listen((_) => unawaited(_audioLost()));
+    if (_left) return;
+    final ready = await _input.initialize();
+    if (_left) return;
+    if (!ready) {
+      _orb(OrbEvent.micDenied);
+      _set(
+        state.copyWith(
+          notice: "The phone's speech recognition isn't available",
+        ),
+      );
+      return;
+    }
+    _set(state.copyWith(canOpenSettings: false));
+    _orb(OrbEvent.opened);
+    _listen();
+  }
+
+  // ---- listening ----
+
+  void _listen() {
+    if (_left || _disposed) return;
+    final id = ++_listenId;
+    _silence?.cancel();
+    _set(state.copyWith(heard: '', level: 0, clearPending: true));
+    _silence = Timer(_timings.silence, () {
+      if (id != _listenId) return;
+      _listenId++;
+      unawaited(_input.cancel());
+      _orb(OrbEvent.silenceTimeout);
+      _set(state.copyWith(notice: 'Tap the orb to talk'));
+    });
+    unawaited(
+      _input.listen(
+        onHeard: (heard) {
+          if (id == _listenId) _onHeard(id, heard);
+        },
+        onEnd: (end) {
+          if (id == _listenId) _onEnd(end);
+        },
+        onLevel: (level) {
+          if (id == _listenId) _set(state.copyWith(level: level));
+        },
+      ),
+    );
+  }
+
+  void _onHeard(int id, SpeechHeard heard) {
+    _silence?.cancel();
+    _set(state.copyWith(heard: heard.text, clearNotice: true));
+    if (!heard.isFinal) return;
+    _listenId++;
+    final text = heard.text.trim();
+    if (text.isEmpty) {
+      _nothingUnderstood();
+    } else if (isUnsure(heard.confidence)) {
+      _orb(OrbEvent.needsConfirm);
+      _set(state.copyWith(pending: text));
+    } else {
+      unawaited(_submit(text));
+    }
+  }
+
+  void _onEnd(SpeechEnd end) {
+    _listenId++;
+    _silence?.cancel();
+    _nothingUnderstood();
+  }
+
+  void _nothingUnderstood() {
+    _orb(OrbEvent.nothingUnderstood);
+    if (state.orb.phase == OrbPhase.listening) {
+      _listen();
+    } else {
+      _set(state.copyWith(notice: 'Tap the orb to talk'));
+    }
+  }
+
+  // ---- a turn ----
+
+  Future<void> _submit(String text) async {
+    _silence?.cancel();
+    _listenId++;
+    unawaited(_input.cancel());
+    final turn = ++_turnId;
+    _orb(OrbEvent.transcriptSent);
+    _set(
+      state.copyWith(
+        heard: text,
+        reply: '',
+        clearPending: true,
+        clearNotice: true,
+      ),
+    );
+    final speak = ref.read(assistantSettingsProvider).spokenReplies;
+    final splitter = SentenceSplitter();
+    void say(List<String> sentences) {
+      if (!speak || turn != _turnId) return;
+      sentences.forEach(_queue.add);
+    }
+
+    final result = await _chat.send(
+      text,
+      voice: true,
+      onDelta: (delta) {
+        if (turn != _turnId) return;
+        _set(state.copyWith(reply: state.reply + delta));
+        say(splitter.add(delta));
+      },
+      onBoundary: () => say(splitter.flush()),
+    );
+    if (turn != _turnId) return;
+    say(splitter.flush());
+    await _queue.drained;
+    if (turn != _turnId) return;
+
+    if (result.end == TurnEnd.failed) {
+      _set(
+        state.copyWith(reply: result.error?.message ?? 'Something went wrong'),
+      );
+      _orb(OrbEvent.failed);
+      return;
+    }
+    if (result.startedPlayback) {
+      _assistantStartedPlayback = true;
+      // Say so, then leave the music to play. The microphone stays shut: it
+      // would hear the song.
+      _orb(OrbEvent.replyFinished);
+      _orb(OrbEvent.silenceTimeout);
+      _closing = Timer(_timings.afterMusic, () {
+        if (turn == _turnId) _set(state.copyWith(closing: true));
+      });
+      return;
+    }
+    _orb(OrbEvent.replyFinished);
+    if (state.orb.phase == OrbPhase.listening) _listen();
+  }
+
+  // ---- the person's taps ----
+
+  /// A tap on the orb: talks over the voice, stops the thinking, wakes it from
+  /// paused, or looks again at a microphone that was off.
+  Future<void> onOrbTap() async {
+    if (_left) return;
+    switch (state.orb.phase) {
+      case OrbPhase.speaking:
+      case OrbPhase.thinking:
+        await _bargeIn();
+      case OrbPhase.listening:
+        break;
+      case OrbPhase.paused:
+        switch (state.orb.reason) {
+          case PauseReason.micOff:
+            await retryMic();
+          case PauseReason.audioTaken:
+            await _audio.begin();
+            _wake();
+          default:
+            _wake();
+        }
+    }
+  }
+
+  void _wake() {
+    _turnId++;
+    _closing?.cancel();
+    _orb(OrbEvent.orbTapped);
+    _set(state.copyWith(clearNotice: true, clearPending: true));
+    if (state.orb.phase == OrbPhase.listening) _listen();
+  }
+
+  Future<void> _bargeIn() async {
+    _turnId++;
+    await _queue.stop();
+    _chat.cancel();
+    _orb(OrbEvent.orbTapped);
+    _set(state.copyWith(clearNotice: true));
+    if (state.orb.phase == OrbPhase.listening) _listen();
+  }
+
+  /// Looks at the microphone permission again, without a prompt, and starts
+  /// listening when it is allowed now.
+  Future<void> retryMic() async {
+    final status = await _mic.status();
+    if (_left || status != MicStatus.granted) return;
+    await _begin();
+  }
+
+  Future<void> openMicSettings() => _mic.openSettings();
+
+  /// The person confirms the line that was heard, as it is now (they may have
+  /// edited it).
+  Future<void> confirmTranscript(String text) async {
+    if (state.pending == null) return;
+    final fixed = text.trim();
+    if (fixed.isEmpty) return discardTranscript();
+    await _submit(fixed);
+  }
+
+  /// The person throws the line away and the orb listens again.
+  Future<void> discardTranscript() async {
+    if (state.pending == null) return;
+    _set(state.copyWith(clearPending: true));
+    _orb(OrbEvent.orbTapped);
+    if (state.orb.phase == OrbPhase.listening) _listen();
+  }
+
+  // ---- interruptions and leaving ----
+
+  Future<void> _audioLost() async {
+    if (_left) return;
+    _turnId++;
+    _listenId++;
+    _silence?.cancel();
+    await _queue.stop();
+    _chat.cancel();
+    await _input.cancel();
+    _orb(OrbEvent.audioLost);
+    _set(state.copyWith(notice: 'Paused: another app is using the audio'));
+  }
+
+  /// Leaves voice mode: stops the voice, the request and the microphone, gives
+  /// the audio back, and restores the music unless the assistant started
+  /// something. Safe to call more than once.
+  Future<void> leave() async {
+    if (_left) return;
+    _left = true;
+    _turnId++;
+    _listenId++;
+    _silence?.cancel();
+    _closing?.cancel();
+    // Not awaited: the answer to a cancel carries nothing the next steps need.
+    unawaited(_lostSub?.cancel());
+    _lostSub = null;
+    await _queue.stop();
+    _chat.cancel();
+    await _input.cancel();
+    if (_audioOpen) await _audio.end();
+    if (_musicWasPlaying && !_assistantStartedPlayback) {
+      try {
+        await _player.resume();
+      } on Object {
+        // The music stays paused; the person can press play.
+      }
+    }
+  }
+}

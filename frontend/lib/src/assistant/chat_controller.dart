@@ -1,0 +1,678 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tempo/src/api/api_exception.dart';
+import 'package:tempo/src/assistant/backend.dart';
+import 'package:tempo/src/assistant/chat_state.dart';
+import 'package:tempo/src/assistant/events.dart';
+import 'package:tempo/src/assistant/local_commands.dart';
+import 'package:tempo/src/assistant/playback.dart';
+import 'package:tempo/src/assistant/providers.dart';
+import 'package:tempo/src/assistant/request.dart';
+import 'package:tempo/src/data/providers.dart';
+
+final chatControllerProvider = NotifierProvider<ChatController, ChatState>(
+  ChatController.new,
+);
+
+/// The conversation with the assistant: sends messages, reads the streamed
+/// reply, runs the actions it asks for on the player, and keeps the thread.
+///
+/// One turn runs at a time. A local command (pause, next, previous, shuffle)
+/// never leaves the phone.
+class ChatController extends Notifier<ChatState> {
+  int _nextMessageId = 1;
+  int _localCommands = 0;
+  ChatCall? _call;
+  bool _cancelRequested = false;
+  bool _disposed = false;
+  String? _lastText;
+  bool _lastVoice = false;
+
+  /// A wait this long or longer is a limit used up, not a pause.
+  static const _limitWait = Duration(hours: 1);
+
+  @override
+  ChatState build() {
+    _disposed = false;
+    // Another account or server starts an empty chat.
+    ref.watch(assistantScopeProvider);
+    ref.listen<AsyncValue<bool>>(deviceOfflineProvider, (_, next) {
+      final off = next.valueOrNull;
+      if (off == null || _disposed) return;
+      if (off != state.offline) state = state.copyWith(offline: off);
+    });
+    ref.onDispose(() {
+      _disposed = true;
+      _call?.cancel();
+    });
+    return const ChatState();
+  }
+
+  AssistantBackend get _backend => ref.read(assistantBackendProvider);
+  PlaybackPort get _player => ref.read(playbackPortProvider);
+  DateTime get _now => ref.read(assistantNowProvider)();
+
+  // ---- sending ----
+
+  /// Sends [text] and follows the reply until the turn is over.
+  ///
+  /// [onDelta] hears each piece of the reply as it arrives, for speech.
+  /// [onBoundary] is called where the text pauses (a tool step, a card, the
+  /// end), so a sentence still waiting for its end can be spoken.
+  Future<TurnResult> send(
+    String text, {
+    bool voice = false,
+    void Function(String delta)? onDelta,
+    void Function()? onBoundary,
+  }) async {
+    final message = text.trim();
+    if (message.isEmpty || state.busy) return const TurnResult.rejected();
+
+    final local = matchLocalCommand(message);
+    if (local != null) return _runLocal(message, local, voice);
+
+    _lastText = message;
+    _lastVoice = voice;
+    final limit = state.limit;
+    if (limit != null && limit.expiredAt(_now)) {
+      state = state.copyWith(clearLimit: true);
+    }
+    _addMessage(
+      ChatMessage(
+        id: _nextMessageId++,
+        role: ChatRole.user,
+        text: message,
+        voice: voice,
+      ),
+    );
+    if (state.offline) return _refuse(_offlineError());
+    if (state.limit != null) return _refuse(_limitError(state.limit!));
+    return _runTurn(message, voice, onDelta, onBoundary);
+  }
+
+  /// Asks again with the words of the last message that failed.
+  Future<TurnResult?> retry() async {
+    final text = _lastText;
+    if (text == null || state.busy) return null;
+    final messages = [...state.messages];
+    if (messages.isNotEmpty && messages.last.error != null) {
+      messages.removeLast();
+      if (messages.isNotEmpty && messages.last.role == ChatRole.user) {
+        messages.removeLast();
+      }
+      state = state.copyWith(messages: messages);
+    }
+    return send(text, voice: _lastVoice);
+  }
+
+  /// Stops the turn that is running. What was said so far stays.
+  void cancel() {
+    if (!state.busy) return;
+    _cancelRequested = true;
+    _call?.cancel();
+  }
+
+  /// Starts an empty chat.
+  void newChat() {
+    cancel();
+    state = ChatState(offline: state.offline, limit: state.limit);
+  }
+
+  Future<TurnResult> _refuse(ChatError error) async {
+    _addMessage(
+      ChatMessage(id: _nextMessageId++, role: ChatRole.assistant, error: error),
+    );
+    return TurnResult(TurnEnd.failed, error: error);
+  }
+
+  Future<TurnResult> _runLocal(
+    String message,
+    LocalCommand command,
+    bool voice,
+  ) async {
+    _addMessage(
+      ChatMessage(
+        id: _nextMessageId++,
+        role: ChatRole.user,
+        text: message,
+        voice: voice,
+      ),
+    );
+    final executor = ref.read(actionExecutorProvider);
+    final id = 'local-${++_localCommands}';
+    final outcome = await executor.run(command.toAction(id));
+    // The person asked for this themselves, so the assistant is not told it
+    // failed.
+    executor.forgetFailure(id);
+    if (_disposed) return const TurnResult(TurnEnd.local);
+    _addMessage(
+      ChatMessage(
+        id: _nextMessageId++,
+        role: ChatRole.assistant,
+        actions: [
+          if (outcome != null)
+            ActionNote(actionId: id, label: outcome.label, ok: outcome.ok),
+        ],
+      ),
+    );
+    state = state.copyWith(
+      undoableId: executor.undoableId,
+      clearUndoable: executor.undoableId == null,
+    );
+    return TurnResult(
+      TurnEnd.local,
+      startedPlayback: outcome?.startedPlayback ?? false,
+    );
+  }
+
+  Future<TurnResult> _runTurn(
+    String message,
+    bool voice,
+    void Function(String)? onDelta,
+    void Function()? onBoundary,
+  ) async {
+    final executor = ref.read(actionExecutorProvider);
+    final replyId = _nextMessageId++;
+    _addMessage(
+      ChatMessage(
+        id: replyId,
+        role: ChatRole.assistant,
+        step: 'Thinking',
+        finished: false,
+      ),
+    );
+    state = state.copyWith(busy: true);
+    _cancelRequested = false;
+
+    final failures = executor.takeFailures();
+    final request = ChatRequest(
+      message: message,
+      conversationId: state.conversationId,
+      voice: voice,
+      nowPlaying: _nowPlaying(),
+      failedActions: failures,
+    );
+
+    final ChatCall call;
+    try {
+      call = await _backend.chat(request);
+    } on Object catch (e) {
+      // The server never heard it, so it never heard the failures either.
+      executor.putBack(failures);
+      return _end(replyId, error: _fromException(e));
+    }
+    _call = call;
+    if (_cancelRequested) call.cancel();
+
+    var finished = false;
+    var startedPlayback = false;
+    ChatError? error;
+    final reply = StringBuffer();
+    try {
+      await for (final event in call.events) {
+        if (_disposed) break;
+        switch (event) {
+          case StatusEvent():
+            _edit(replyId, (m) => m.copyWith(step: event.text));
+            onBoundary?.call();
+          case DeltaEvent():
+            reply.write(event.text);
+            _edit(replyId, (m) => m.copyWith(text: m.text + event.text));
+            onDelta?.call(event.text);
+          case CardsEvent():
+            _edit(
+              replyId,
+              (m) => m.copyWith(
+                cards: [
+                  ...m.cards,
+                  CardsBlock(
+                    kind: event.kind,
+                    items: event.items,
+                    total: event.total,
+                  ),
+                ],
+              ),
+            );
+            onBoundary?.call();
+          case AssistantAction():
+            final outcome = await executor.run(event);
+            if (outcome != null) {
+              startedPlayback = startedPlayback || outcome.startedPlayback;
+              _edit(
+                replyId,
+                (m) => m.copyWith(
+                  actions: [
+                    ...m.actions,
+                    ActionNote(
+                      actionId: outcome.actionId,
+                      label: outcome.label,
+                      ok: outcome.ok,
+                    ),
+                  ],
+                ),
+              );
+              state = state.copyWith(
+                undoableId: executor.undoableId,
+                clearUndoable: executor.undoableId == null,
+              );
+            }
+            onBoundary?.call();
+          case ConfirmEvent():
+            _edit(
+              replyId,
+              (m) => m.copyWith(
+                drafts: [
+                  ...m.drafts,
+                  DraftCard(
+                    draftId: event.draftId,
+                    name: event.name,
+                    description: event.description,
+                    tracks: event.tracks,
+                    count: event.count,
+                  ),
+                ],
+              ),
+            );
+            onBoundary?.call();
+          case DoneEvent():
+            finished = true;
+            state = state.copyWith(
+              conversationId: event.conversationId > 0
+                  ? event.conversationId
+                  : null,
+              turns: event.turns,
+              offline: false,
+            );
+            onBoundary?.call();
+          case ErrorEvent():
+            error = _fromEvent(event);
+            onBoundary?.call();
+        }
+      }
+    } on Object catch (e) {
+      error ??= _fromException(e);
+    }
+    _call = null;
+    if (_disposed) return TurnResult(TurnEnd.canceled, reply: reply.toString());
+
+    if (_cancelRequested) {
+      return _end(
+        replyId,
+        canceled: true,
+        reply: reply.toString(),
+        played: startedPlayback,
+      );
+    }
+    if (error == null && !finished) {
+      error = const ChatError(
+        kind: ChatErrorKind.unavailable,
+        message: 'The connection dropped before the answer finished.',
+        code: 'connection_lost',
+        retryable: true,
+      );
+    }
+    return _end(
+      replyId,
+      error: error,
+      reply: reply.toString(),
+      played: startedPlayback,
+    );
+  }
+
+  /// Closes the reply message and the turn.
+  TurnResult _end(
+    int replyId, {
+    ChatError? error,
+    bool canceled = false,
+    String reply = '',
+    bool played = false,
+  }) {
+    if (_disposed) return TurnResult(TurnEnd.canceled, reply: reply);
+    if (error != null) _applyErrorEffects(error);
+    _edit(
+      replyId,
+      (m) => m.copyWith(clearStep: true, finished: true, error: error),
+    );
+    state = state.copyWith(busy: false);
+    return TurnResult(
+      canceled
+          ? TurnEnd.canceled
+          : error != null
+          ? TurnEnd.failed
+          : TurnEnd.done,
+      reply: reply,
+      error: error,
+      startedPlayback: played,
+    );
+  }
+
+  // ---- what the server is told ----
+
+  NowPlaying _nowPlaying() {
+    final s = _player.snapshot();
+    final ids = [for (final t in s.queue.take(100)) t.id];
+    return NowPlaying(
+      state: s.hasQueue ? (s.playing ? 'playing' : 'paused') : 'stopped',
+      trackId: s.current?.id,
+      positionSeconds: s.current == null
+          ? null
+          : s.position.inMilliseconds / 1000,
+      queueIds: ids,
+      queueLength: s.queue.length,
+      repeat: s.repeat.name,
+      shuffle: s.shuffle,
+      volume: (s.volume * 100).round().clamp(0, 100),
+    );
+  }
+
+  // ---- errors ----
+
+  ChatError _offlineError() => const ChatError(
+    kind: ChatErrorKind.offline,
+    message: "You're offline. Pause, Next, Previous and Shuffle still work.",
+    code: 'offline',
+  );
+
+  ChatError _limitError(LimitNotice limit) => ChatError(
+    kind: ChatErrorKind.limit,
+    message: limit.message,
+    code: 'quota_exhausted',
+    resetAt: limit.resetAt,
+  );
+
+  ChatError _fromEvent(ErrorEvent e) => _classify(
+    code: e.code,
+    message: e.message,
+    retryable: e.retryable,
+    retryAfter: e.retryAfter,
+    resetAt: e.resetAt,
+  );
+
+  ChatError _fromException(Object e) {
+    if (e is NetworkException) {
+      return const ChatError(
+        kind: ChatErrorKind.offline,
+        message:
+            "Can't reach the server. Pause, Next, Previous and Shuffle still work.",
+        code: 'offline',
+        retryable: true,
+      );
+    }
+    if (e is ApiTimeoutException) {
+      return const ChatError(
+        kind: ChatErrorKind.unavailable,
+        message: 'The server took too long to answer. Try again.',
+        code: 'timeout',
+        retryable: true,
+      );
+    }
+    if (e is HttpStatusException) {
+      return _classify(
+        code: e.code ?? _codeForStatus(e.statusCode),
+        message: e.message,
+        retryable: e.statusCode >= 500 || e.statusCode == 429,
+        retryAfter: e.retryAfter,
+      );
+    }
+    return ChatError(
+      kind: ChatErrorKind.generic,
+      message: describeError(e),
+      retryable: true,
+    );
+  }
+
+  static String _codeForStatus(int status) => switch (status) {
+    404 => 'not_found',
+    409 => 'conflict',
+    429 => 'rate_limited',
+    503 => 'assistant_unavailable',
+    _ => status >= 500 ? 'model_error' : 'error',
+  };
+
+  ChatError _classify({
+    required String code,
+    required String message,
+    required bool retryable,
+    Duration? retryAfter,
+    DateTime? resetAt,
+  }) {
+    final reset = resetAt ?? (retryAfter == null ? null : _now.add(retryAfter));
+    switch (code) {
+      case 'quota_exhausted':
+        return ChatError(
+          kind: ChatErrorKind.limit,
+          message: message,
+          code: code,
+          resetAt: reset,
+        );
+      case 'rate_limited':
+        if (retryAfter != null && retryAfter >= _limitWait) {
+          return ChatError(
+            kind: ChatErrorKind.limit,
+            message: message,
+            code: code,
+            resetAt: reset,
+          );
+        }
+        return ChatError(
+          kind: ChatErrorKind.busy,
+          message: message,
+          code: code,
+          retryable: true,
+          retryAfter: retryAfter,
+        );
+      case 'assistant_busy':
+        return ChatError(
+          kind: ChatErrorKind.busy,
+          message: message,
+          code: code,
+          retryable: true,
+          retryAfter: retryAfter,
+        );
+      case 'not_found':
+      case 'conflict':
+        // The conversation is gone or full: the next try starts a new one.
+        return ChatError(
+          kind: ChatErrorKind.generic,
+          message: message,
+          code: code,
+          retryable: true,
+        );
+      case 'assistant_unavailable':
+      case 'model_unavailable':
+      case 'model_timeout':
+      case 'model_error':
+      case 'empty_reply':
+      case 'too_many_steps':
+      case 'internal':
+        return ChatError(
+          kind: ChatErrorKind.unavailable,
+          message: message,
+          code: code,
+          retryable: retryable,
+          retryAfter: retryAfter,
+        );
+    }
+    return ChatError(
+      kind: ChatErrorKind.generic,
+      message: message,
+      code: code,
+      retryable: retryable,
+      retryAfter: retryAfter,
+    );
+  }
+
+  /// What an error changes besides its message.
+  void _applyErrorEffects(ChatError error) {
+    switch (error.kind) {
+      case ChatErrorKind.offline:
+        state = state.copyWith(offline: true);
+      case ChatErrorKind.limit:
+        state = state.copyWith(
+          limit: LimitNotice(message: error.message, resetAt: error.resetAt),
+        );
+      default:
+        break;
+    }
+    if (error.code == 'not_found' || error.code == 'conflict') {
+      state = state.copyWith(clearConversation: true, turns: 0);
+    }
+  }
+
+  /// Asks the server whether it can be reached and whether the day's limit is
+  /// still used up. Clears Offline when it answers.
+  Future<void> recheck() async {
+    try {
+      final status = await _backend.status();
+      if (_disposed) return;
+      state = status.quotaExhausted
+          ? state.copyWith(
+              offline: false,
+              limit: LimitNotice(
+                message: "Today's free limit is used up.",
+                resetAt: status.resetAt,
+              ),
+            )
+          : state.copyWith(offline: false, clearLimit: true);
+    } on NetworkException {
+      if (!_disposed) state = state.copyWith(offline: true);
+    } on Object {
+      // The server answered with something other than the status: it is
+      // reachable, and the screen shows its own message elsewhere.
+      if (!_disposed) state = state.copyWith(offline: false);
+    }
+  }
+
+  // ---- actions and cards ----
+
+  /// Undoes action [actionId], when it is still the latest.
+  Future<void> undo(String actionId) async {
+    final executor = ref.read(actionExecutorProvider);
+    final ok = await executor.undo(actionId);
+    if (_disposed) return;
+    state = state.copyWith(
+      messages: [
+        for (final m in state.messages)
+          m.copyWith(
+            actions: [
+              for (final a in m.actions)
+                ok && a.actionId == actionId ? a.copyWith(undone: true) : a,
+            ],
+          ),
+      ],
+      undoableId: executor.undoableId,
+      clearUndoable: executor.undoableId == null,
+    );
+  }
+
+  /// Plays [cards] from the one at [index] on. Returns whether it started.
+  Future<bool> playCards(List<AssistantCard> cards, int index) async {
+    final tracks = [for (final c in cards.skip(index)) c.toTrack()];
+    if (tracks.isEmpty) return false;
+    try {
+      await _player.playNow(tracks);
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
+  // ---- playlist drafts ----
+
+  /// Saves the draft: makes the playlist, then adds every track. A failure part
+  /// way is shown on the card, and saving again finishes the job without
+  /// making a second playlist.
+  Future<void> saveDraft(int messageId, String draftId) async {
+    final draft = _draft(messageId, draftId);
+    if (draft == null ||
+        draft.status == DraftStatus.saving ||
+        draft.status == DraftStatus.saved ||
+        draft.status == DraftStatus.discarded) {
+      return;
+    }
+    _editDraft(
+      messageId,
+      draftId,
+      (d) => d.copyWith(status: DraftStatus.saving, clearError: true),
+    );
+    final repo = ref.read(playlistRepositoryProvider);
+    try {
+      var playlistId = draft.playlistId;
+      if (playlistId == null) {
+        playlistId = await repo.create(draft.name);
+        if (playlistId == null) throw const BadResponseException();
+        final made = playlistId;
+        _editDraft(messageId, draftId, (d) => d.copyWith(playlistId: made));
+      }
+      for (var i = draft.added; i < draft.tracks.length; i++) {
+        await repo.addTrack(playlistId, draft.tracks[i].id);
+        _editDraft(messageId, draftId, (d) => d.copyWith(added: i + 1));
+      }
+      _editDraft(
+        messageId,
+        draftId,
+        (d) => d.copyWith(status: DraftStatus.saved),
+      );
+      if (!_disposed) ref.invalidate(playlistsProvider);
+    } on Object catch (e) {
+      _editDraft(
+        messageId,
+        draftId,
+        (d) => d.copyWith(status: DraftStatus.failed, error: describeError(e)),
+      );
+    }
+  }
+
+  /// Turns the draft down. Nothing was saved, and nothing will be.
+  void discardDraft(int messageId, String draftId) {
+    final draft = _draft(messageId, draftId);
+    if (draft == null || draft.status == DraftStatus.saving) return;
+    if (draft.status == DraftStatus.saved) return;
+    _editDraft(
+      messageId,
+      draftId,
+      (d) => d.copyWith(status: DraftStatus.discarded),
+    );
+  }
+
+  DraftCard? _draft(int messageId, String draftId) {
+    for (final m in state.messages) {
+      if (m.id != messageId) continue;
+      for (final d in m.drafts) {
+        if (d.draftId == draftId) return d;
+      }
+    }
+    return null;
+  }
+
+  void _editDraft(
+    int messageId,
+    String draftId,
+    DraftCard Function(DraftCard) change,
+  ) {
+    if (_disposed) return;
+    _edit(
+      messageId,
+      (m) => m.copyWith(
+        drafts: [
+          for (final d in m.drafts) d.draftId == draftId ? change(d) : d,
+        ],
+      ),
+    );
+  }
+
+  // ---- the thread ----
+
+  void _addMessage(ChatMessage message) {
+    if (_disposed) return;
+    state = state.copyWith(messages: [...state.messages, message]);
+  }
+
+  void _edit(int id, ChatMessage Function(ChatMessage) change) {
+    if (_disposed) return;
+    state = state.copyWith(
+      messages: [for (final m in state.messages) m.id == id ? change(m) : m],
+    );
+  }
+}

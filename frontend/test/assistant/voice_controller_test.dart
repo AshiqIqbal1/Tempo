@@ -1,0 +1,724 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tempo/src/api/api_exception.dart';
+import 'package:tempo/src/assistant/chat_controller.dart';
+import 'package:tempo/src/assistant/events.dart';
+import 'package:tempo/src/assistant/orb_machine.dart';
+import 'package:tempo/src/assistant/providers.dart';
+import 'package:tempo/src/assistant/speech.dart';
+import 'package:tempo/src/assistant/storage.dart';
+import 'package:tempo/src/assistant/voice_controller.dart';
+import 'package:tempo/src/assistant/voice_ports.dart';
+
+import '../support/fakes.dart' show trackModel;
+import 'fake_playback.dart';
+import 'fake_voice.dart';
+import 'support.dart';
+
+class _Rig {
+  _Rig({MicStatus mic = MicStatus.granted, AssistantSettings? settings})
+    : micPort = FakeMic(mic) {
+    final storage = MemoryAssistantStorage();
+    if (settings != null) storage.writeSettings(settings);
+    client.autoFinish = true;
+    container = ProviderContainer(
+      overrides: [
+        assistantBackendProvider.overrideWithValue(backend),
+        playbackPortProvider.overrideWithValue(player),
+        assistantScopeProvider.overrideWithValue('test|ana'),
+        assistantStorageProvider.overrideWithValue(storage),
+        deviceOfflineProvider.overrideWith((ref) => Stream.value(false)),
+        speechInputProvider.overrideWithValue(input),
+        speechClientProvider.overrideWithValue(client),
+        micPermissionProvider.overrideWithValue(micPort),
+        voiceAudioProvider.overrideWithValue(audio),
+        voiceTimingsProvider.overrideWithValue(
+          const VoiceTimings(
+            silence: Duration(milliseconds: 80),
+            afterMusic: Duration(milliseconds: 40),
+          ),
+        ),
+      ],
+    );
+    container.listen(chatControllerProvider, (_, _) {});
+    sub = container.listen(voiceControllerProvider, (_, _) {});
+  }
+
+  final backend = FakeAssistantBackend();
+  final player = FakePlayback();
+  final input = FakeSpeechInput();
+  final client = FakeSpeechClient();
+  final audio = FakeVoiceAudio();
+  final FakeMic micPort;
+  late final ProviderContainer container;
+  late final ProviderSubscription<VoiceState> sub;
+
+  VoiceController get voice => container.read(voiceControllerProvider.notifier);
+  VoiceState get state => container.read(voiceControllerProvider);
+  OrbPhase get phase => state.orb.phase;
+
+  Future<void> settle([int ms = 0]) async {
+    for (var i = 0; i < 30; i++) {
+      await Future<void>.delayed(
+        ms == 0 ? Duration.zero : Duration(milliseconds: ms),
+      );
+    }
+  }
+
+  Future<void> open() async {
+    await voice.start();
+    await settle();
+  }
+
+  void dispose() => container.dispose();
+}
+
+List<AssistantEvent> _reply(
+  String text, {
+  List<AssistantEvent> before = const [],
+}) => [
+  ...before,
+  DeltaEvent(text),
+  const DoneEvent(conversationId: 1, turns: 1),
+];
+
+void main() {
+  late _Rig rig;
+  setUp(() => rig = _Rig());
+  tearDown(() => rig.dispose());
+
+  group('the voice', () {
+    test('the voice chosen in Settings is the one that speaks', () async {
+      final r = _Rig(
+        settings: const AssistantSettings(
+          voiceName: 'en-au-x-aud-local',
+          voiceLocale: 'en-AU',
+        ),
+      );
+      addTearDown(r.dispose);
+      await r.open();
+      expect(
+        r.client.chosen,
+        const SpeechVoice(name: 'en-au-x-aud-local', locale: 'en-AU'),
+      );
+    });
+
+    test('with none chosen the phone keeps its own voice', () async {
+      await rig.open();
+      expect(rig.client.chosen, isNull);
+      expect(rig.client.useVoiceCalls, 1);
+    });
+  });
+
+  group('opening', () {
+    test('listens at once', () async {
+      await rig.open();
+      expect(rig.phase, OrbPhase.listening);
+      expect(rig.input.listens, 1);
+      expect(rig.audio.begins, 1);
+    });
+
+    test('pauses the music that is playing, and says so', () async {
+      rig.player.startWith([trackModel(1), trackModel(2)]);
+      await rig.open();
+      expect(rig.player.playing, isFalse);
+      expect(rig.state.notice, 'Music paused while listening');
+    });
+
+    test('leaves silence alone when nothing was playing', () async {
+      await rig.open();
+      expect(rig.state.notice, isNull);
+      expect(rig.player.calls, isEmpty);
+    });
+
+    test(
+      'a recognizer the phone does not have leaves the orb paused',
+      () async {
+        rig.input.canInitialize = false;
+        await rig.open();
+        expect(rig.phase, OrbPhase.paused);
+        expect(rig.state.orb.reason, PauseReason.micOff);
+        expect(rig.input.listens, 0);
+        expect(rig.state.notice, contains('speech recognition'));
+      },
+    );
+  });
+
+  group('hands-free turns', () {
+    test(
+      'what is said is sent as a voice message, then the reply is spoken',
+      () async {
+        rig.backend.script = (_) => _reply('Sure. Playing some rock.');
+        await rig.open();
+        rig.input.say('play some rock');
+        await rig.settle();
+
+        expect(rig.backend.requests.single.message, 'play some rock');
+        expect(rig.backend.requests.single.voice, isTrue);
+        expect(rig.client.spoken, ['Sure.', 'Playing some rock.']);
+        expect(rig.state.reply, 'Sure. Playing some rock.');
+        expect(rig.phase, OrbPhase.listening, reason: 'the mic reopens');
+        expect(rig.input.listens, 2);
+      },
+    );
+
+    test('goes through thinking and speaking on the way', () async {
+      final seen = <OrbPhase>[];
+      rig.container.listen(voiceControllerProvider, (prev, next) {
+        if (seen.isEmpty || seen.last != next.orb.phase) {
+          seen.add(next.orb.phase);
+        }
+      });
+      rig.backend.script = (_) => _reply('Done.');
+      await rig.open();
+      rig.input.say('hello');
+      await rig.settle();
+      expect(
+        seen,
+        containsAllInOrder([
+          OrbPhase.thinking,
+          OrbPhase.speaking,
+          OrbPhase.listening,
+        ]),
+      );
+    });
+
+    test('takes turns with no tap at all', () async {
+      rig.backend.script = (_) => _reply('Ok.');
+      await rig.open();
+      rig.input.say('one');
+      await rig.settle();
+      rig.input.say('two');
+      await rig.settle();
+      expect(rig.backend.requests.map((r) => r.message), ['one', 'two']);
+      expect(rig.phase, OrbPhase.listening);
+    });
+
+    test('shows what is being heard while it is said', () async {
+      await rig.open();
+      rig.input.partial('play some');
+      expect(rig.state.heard, 'play some');
+      rig.input.partial('play some rock');
+      expect(rig.state.heard, 'play some rock');
+    });
+
+    test('the level of the microphone reaches the orb', () async {
+      await rig.open();
+      rig.input.level(0.7);
+      expect(rig.state.level, closeTo(0.7, 1e-9));
+    });
+
+    test(
+      'speech starts at the first finished sentence, before the reply ends',
+      () async {
+        await rig.open();
+        rig.input.say('hi');
+        await rig.settle();
+        final call = rig.backend.last;
+        await call.say('Sure.');
+        await call.say(' Here is');
+        expect(rig.client.spoken, [
+          'Sure.',
+        ], reason: 'spoken while still streaming');
+        await call.say(' more.');
+        call.emit(const DoneEvent(conversationId: 1, turns: 1));
+        await call.finish();
+        await rig.settle();
+        expect(rig.client.spoken, ['Sure.', 'Here is more.']);
+      },
+    );
+
+    test('a spoken reply is saved in the chat as text', () async {
+      rig.backend.script = (_) => _reply('Hello.');
+      await rig.open();
+      rig.input.say('hi there');
+      await rig.settle();
+      final messages = rig.container.read(chatControllerProvider).messages;
+      expect(messages.map((m) => m.text), ['hi there', 'Hello.']);
+      expect(messages.first.voice, isTrue);
+    });
+
+    test('with spoken replies off the reply is shown and not spoken', () async {
+      final quiet = _Rig(
+        settings: const AssistantSettings(spokenReplies: false),
+      );
+      addTearDown(quiet.dispose);
+      quiet.backend.script = (_) => _reply('Quiet reply.');
+      await quiet.open();
+      quiet.input.say('hi');
+      await quiet.settle();
+      expect(quiet.client.spoken, isEmpty);
+      expect(quiet.state.reply, 'Quiet reply.');
+      expect(quiet.phase, OrbPhase.listening);
+    });
+
+    test('a pause said aloud runs on the phone and the loop goes on', () async {
+      rig.player.startWith([trackModel(1), trackModel(2)], isPlaying: false);
+      await rig.open();
+      rig.input.say('next');
+      await rig.settle();
+      expect(rig.backend.requests, isEmpty);
+      expect(rig.player.index, 1);
+      expect(rig.phase, OrbPhase.listening);
+    });
+  });
+
+  group('what was heard', () {
+    test('a sure sentence is sent without asking', () async {
+      rig.backend.script = (_) => _reply('Ok.');
+      await rig.open();
+      rig.input.say('play jazz', confidence: 0.95);
+      await rig.settle();
+      expect(rig.backend.requests, hasLength(1));
+      expect(rig.state.pending, isNull);
+    });
+
+    test('a recognizer that gives no confidence is trusted', () async {
+      rig.backend.script = (_) => _reply('Ok.');
+      await rig.open();
+      rig.input.say('play jazz', confidence: 0);
+      await rig.settle();
+      expect(rig.backend.requests, hasLength(1));
+    });
+
+    test(
+      'an unsure sentence waits as an editable line, nothing is sent',
+      () async {
+        await rig.open();
+        rig.input.say('play jazz or maybe', confidence: 0.3);
+        await rig.settle();
+        expect(rig.state.pending, 'play jazz or maybe');
+        expect(rig.backend.requests, isEmpty);
+        expect(rig.phase, OrbPhase.paused);
+        expect(rig.state.orb.reason, PauseReason.confirm);
+      },
+    );
+
+    test('the person fixes it and sends the corrected words', () async {
+      rig.backend.script = (_) => _reply('Ok.');
+      await rig.open();
+      rig.input.say('play jazz or maybe', confidence: 0.3);
+      await rig.settle();
+      await rig.voice.confirmTranscript('play jazz');
+      await rig.settle();
+      expect(rig.backend.requests.single.message, 'play jazz');
+      expect(rig.state.pending, isNull);
+    });
+
+    test('throwing it away listens again', () async {
+      await rig.open();
+      rig.input.say('mumble', confidence: 0.2);
+      await rig.settle();
+      await rig.voice.discardTranscript();
+      await rig.settle();
+      expect(rig.state.pending, isNull);
+      expect(rig.phase, OrbPhase.listening);
+      expect(rig.input.listens, 2);
+      expect(rig.backend.requests, isEmpty);
+    });
+
+    test('empty words are not sent', () async {
+      await rig.open();
+      rig.input.say('   ');
+      await rig.settle();
+      expect(rig.backend.requests, isEmpty);
+    });
+  });
+
+  group('silence', () {
+    test('goes still after the silence time and closes the mic', () async {
+      await rig.open();
+      await rig.settle(10);
+      expect(rig.phase, OrbPhase.paused);
+      expect(rig.state.orb.reason, PauseReason.silence);
+      expect(rig.input.cancels, greaterThan(0));
+      expect(rig.input.listening, isFalse);
+    });
+
+    test('speaking before the time is up keeps it listening', () async {
+      await rig.open();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      rig.input.partial('play');
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(rig.phase, OrbPhase.listening);
+    });
+
+    test('a tap wakes it', () async {
+      await rig.open();
+      await rig.settle(10);
+      expect(rig.phase, OrbPhase.paused);
+      final listens = rig.input.listens;
+      await rig.voice.onOrbTap();
+      expect(rig.phase, OrbPhase.listening);
+      expect(rig.input.listens, listens + 1);
+    });
+
+    test('nothing understood is retried once, then it pauses', () async {
+      await rig.open();
+      rig.input.heardNothing();
+      await rig.settle();
+      expect(rig.phase, OrbPhase.listening);
+      expect(rig.input.listens, 2);
+      rig.input.heardNothing();
+      await rig.settle();
+      expect(rig.phase, OrbPhase.paused);
+      expect(rig.input.listens, 2);
+    });
+
+    test('a result that arrives after the silence pause is ignored', () async {
+      await rig.open();
+      await rig.settle(10);
+      rig.input.say('too late');
+      await rig.settle();
+      expect(rig.backend.requests, isEmpty);
+      expect(rig.phase, OrbPhase.paused);
+    });
+  });
+
+  group('talking over the voice', () {
+    test(
+      'a tap while it speaks stops the speech, drops the rest and listens',
+      () async {
+        rig.client.autoFinish = false;
+        await rig.open();
+        rig.input.say('tell me about jazz');
+        await rig.settle();
+        final call = rig.backend.last;
+        await call.say('Jazz began in New Orleans. ');
+        await call.say('It grew from blues. ');
+        await call.say('Many styles followed.');
+        await rig.settle();
+        expect(rig.phase, OrbPhase.speaking);
+        expect(rig.client.spoken, ['Jazz began in New Orleans.']);
+
+        await rig.voice.onOrbTap();
+        await rig.settle();
+
+        expect(rig.client.stops, 1);
+        expect(call.canceled, isTrue, reason: 'the stream is cancelled');
+        expect(rig.phase, OrbPhase.listening);
+        expect(rig.client.spoken, [
+          'Jazz began in New Orleans.',
+        ], reason: 'the unspoken sentences are dropped');
+        expect(rig.input.listens, 2);
+      },
+    );
+
+    test('a tap while it thinks cancels the request', () async {
+      await rig.open();
+      rig.input.say('something long');
+      await rig.settle();
+      expect(rig.phase, OrbPhase.thinking);
+      await rig.voice.onOrbTap();
+      await rig.settle();
+      expect(rig.backend.last.canceled, isTrue);
+      expect(rig.phase, OrbPhase.listening);
+    });
+
+    test('what the cancelled reply would have said is never spoken', () async {
+      rig.client.autoFinish = false;
+      await rig.open();
+      rig.input.say('go');
+      await rig.settle();
+      final call = rig.backend.last;
+      await call.say('First one. ');
+      await rig.voice.onOrbTap();
+      await rig.settle();
+      call.emit(const DeltaEvent('Late words. '));
+      await rig.settle();
+      expect(rig.client.spoken, ['First one.']);
+    });
+  });
+
+  group('the microphone permission', () {
+    test(
+      'is checked on entry and asked for once when not yet decided',
+      () async {
+        final r = _Rig(mic: MicStatus.denied);
+        addTearDown(r.dispose);
+        r.micPort.answer = MicStatus.granted;
+        await r.open();
+        expect(r.micPort.requests, 1);
+        expect(r.phase, OrbPhase.listening);
+      },
+    );
+
+    test(
+      'a refusal leaves a grey orb that says the microphone is off',
+      () async {
+        final r = _Rig(mic: MicStatus.denied);
+        addTearDown(r.dispose);
+        r.micPort.answer = MicStatus.denied;
+        await r.open();
+        expect(r.micPort.requests, 1);
+        expect(r.phase, OrbPhase.paused);
+        expect(r.state.orb.reason, PauseReason.micOff);
+        expect(r.state.notice, 'Microphone is off');
+        expect(r.state.canOpenSettings, isTrue);
+        expect(r.input.listens, 0);
+      },
+    );
+
+    test('music is left alone when the microphone is not allowed', () async {
+      final r = _Rig(mic: MicStatus.denied);
+      addTearDown(r.dispose);
+      r.micPort.answer = MicStatus.denied;
+      r.player.startWith([trackModel(1)]);
+      await r.open();
+      expect(r.player.playing, isTrue);
+    });
+
+    test('"don\'t ask again" is not asked at all', () async {
+      final r = _Rig(mic: MicStatus.permanentlyDenied);
+      addTearDown(r.dispose);
+      await r.open();
+      expect(r.micPort.requests, 0);
+      expect(r.state.orb.reason, PauseReason.micOff);
+    });
+
+    test('a tap on the grey orb checks again and never prompts', () async {
+      final r = _Rig(mic: MicStatus.denied);
+      addTearDown(r.dispose);
+      r.micPort.answer = MicStatus.denied;
+      await r.open();
+      for (var i = 0; i < 4; i++) {
+        await r.voice.onOrbTap();
+      }
+      expect(r.micPort.requests, 1, reason: 'one prompt, never a loop');
+      expect(r.phase, OrbPhase.paused);
+    });
+
+    test(
+      'after the person allows it in settings, a tap starts listening',
+      () async {
+        final r = _Rig(mic: MicStatus.denied);
+        addTearDown(r.dispose);
+        r.micPort.answer = MicStatus.denied;
+        await r.open();
+        r.micPort.current = MicStatus.granted;
+        await r.voice.onOrbTap();
+        await r.settle();
+        expect(r.phase, OrbPhase.listening);
+        expect(r.micPort.requests, 1);
+      },
+    );
+
+    test('opening voice mode again does not prompt again', () async {
+      final r = _Rig(mic: MicStatus.denied);
+      addTearDown(r.dispose);
+      r.micPort.answer = MicStatus.denied;
+      await r.open();
+      await r.voice.leave();
+      r.container.invalidate(voiceControllerProvider);
+      await r.open();
+      expect(r.micPort.requests, 1);
+    });
+
+    test('Open settings goes to the phone settings', () async {
+      final r = _Rig(mic: MicStatus.permanentlyDenied);
+      addTearDown(r.dispose);
+      await r.open();
+      await r.voice.openMicSettings();
+      expect(r.micPort.settingsOpened, 1);
+    });
+  });
+
+  group('the music', () {
+    test(
+      'comes back on leaving when it was playing and nothing new started',
+      () async {
+        rig.player.startWith([trackModel(1), trackModel(2)]);
+        await rig.open();
+        expect(rig.player.playing, isFalse);
+        await rig.voice.leave();
+        expect(rig.player.playing, isTrue);
+      },
+    );
+
+    test('stays off when it was not playing before', () async {
+      rig.player.startWith([trackModel(1)], isPlaying: false);
+      await rig.open();
+      await rig.voice.leave();
+      expect(rig.player.playing, isFalse);
+    });
+
+    test(
+      'is not touched on leaving if the assistant started something',
+      () async {
+        rig.player.startWith([trackModel(1), trackModel(2)]);
+        rig.backend.script = (_) => _reply(
+          'Playing rock.',
+          before: [
+            PlayAction('a1', tracks: [card(7), card(8)]),
+          ],
+        );
+        await rig.open();
+        rig.input.say('play some rock');
+        await rig.settle(5);
+        expect(rig.player.queue.map((t) => t.id), [7, 8]);
+        final calls = rig.player.calls.length;
+        await rig.voice.leave();
+        expect(rig.player.queue.map((t) => t.id), [7, 8]);
+        expect(
+          rig.player.calls.length,
+          calls,
+          reason: 'no resume over the new music',
+        );
+        expect(rig.player.playing, isTrue);
+      },
+    );
+
+    test(
+      'voice mode closes by itself shortly after the assistant starts music',
+      () async {
+        rig.backend.script = (_) => _reply(
+          'Playing rock.',
+          before: [
+            PlayAction('a1', tracks: [card(7)]),
+          ],
+        );
+        await rig.open();
+        rig.input.say('play some rock');
+        await rig.settle(5);
+        expect(rig.state.closing, isTrue);
+        expect(rig.client.spoken, [
+          'Playing rock.',
+        ], reason: 'it says so first');
+        expect(
+          rig.input.listening,
+          isFalse,
+          reason: 'the mic stays shut over the music',
+        );
+      },
+    );
+
+    test('closing waits until the reply has been spoken', () async {
+      rig.client.autoFinish = false;
+      rig.backend.script = (_) => _reply(
+        'Playing rock.',
+        before: [
+          PlayAction('a1', tracks: [card(7)]),
+        ],
+      );
+      await rig.open();
+      rig.input.say('play some rock');
+      await rig.settle(5);
+      expect(rig.state.closing, isFalse, reason: 'still speaking');
+      rig.client.finish();
+      await rig.settle(5);
+      expect(rig.state.closing, isTrue);
+    });
+  });
+
+  group('when the audio is taken', () {
+    test(
+      'speech stops, the request is cancelled and the mic stays shut',
+      () async {
+        rig.client.autoFinish = false;
+        await rig.open();
+        rig.input.say('hi');
+        await rig.settle();
+        final call = rig.backend.last;
+        await call.say('Hello there. ');
+        await rig.settle();
+        rig.audio.takeAudio();
+        await rig.settle();
+
+        expect(rig.client.stops, 1);
+        expect(call.canceled, isTrue);
+        expect(rig.phase, OrbPhase.paused);
+        expect(rig.state.orb.reason, PauseReason.audioTaken);
+        expect(rig.state.notice, 'Paused: another app is using the audio');
+        final listens = rig.input.listens;
+        await rig.settle(5);
+        expect(rig.input.listens, listens, reason: 'never reopens by itself');
+      },
+    );
+
+    test('while listening it closes the mic', () async {
+      await rig.open();
+      rig.audio.takeAudio();
+      await rig.settle();
+      expect(rig.input.listening, isFalse);
+      expect(rig.phase, OrbPhase.paused);
+    });
+
+    test('a tap starts it again', () async {
+      await rig.open();
+      rig.audio.takeAudio();
+      await rig.settle();
+      await rig.voice.onOrbTap();
+      await rig.settle();
+      expect(rig.phase, OrbPhase.listening);
+      expect(rig.audio.begins, 2);
+    });
+  });
+
+  group('when a turn fails', () {
+    test('the orb pauses and the reason is the caption', () async {
+      rig.backend.script = (_) => [
+        const ErrorEvent(
+          code: 'model_unavailable',
+          message: 'The assistant is unavailable right now.',
+          retryable: true,
+        ),
+      ];
+      await rig.open();
+      rig.input.say('hi');
+      await rig.settle();
+      expect(rig.phase, OrbPhase.paused);
+      expect(rig.state.orb.reason, PauseReason.error);
+      expect(rig.state.reply, 'The assistant is unavailable right now.');
+      expect(rig.client.spoken, isEmpty);
+    });
+
+    test('offline free text is refused with the reason, not sent', () async {
+      rig.container.read(chatControllerProvider.notifier);
+      rig.backend.chatError = NetworkException(Uri.parse('http://x'));
+      await rig.open();
+      rig.input.say('play rock');
+      await rig.settle();
+      expect(rig.phase, OrbPhase.paused);
+      expect(rig.state.reply, contains('server'));
+    });
+  });
+
+  group('leaving', () {
+    test(
+      'stops everything: speech, request, recognizer and audio session',
+      () async {
+        rig.client.autoFinish = false;
+        await rig.open();
+        rig.input.say('hi');
+        await rig.settle();
+        final call = rig.backend.last;
+        await call.say('Speaking now. ');
+        await rig.settle();
+        await rig.voice.leave();
+        expect(rig.client.stops, 1);
+        expect(call.canceled, isTrue);
+        expect(rig.input.cancels, greaterThan(0));
+        expect(rig.audio.ends, 1);
+      },
+    );
+
+    test('is safe to do twice', () async {
+      await rig.open();
+      await rig.voice.leave();
+      await rig.voice.leave();
+      expect(rig.audio.ends, 1);
+    });
+
+    test('nothing listens after it', () async {
+      await rig.open();
+      await rig.voice.leave();
+      final listens = rig.input.listens;
+      rig.input.say('late');
+      await rig.settle();
+      expect(rig.input.listens, listens);
+      expect(rig.backend.requests, isEmpty);
+    });
+  });
+}

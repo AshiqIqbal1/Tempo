@@ -4,6 +4,8 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tempo/src/assistant/providers.dart';
+import 'package:tempo/src/assistant/storage.dart';
 import 'package:tempo/src/audio/handler.dart';
 import 'package:tempo/src/audio/stream_quality.dart';
 import 'package:tempo/src/audio/stream_quality_providers.dart';
@@ -15,6 +17,7 @@ import 'package:tempo/src/services/service.dart';
 import 'package:tempo/src/theme/appearance.dart';
 import 'package:tempo/src/theme/appearance_providers.dart';
 import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/views/assistant/assistant_page.dart';
 import 'package:tempo/src/views/connect_server.dart';
 import 'package:tempo/src/views/library.dart';
 import 'package:tempo/src/views/login.dart';
@@ -66,6 +69,9 @@ Future<void> main() async {
         ),
         streamingStorageProvider.overrideWithValue(
           PrefsStreamingStorage(prefs),
+        ),
+        assistantStorageProvider.overrideWithValue(
+          PrefsAssistantStorage(prefs),
         ),
       ],
       child: const TempoApp(),
@@ -231,8 +237,12 @@ class HomeScreen extends ConsumerStatefulWidget {
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
+/// The tabs of the app shell. Each is looked up by name, never by position,
+/// because the Assistant tab comes and goes with the server.
+enum _Tab { library, search, playlists, assistant, settings }
+
 class _HomeScreenState extends ConsumerState<HomeScreen> {
-  int _currentIndex = 0;
+  _Tab _selected = _Tab.library;
   StreamSubscription<String>? _errorSub;
 
   @override
@@ -254,31 +264,80 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   /// The tabs opened so far. A tab is built the first time it is shown and
   /// kept after that.
-  final Set<int> _visited = {};
+  final Set<_Tab> _visited = {};
 
   // Library, Playlists and Settings open screens of their own. Each has its
   // own navigator so those screens sit inside the shell, above the mini
-  // player and the tab bar, instead of covering them.
-  Widget _page(int index) {
-    if (!_visited.contains(index)) return const SizedBox.shrink();
-    final active = index == _currentIndex;
-    return switch (index) {
-      0 => TabNavigator(active: active, root: (_) => const Library()),
-      1 => const SearchView(),
-      2 => TabNavigator(active: active, root: (_) => const PlaylistsView()),
-      3 => TabNavigator(active: active, root: (_) => const SettingsView()),
-      _ => const SizedBox.shrink(),
+  // player and the tab bar, instead of covering them. The Assistant opens
+  // only voice mode, which is meant to cover everything.
+  Widget _page(_Tab tab, {required bool active}) {
+    if (!_visited.contains(tab)) return const SizedBox.shrink();
+    return switch (tab) {
+      _Tab.library => TabNavigator(
+        active: active,
+        root: (_) => const Library(),
+      ),
+      _Tab.search => const SearchView(),
+      _Tab.playlists => TabNavigator(
+        active: active,
+        root: (_) => const PlaylistsView(),
+      ),
+      _Tab.assistant => AssistantPage(
+        onUseSearch: () => setState(() => _selected = _Tab.search),
+        onLeave: () => setState(() => _selected = _Tab.library),
+      ),
+      _Tab.settings => TabNavigator(
+        active: active,
+        root: (_) => const SettingsView(),
+      ),
     };
   }
 
+  static const _items = {
+    _Tab.library: TempoNavItem(
+      label: 'Library',
+      icon: Icons.library_music_outlined,
+      selectedIcon: Icons.library_music_rounded,
+    ),
+    _Tab.search: TempoNavItem(
+      label: 'Search',
+      icon: Icons.search_rounded,
+      selectedIcon: Icons.search_rounded,
+    ),
+    _Tab.playlists: TempoNavItem(
+      label: 'Playlists',
+      icon: Icons.queue_music_outlined,
+      selectedIcon: Icons.queue_music_rounded,
+    ),
+    _Tab.assistant: TempoNavItem(
+      label: 'Assistant',
+      icon: Icons.auto_awesome_outlined,
+      selectedIcon: Icons.auto_awesome_rounded,
+    ),
+    _Tab.settings: TempoNavItem(
+      label: 'Settings',
+      icon: Icons.settings_outlined,
+      selectedIcon: Icons.settings_rounded,
+    ),
+  };
+
   @override
   Widget build(BuildContext context) {
-    // Only build pages that have been visited
-    _visited.add(_currentIndex);
+    final showAssistant = ref.watch(
+      assistantAvailabilityProvider.select((a) => a.visible),
+    );
+    final tabs = [
+      for (final tab in _Tab.values)
+        if (tab != _Tab.assistant || showAssistant) tab,
+    ];
+    // A tab that went away while it was open gives way to the Library.
+    final current = tabs.contains(_selected) ? _selected : _Tab.library;
+    // Only build pages that have been visited.
+    _visited.add(current);
     return Scaffold(
       body: IndexedStack(
-        index: _currentIndex,
-        children: List.generate(4, _page),
+        index: tabs.indexOf(current),
+        children: [for (final tab in tabs) _page(tab, active: tab == current)],
       ),
       bottomNavigationBar: SafeArea(
         top: false,
@@ -287,30 +346,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           children: [
             const MiniPlayer(),
             TempoNavBar(
-              selectedIndex: _currentIndex,
-              onSelected: (i) => setState(() => _currentIndex = i),
-              items: const [
-                TempoNavItem(
-                  label: 'Library',
-                  icon: Icons.library_music_outlined,
-                  selectedIcon: Icons.library_music_rounded,
-                ),
-                TempoNavItem(
-                  label: 'Search',
-                  icon: Icons.search_rounded,
-                  selectedIcon: Icons.search_rounded,
-                ),
-                TempoNavItem(
-                  label: 'Playlists',
-                  icon: Icons.queue_music_outlined,
-                  selectedIcon: Icons.queue_music_rounded,
-                ),
-                TempoNavItem(
-                  label: 'Settings',
-                  icon: Icons.settings_outlined,
-                  selectedIcon: Icons.settings_rounded,
-                ),
-              ],
+              selectedIndex: tabs.indexOf(current),
+              onSelected: (i) => setState(() => _selected = tabs[i]),
+              items: [for (final tab in tabs) _items[tab]!],
             ),
             SizedBox(height: TempoTokens.space.xxs),
           ],
