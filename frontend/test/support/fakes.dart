@@ -273,6 +273,7 @@ Future<SharedPreferences> pumpTempo(
   SessionStore? sessionStore,
   DeepLinkSource? links,
   bool app = false,
+  List<Override> overrides = const [],
 }) async {
   SharedPreferences.setMockInitialValues(
     savedServerUrl == null ? {} : {serverUrlPrefsKey: savedServerUrl},
@@ -294,6 +295,7 @@ Future<SharedPreferences> pumpTempo(
           sessionStore ?? MemorySessionStore(session),
         ),
         if (links != null) deepLinkSourceProvider.overrideWithValue(links),
+        ...overrides,
         if (app)
           networkKindProvider.overrideWith(
             (ref) => Stream.value(NetworkKind.wifi),
