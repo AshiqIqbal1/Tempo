@@ -67,6 +67,7 @@ class _LibraryState extends ConsumerState<Library> {
     ref.invalidate(albumsProvider(server));
     ref.invalidate(artistsProvider(server));
     ref.invalidate(playlistsProvider(server));
+    ref.invalidate(smartPlaylistsProvider(server));
     try {
       final _ = await ref.refresh(libraryTracksProvider(server).future);
     } catch (e) {
@@ -408,7 +409,10 @@ class _BrowseShelf extends ConsumerWidget {
     final server = ref.watch(currentServerProvider);
     final albums = ref.watch(albumsProvider(server)).valueOrNull;
     final artists = ref.watch(artistsProvider(server)).valueOrNull;
-    final playlists = ref.watch(playlistsProvider(server)).valueOrNull;
+    // The same list the Playlists screen shows, smart playlists included, so
+    // the count matches and the screen opens with everything it needs even if
+    // the server is gone by then.
+    final playlists = ref.watch(playlistTabProvider(server)).valueOrNull;
     final artistCovers = ref.watch(_artistCoverTrackProvider(server));
     final thumbnails = ref.watch(mediaUrlsProvider);
 

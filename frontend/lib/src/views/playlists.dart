@@ -4,9 +4,12 @@ import 'package:tempo/src/data/providers.dart';
 import 'package:tempo/src/models/playlist.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/playlist_detail.dart';
+import 'package:tempo/src/views/smart_playlist_editor.dart';
 import 'package:tempo/src/widgets/buttons.dart';
 import 'package:tempo/src/widgets/cover.dart';
 import 'package:tempo/src/widgets/format.dart';
+import 'package:tempo/src/widgets/sheet_handle.dart';
+import 'package:tempo/src/widgets/smart_badge.dart';
 import 'package:tempo/src/widgets/state_view.dart';
 import 'package:tempo/src/widgets/state_views.dart';
 
@@ -22,12 +25,19 @@ class PlaylistsView extends ConsumerStatefulWidget {
 }
 
 class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
-  AutoDisposeFutureProvider<List<PlaylistModel>> get _playlists =>
-      playlistsProvider(ref.read(currentServerProvider));
+  /// Loads both lists again: the tab's own list follows them.
+  void _invalidate() {
+    final server = ref.read(currentServerProvider);
+    ref.invalidate(playlistsProvider(server));
+    ref.invalidate(smartPlaylistsProvider(server));
+  }
 
   Future<void> _refresh() async {
     try {
-      final _ = await ref.refresh(_playlists.future);
+      _invalidate();
+      final _ = await ref.refresh(
+        playlistTabProvider(ref.read(currentServerProvider)).future,
+      );
     } catch (e) {
       if (mounted) showErrorSnackBar(context, e);
     }
@@ -46,8 +56,13 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
   }
 
   Future<void> _delete(PlaylistModel playlist) async {
+    final repository = ref.read(playlistRepositoryProvider);
     try {
-      await ref.read(playlistRepositoryProvider).delete(playlist.id);
+      if (playlist.smart) {
+        await repository.deleteSmart(playlist.id);
+      } else {
+        await repository.delete(playlist.id);
+      }
     } catch (e) {
       if (mounted) {
         showErrorSnackBar(context, e, prefix: 'Could not delete playlist');
@@ -127,6 +142,82 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
     );
   }
 
+  /// Opens the editor, for a new smart playlist or for [playlist]'s rules, and
+  /// reloads the list when something was saved.
+  Future<void> _edit([PlaylistModel? playlist]) async {
+    final saved = await Navigator.push<PlaylistModel>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SmartPlaylistEditor(playlist: playlist),
+      ),
+    );
+    if (saved != null && mounted) await _refresh();
+  }
+
+  /// What a long press does: delete an ordinary playlist (after asking),
+  /// offer to edit or delete a smart playlist of the reader's, and nothing for
+  /// a built-in one, which can be neither.
+  VoidCallback? _longPress(PlaylistModel playlist) {
+    if (playlist.builtIn) return null;
+    if (!playlist.smart) return () => _showDeleteDialog(playlist);
+    return () => _showSmartMenu(playlist);
+  }
+
+  void _showSmartMenu(PlaylistModel playlist) {
+    const t = TempoTokens.type;
+    const z = TempoTokens.size;
+    const sp = TempoTokens.space;
+    showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      builder: (ctx) {
+        final c = ctx.colors;
+        return SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SheetHandle(),
+              SizedBox(height: sp.md),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: z.gutter),
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    playlist.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.titleMedium.copyWith(color: c.text),
+                  ),
+                ),
+              ),
+              SizedBox(height: sp.xs),
+              if (playlist.editable)
+                ListTile(
+                  leading: const Icon(Icons.tune_rounded),
+                  title: const Text('Edit rules'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _edit(playlist);
+                  },
+                ),
+              ListTile(
+                leading: Icon(Icons.delete_rounded, color: c.danger),
+                title: Text('Delete', style: TextStyle(color: c.danger)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showDeleteDialog(playlist);
+                },
+              ),
+              SizedBox(height: sp.md),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _open(PlaylistModel playlist) async {
     await Navigator.push(
       context,
@@ -145,7 +236,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
 
   Widget _content(BuildContext context) {
     final value = ref.watch(
-      playlistsProvider(ref.watch(currentServerProvider)),
+      playlistTabProvider(ref.watch(currentServerProvider)),
     );
     if (value.hasValue) return _list(context, value.requireValue);
     return Column(
@@ -157,7 +248,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
             error: (error) => ErrorView(
               title: "Can't load playlists",
               error: error,
-              onRetry: () => ref.invalidate(_playlists),
+              onRetry: _invalidate,
             ),
             data: (_) => const SizedBox.shrink(),
           ),
@@ -192,6 +283,9 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
     }
 
     const sp = TempoTokens.space;
+    // Only a server that has smart playlists lists any (the built-in ones are
+    // there for everyone), so one that has none cannot make them either.
+    final smartAvailable = playlists.any((p) => p.smart);
     final cells = playlists.length + 1; // every playlist, then New playlist
     final rows = (cells + 1) ~/ 2;
 
@@ -201,7 +295,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
         return _PlaylistTile(
           playlist: playlist,
           onTap: () => _open(playlist),
-          onLongPress: () => _showDeleteDialog(playlist),
+          onLongPress: _longPress(playlist),
         );
       }
       if (i == playlists.length) {
@@ -220,6 +314,7 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
             child: _Header(
               count: playlists.length,
               onAdd: _showCreateDialog,
+              onAddSmart: smartAvailable ? _edit : null,
               showBack: widget.showBack,
             ),
           ),
@@ -254,10 +349,18 @@ class _PlaylistsViewState extends ConsumerState<PlaylistsView> {
 /// "3 playlists" in small capitals above the screen title, and the add
 /// button at the end of the row. [count] is null until the list is known.
 class _Header extends StatelessWidget {
-  const _Header({this.count, this.onAdd, this.showBack = false});
+  const _Header({
+    this.count,
+    this.onAdd,
+    this.onAddSmart,
+    this.showBack = false,
+  });
 
   final int? count;
   final VoidCallback? onAdd;
+
+  /// Makes a smart playlist. Null on a server that has none.
+  final VoidCallback? onAddSmart;
   final bool showBack;
 
   @override
@@ -267,6 +370,7 @@ class _Header extends StatelessWidget {
     final c = context.colors;
     final n = count;
     final add = onAdd;
+    final addSmart = onAddSmart;
 
     final header = Padding(
       padding: EdgeInsets.fromLTRB(
@@ -301,6 +405,12 @@ class _Header extends StatelessWidget {
               ],
             ),
           ),
+          if (addSmart != null)
+            IconButton(
+              tooltip: 'New smart playlist',
+              onPressed: addSmart,
+              icon: const Icon(Icons.auto_awesome_rounded),
+            ),
           if (add != null)
             IconButton(
               tooltip: 'New playlist',
@@ -340,7 +450,9 @@ class _PlaylistTile extends StatelessWidget {
 
   final PlaylistModel playlist;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
+
+  /// Null for a playlist that cannot be changed.
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -349,11 +461,16 @@ class _PlaylistTile extends StatelessWidget {
     const sp = TempoTokens.space;
     final c = context.colors;
     final count = countLabel(playlist.trackCount, 'track');
+    final smart = playlist.smart;
 
     return Semantics(
       button: true,
-      label: '${playlist.name}, $count',
-      onLongPressHint: 'Delete playlist',
+      label: smart
+          ? '${playlist.name}, smart playlist, $count'
+          : '${playlist.name}, $count',
+      onLongPressHint: onLongPress == null
+          ? null
+          : (smart ? 'Edit or delete playlist' : 'Delete playlist'),
       excludeSemantics: true,
       onTap: onTap,
       onLongPress: onLongPress,
@@ -368,10 +485,21 @@ class _PlaylistTile extends StatelessWidget {
           children: [
             AspectRatio(
               aspectRatio: 1,
-              child: TempoCover(
-                url: null,
-                accent: context.accent.hex,
-                radius: r.cardAll,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  TempoCover(
+                    url: null,
+                    accent: context.accent.hex,
+                    radius: r.cardAll,
+                  ),
+                  if (smart)
+                    Positioned(
+                      top: sp.xs,
+                      left: sp.xs,
+                      child: const SmartBadge(),
+                    ),
+                ],
               ),
             ),
             SizedBox(height: sp.sm),

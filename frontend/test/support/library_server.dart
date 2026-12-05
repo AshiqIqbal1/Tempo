@@ -16,6 +16,10 @@ class LibraryServer {
   List<Map<String, dynamic>> artists;
   List<Map<String, dynamic>> playlists = [];
 
+  /// The smart playlists the v1 route lists (built-ins and the reader's own).
+  /// Left null, the route is absent, as on a server that predates them.
+  List<Map<String, dynamic>>? smartPlaylists;
+
   /// Every request fails, as if the server were unreachable.
   bool fail = false;
 
@@ -53,6 +57,10 @@ class LibraryServer {
         return jsonResponse(manyTracks(3));
       case '/playlists':
         return jsonResponse(playlists);
+      case '/api/v1/playlists':
+        final smart = smartPlaylists;
+        if (smart == null) return http.Response('not found', 404);
+        return jsonResponse({'items': smart, 'next': null});
     }
     return http.Response('not found', 404);
   }

@@ -39,6 +39,11 @@ class _Server {
 
   int get lists => log.where((l) => l == 'GET /playlists').length;
 
+  /// What the screen asked for apart from the list of smart playlists, which
+  /// is `smart_playlists_test.dart`'s to check.
+  List<String> get legacyLog =>
+      log.where((l) => !l.startsWith('GET /api/v1/playlists')).toList();
+
   Future<http.Response> handle(http.Request req) async {
     final key = '${req.method} ${req.url.path}';
     log.add(req.url.hasQuery ? '$key?${req.url.query}' : key);
@@ -316,7 +321,10 @@ void main() {
       server,
     ) async {
       await _open(tester);
-      expect(server.log, ['GET /playlists']);
+      expect(
+        server.log,
+        unorderedEquals(['GET /playlists', 'GET /api/v1/playlists?limit=500']),
+      );
     });
 
     _serverTest('a tap opens that playlist; coming back reloads the list', (
@@ -360,7 +368,7 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await _settleRoute(tester);
       expect(find.byType(AlertDialog), findsNothing);
-      expect(server.log, ['GET /playlists']);
+      expect(server.legacyLog, ['GET /playlists']);
     });
 
     _serverTest('confirming sends DELETE for that playlist and reloads', (
@@ -374,7 +382,7 @@ void main() {
       await tester.tap(find.text('Delete'));
       await _settleRoute(tester);
       await settleScreen(tester);
-      expect(server.log, [
+      expect(server.legacyLog, [
         'GET /playlists',
         'DELETE /playlists/2',
         'GET /playlists',
@@ -405,7 +413,7 @@ void main() {
       await _settleRoute(tester);
       expect(_dialog(), findsOneWidget);
       // Opening and cancelling never touches the server.
-      expect(server.log, ['GET /playlists']);
+      expect(server.legacyLog, ['GET /playlists']);
     });
 
     _serverTest('creating posts the trimmed name as json, then reloads', (
@@ -420,7 +428,7 @@ void main() {
       await tester.tap(find.text('Create'));
       await _settleRoute(tester);
       await settleScreen(tester);
-      expect(server.log, [
+      expect(server.legacyLog, [
         'GET /playlists',
         'POST /playlists',
         'GET /playlists',
@@ -442,7 +450,7 @@ void main() {
       await tester.tap(find.text('Create'));
       await _settleRoute(tester);
       expect(_dialog(), findsOneWidget);
-      expect(server.log, ['GET /playlists']);
+      expect(server.legacyLog, ['GET /playlists']);
     });
 
     _serverTest('pull to refresh reloads; a failed refresh keeps the list', (
@@ -562,7 +570,9 @@ void main() {
       server,
     ) async {
       final reply = Completer<http.Response>();
-      server.override = (_) => reply.future;
+      server.override = (req) => req.url.path == '/playlists'
+          ? reply.future
+          : Future.value(http.Response('not found', 404));
       await _open(tester);
       expect(find.text('Playlists'), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
