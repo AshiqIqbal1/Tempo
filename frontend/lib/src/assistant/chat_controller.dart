@@ -6,6 +6,7 @@ import 'package:tempo/src/assistant/backend.dart';
 import 'package:tempo/src/assistant/chat_state.dart';
 import 'package:tempo/src/assistant/command_runner.dart';
 import 'package:tempo/src/assistant/events.dart';
+import 'package:tempo/src/assistant/history.dart';
 import 'package:tempo/src/assistant/local_commands.dart';
 import 'package:tempo/src/assistant/playback.dart';
 import 'package:tempo/src/assistant/providers.dart';
@@ -140,6 +141,19 @@ class ChatController extends Notifier<ChatState> {
     cancel();
     _undoers.clear();
     state = ChatState(offline: state.offline, limit: state.limit);
+  }
+
+  // ---- history ----
+
+  /// The person's earlier chats, newest first. Throws when the server cannot
+  /// be asked.
+  Future<List<ChatSummary>> listChats() => _backend.chats();
+
+  /// Opens the earlier chat [id] in the thread, to carry on from. Returns
+  /// false, with the thread as it was, when it cannot be read.
+  Future<bool> openChat(int id) async {
+    // TODO(task A): the controller work.
+    throw UnimplementedError();
   }
 
   Future<TurnResult> _refuse(ChatError error) async {
@@ -293,7 +307,7 @@ class ChatController extends Notifier<ChatState> {
       ChatMessage(
         id: replyId,
         role: ChatRole.assistant,
-        step: 'Thinking',
+        steps: const ['Thinking'],
         finished: false,
       ),
     );
@@ -398,6 +412,30 @@ class ChatController extends Notifier<ChatState> {
                 clearUndoable: executor.undoableId == null,
               );
             }
+            onBoundary?.call();
+          case ChoicesEvent():
+            replyStarted();
+            _edit(
+              replyId,
+              (m) => m.copyWith(
+                choices: ChoicesBlock(
+                  question: event.question,
+                  items: event.items,
+                ),
+              ),
+            );
+            onBoundary?.call();
+          case MissingEvent():
+            replyStarted();
+            _edit(
+              replyId,
+              (m) => m.copyWith(
+                missing: MissingBlock(
+                  query: event.query,
+                  closest: event.closest,
+                ),
+              ),
+            );
             onBoundary?.call();
           case ConfirmEvent():
             replyStarted();

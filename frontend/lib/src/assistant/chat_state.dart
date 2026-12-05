@@ -66,6 +66,24 @@ class CardsBlock {
   final int total;
 }
 
+/// The assistant asks which one was meant. Each item is a card with a reason.
+@immutable
+class ChoicesBlock {
+  const ChoicesBlock({required this.question, required this.items});
+
+  final String question;
+  final List<AssistantChoice> items;
+}
+
+/// What was asked for is not in the library, and the nearest matches there are.
+@immutable
+class MissingBlock {
+  const MissingBlock({required this.query, required this.closest});
+
+  final String query;
+  final List<AssistantCard> closest;
+}
+
 /// One thing the assistant did to the player, shown under its reply.
 @immutable
 class ActionNote {
@@ -147,10 +165,12 @@ class ChatMessage {
     required this.id,
     required this.role,
     this.text = '',
-    this.step,
+    this.steps = const [],
     this.cards = const [],
     this.drafts = const [],
     this.actions = const [],
+    this.choices,
+    this.missing,
     this.error,
     this.finished = true,
     this.voice = false,
@@ -162,17 +182,29 @@ class ChatMessage {
   /// Plain text. The model's words are never read as markup.
   final String text;
 
-  /// What the assistant is doing now, while it works.
-  final String? step;
+  /// What the assistant did and is doing, while it works, oldest first. The
+  /// last is the step it is on now; the ones before it are done.
+  final List<String> steps;
+
+  /// The step it is on now, or null.
+  String? get step => steps.isEmpty ? null : steps.last;
   final List<CardsBlock> cards;
   final List<DraftCard> drafts;
   final List<ActionNote> actions;
+
+  /// A question to the person, with the candidates as cards.
+  final ChoicesBlock? choices;
+
+  /// A song that is not in the library, with the nearest matches.
+  final MissingBlock? missing;
   final ChatError? error;
   final bool finished;
 
   /// Said aloud in voice mode rather than typed.
   final bool voice;
 
+  /// [step] adds a step after the ones so far, unless it repeats the last.
+  /// [clearStep] drops them all.
   ChatMessage copyWith({
     String? text,
     String? step,
@@ -180,16 +212,24 @@ class ChatMessage {
     List<CardsBlock>? cards,
     List<DraftCard>? drafts,
     List<ActionNote>? actions,
+    ChoicesBlock? choices,
+    MissingBlock? missing,
     ChatError? error,
     bool? finished,
   }) => ChatMessage(
     id: id,
     role: role,
     text: text ?? this.text,
-    step: clearStep ? null : step ?? this.step,
+    steps: clearStep
+        ? const []
+        : step == null || step == this.step
+        ? steps
+        : [...steps, step],
     cards: cards ?? this.cards,
     drafts: drafts ?? this.drafts,
     actions: actions ?? this.actions,
+    choices: choices ?? this.choices,
+    missing: missing ?? this.missing,
     error: error ?? this.error,
     finished: finished ?? this.finished,
     voice: voice,
