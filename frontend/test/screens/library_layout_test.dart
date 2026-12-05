@@ -183,6 +183,36 @@ void main() {
       );
     }, server: LibraryServer());
 
+    testWithServer('counts smart playlists with the others', (
+      tester,
+      server,
+    ) async {
+      server
+        ..albums = libraryAlbums(4)
+        ..playlists = [
+          {'id': 1, 'name': 'Road Trip', 'track_count': 2},
+        ]
+        ..smartPlaylists = [
+          {
+            'id': -1,
+            'name': 'Recently added',
+            'track_count': 9,
+            'smart': true,
+            'builtin': true,
+          },
+          {'id': 7, 'name': 'Gym', 'track_count': 5, 'smart': true},
+        ];
+      await open(tester, server);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('browse-playlists')),
+          matching: find.text('3'),
+        ),
+        findsOneWidget,
+        reason: 'one plain and two smart, as the Playlists screen lists them',
+      );
+    }, server: LibraryServer());
+
     testWithServer('Albums opens the full album list', (tester, server) async {
       server.albums = libraryAlbums(4);
       await open(tester, server);
