@@ -21,17 +21,19 @@ abstract final class TempoTokens {
 /// Colour tokens. The accent is not here: it comes from each cover (see
 /// `accent.dart`) and falls back to [fallbackAccent].
 ///
-/// The default palette is direction B as drawn. [TempoColors.pureBlack] is
-/// the Appearance setting that swaps the surfaces for darker ones; screens
-/// read the palette in effect through `context.colors`.
+/// The default palette is Dark grey, the page colour the owner chose instead
+/// of near-black: a #121216 page with the panels stepping up from it.
+/// [TempoColors.pureBlack] is the Appearance setting that swaps the surfaces
+/// for darker ones; screens read the palette in effect through
+/// `context.colors`.
 class TempoColors {
   const TempoColors({
-    this.bg = const Color(0xFF0B0B0F),
-    this.surface1 = const Color(0xFF16161C),
-    this.surface2 = const Color(0xFF22222B),
-    this.surface3 = const Color(0xFF2E2E39),
-    this.navSurface = const Color(0xFF1D1D25),
-    this.miniBase = const Color(0xFF15151B),
+    this.bg = const Color(0xFF121216),
+    this.surface1 = const Color(0xFF1C1C22),
+    this.surface2 = const Color(0xFF26262E),
+    this.surface3 = const Color(0xFF32323C),
+    this.navSurface = const Color(0xFF22222A),
+    this.miniBase = const Color(0xFF1A1A20),
   });
 
   /// Pure black background with the panels one step darker, for OLED.
@@ -59,7 +61,10 @@ class TempoColors {
   // Text.
   final Color text = const Color(0xFFF5F5F7);
   final Color textSecondary = const Color(0xFFA1A1AA);
-  final Color textTertiary = const Color(0xFF5E5E68);
+
+  /// Hints and numerals. Lifted a step from the board's #5E5E68 so it keeps
+  /// 3:1 on the Dark grey page, as it had on the old near-black one.
+  final Color textTertiary = const Color(0xFF62626C);
 
   // Accent. Text on an accent is [onAccentDark] or [white], whichever
   // contrasts more (see `onColorFor`).
@@ -370,6 +375,13 @@ class TempoWash {
   final double soft = 0.34;
   final double medium = 0.44;
   final double strong = 0.58;
+
+  /// The Library's Deeper wash: [deepTop] of the accent at the top, [deepMid]
+  /// at [deepMidStop] of [deepHeight], then nothing.
+  final double deepHeight = 760;
+  final double deepTop = 0.5;
+  final double deepMid = 0.16;
+  final double deepMidStop = 0.55;
 
   /// Player background: [playerTop] at the top, [playerMid] at
   /// [playerMidStop], then the page colour.

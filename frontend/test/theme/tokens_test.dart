@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/tempo_style.dart';
 
 /// The direction B values on the Tempo UI board (board.css `.dB` and
 /// board.js `DIRS.B`). If the board changes, this table changes with it.
@@ -8,17 +9,105 @@ void main() {
   const c = TempoTokens.colors;
 
   group('colour tokens match direction B', () {
-    test('surfaces', () {
-      expect(c.bg.toARGB32(), 0xFF0B0B0F);
-      expect(c.surface1.toARGB32(), 0xFF16161C);
-      expect(c.surface2.toARGB32(), 0xFF22222B);
-      expect(c.surface3.toARGB32(), 0xFF2E2E39);
+    test('surfaces are the Dark grey page colour, not black', () {
+      expect(c.bg.toARGB32(), 0xFF121216);
+      expect(c.surface1.toARGB32(), 0xFF1C1C22);
+      expect(c.surface2.toARGB32(), 0xFF26262E);
+      expect(c.surface3.toARGB32(), 0xFF32323C);
+      expect(c.navSurface.toARGB32(), 0xFF22222A);
+      expect(c.miniBase.toARGB32(), 0xFF1A1A20);
+    });
+
+    test('the connect and sign-in screens use the same Dark grey', () {
+      expect(TempoStyle.background.toARGB32(), c.bg.toARGB32());
+      // The dimmest text there still reads on it (3:1 for secondary text).
+      final faint = Color.alphaBlend(TempoStyle.faint, TempoStyle.background);
+      final l1 = relativeLuminance(faint) + 0.05;
+      final l2 = relativeLuminance(TempoStyle.background) + 0.05;
+      expect(l1 / l2, greaterThanOrEqualTo(3));
+    });
+
+    test(
+      'each surface steps up from the page, so cards still read as cards',
+      () {
+        final steps = [c.bg, c.surface1, c.surface2, c.surface3];
+        for (var i = 1; i < steps.length; i++) {
+          expect(
+            relativeLuminance(steps[i]),
+            greaterThan(relativeLuminance(steps[i - 1])),
+            reason: 'surface $i is lighter than the one before',
+          );
+        }
+        expect(
+          relativeLuminance(c.navSurface),
+          greaterThan(relativeLuminance(c.bg)),
+        );
+        expect(
+          relativeLuminance(c.miniBase),
+          greaterThan(relativeLuminance(c.bg)),
+        );
+      },
+    );
+
+    test('contrast on the grey: text, secondary text and the accent read', () {
+      final surfaces = {
+        'bg': c.bg,
+        'surface1': c.surface1,
+        'surface2': c.surface2,
+        'nav': c.navSurface,
+        'mini': c.miniBase,
+      };
+      for (final entry in surfaces.entries) {
+        expect(
+          contrastRatio(c.text, entry.value),
+          greaterThanOrEqualTo(7),
+          reason: 'text on ${entry.key}',
+        );
+        expect(
+          contrastRatio(c.textSecondary, entry.value),
+          greaterThanOrEqualTo(4.5),
+          reason: 'secondary text on ${entry.key}',
+        );
+        expect(
+          contrastRatio(c.fallbackAccent, entry.value),
+          greaterThanOrEqualTo(4.5),
+          reason: 'the accent on ${entry.key}',
+        );
+      }
+      expect(
+        contrastRatio(c.textSecondary, c.surface3),
+        greaterThanOrEqualTo(4.5),
+        reason: 'secondary text on the lightest surface',
+      );
+      // Hints and numerals only: kept at 3:1 on the page, as before.
+      expect(
+        contrastRatio(c.textTertiary, c.bg),
+        greaterThanOrEqualTo(3),
+        reason: 'tertiary text on the page',
+      );
+    });
+
+    test('the mini player tint keeps white text readable', () {
+      for (final accent in [c.fallbackAccent, const Color(0xFFF2B53A)]) {
+        final tint = Color.alphaBlend(
+          accent.withValues(alpha: TempoTokens.wash.tintMini),
+          c.miniBase,
+        );
+        expect(contrastRatio(c.white, tint), greaterThanOrEqualTo(4.5));
+      }
+    });
+
+    test('Pure black stays an option and still swaps only the surfaces', () {
+      final black = TempoTokens.colorsPureBlack;
+      expect(black.bg.toARGB32(), 0xFF000000);
+      expect(black.surface1.toARGB32(), 0xFF0C0C10);
+      expect(black.text, c.text);
     });
 
     test('text', () {
       expect(c.text.toARGB32(), 0xFFF5F5F7);
       expect(c.textSecondary.toARGB32(), 0xFFA1A1AA);
-      expect(c.textTertiary.toARGB32(), 0xFF5E5E68);
+      expect(c.textTertiary.toARGB32(), 0xFF62626C);
     });
 
     test('accent fallback, on-accent text and status colours', () {
@@ -196,10 +285,13 @@ void main() {
   group('one ThemeData from the tokens', () {
     final theme = buildTempoTheme();
 
-    test('is dark with the direction B background', () {
+    test('is dark with the Dark grey background on every screen', () {
       expect(theme.brightness, Brightness.dark);
       expect(theme.scaffoldBackgroundColor, c.bg);
+      expect(theme.scaffoldBackgroundColor.toARGB32(), 0xFF121216);
       expect(theme.colorScheme.surface, c.bg);
+      expect(theme.canvasColor.toARGB32(), 0xFF121216);
+      expect(theme.appBarTheme.backgroundColor!.toARGB32(), 0xFF121216);
     });
 
     test('text theme uses the token styles', () {

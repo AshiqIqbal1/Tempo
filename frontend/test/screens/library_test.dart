@@ -351,8 +351,11 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.byTooltip('Back'), findsNothing);
-      expect(find.text('1 artist'), findsNothing);
-      expect(find.text('Artists'), findsOneWidget, reason: 'the section title');
+      expect(find.byType(ArtistBrowser), findsNothing);
+      // Back on the Library: the section title, and the Artists card on the
+      // Browse shelf with its count.
+      expect(find.text('Artists'), findsNWidgets(2));
+      expect(find.text('1 artist'), findsOneWidget);
     });
 
     screenTest('no artists yet', (tester, server) async {

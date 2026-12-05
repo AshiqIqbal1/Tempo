@@ -237,9 +237,11 @@ class HomeScreen extends ConsumerStatefulWidget {
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-/// The tabs of the app shell. Each is looked up by name, never by position,
-/// because the Assistant tab comes and goes with the server.
-enum _Tab { library, search, playlists, assistant, settings }
+/// The tabs of the app shell, in the order the bar shows them: Library,
+/// Search, Ask (the Assistant) in the middle, Playlists, Settings. Each is
+/// looked up by name, never by position, because the Ask tab comes and goes
+/// with the server.
+enum _Tab { library, search, assistant, playlists, settings }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   _Tab _selected = _Tab.library;
@@ -310,7 +312,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       selectedIcon: Icons.queue_music_rounded,
     ),
     _Tab.assistant: TempoNavItem(
-      label: 'Assistant',
+      label: 'Ask',
       icon: Icons.auto_awesome_outlined,
       selectedIcon: Icons.auto_awesome_rounded,
     ),

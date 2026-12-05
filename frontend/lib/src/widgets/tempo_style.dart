@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 /// Colors and text styles shared by the connect screen and the loading,
 /// error and empty states, matching the app's existing dark look.
 abstract final class TempoStyle {
-  static const background = Color(0xFF0A0A0A);
+  /// Dark grey, the same as the app's page colour.
+  static const background = Color(0xFF121216);
   static const error = Colors.redAccent;
 
   static final muted = Colors.white.withValues(alpha: 0.5);

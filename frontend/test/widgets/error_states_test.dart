@@ -15,7 +15,7 @@ Future<FakeServer> _browse(WidgetTester tester) async {
     ..json('GET', '/tracks', [track(1, 'First Song'), track(2, 'Second Song')]);
   await pumpTempo(tester, server: server, savedServerUrl: _saved);
   await tester.pumpAndSettle();
-  expect(find.text('Album One'), findsOneWidget, reason: 'Recently added');
+  expect(find.text('Album One'), findsWidgets, reason: 'Recently added');
   return server;
 }
 
@@ -65,7 +65,7 @@ void main() {
       server.down = true;
       await tester.tap(find.text('See all'));
       await tester.pumpAndSettle();
-      expect(find.text('Album One'), findsOneWidget);
+      expect(find.text('Album One'), findsWidgets);
       expect(find.text('Retry'), findsNothing);
       expect(tester.takeException(), isNull);
     });

@@ -91,9 +91,13 @@ void main() {
         find.descendant(of: circle, matching: find.byType(RawImage)),
         findsOneWidget,
       );
-      expect(asked.photos, [_photoUrl(_hashA)]);
+      // The Browse shelf's Artists card draws the same photo, so the address
+      // is asked for by both, and by nothing else.
+      expect(asked.photos.toSet(), {_photoUrl(_hashA)});
       expect(
-        tester.getSize(find.byType(ArtistPhoto).first),
+        tester.getSize(
+          find.descendant(of: circle, matching: find.byType(ArtistPhoto)),
+        ),
         const Size(72, 72),
       );
     });

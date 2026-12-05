@@ -252,7 +252,7 @@ void main() {
     });
 
     test('the theme follows the switch', () {
-      expect(buildTempoTheme().scaffoldBackgroundColor.toARGB32(), 0xFF0B0B0F);
+      expect(buildTempoTheme().scaffoldBackgroundColor.toARGB32(), 0xFF121216);
       final t = buildTempoTheme(pureBlack: true);
       expect(t.scaffoldBackgroundColor.toARGB32(), 0xFF000000);
       expect(

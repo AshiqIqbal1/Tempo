@@ -42,7 +42,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text(_emptyText), findsNothing);
-    expect(find.text('Album One'), findsOneWidget, reason: 'Recently added');
+    expect(find.text('Album One'), findsWidgets, reason: 'Recently added');
   });
 
   testWidgets('Refresh on the empty state shows progress and any failure', (
@@ -93,7 +93,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Library'), findsWidgets);
-      expect(find.text('Album One'), findsOneWidget, reason: 'Recently added');
+      expect(find.text('Album One'), findsWidgets, reason: 'Recently added');
       expect(find.text('Retry'), findsNothing);
     },
   );

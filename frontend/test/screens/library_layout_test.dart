@@ -16,10 +16,11 @@ import 'package:tempo/src/widgets/track_row.dart';
 import '../support/library_server.dart';
 import '../support/screen_harness.dart';
 
-/// The Library layout from the S01-B mockup plus the Browse row (Option A):
-/// greeting and title, the Continue listening hero, a Browse row (Albums,
-/// Songs, Playlists), Recently added covers with See all, then Artists with
-/// All, above the mini player and nav bar.
+/// The Library layout the owner built ("Where you left off"): greeting and
+/// title, the Continue listening hero, Recently added covers with See all,
+/// Artists with All, a Browse shelf (Artists, Albums, Songs, Playlists) and
+/// the Recommendations grid, above the mini player and nav bar. The order, the
+/// shelf and the picks have their own tests in library_page_test.dart.
 ///
 /// Each group is one criterion or edge case from the Library brief.
 void main() {
@@ -94,26 +95,28 @@ void main() {
 
   group('order from top to bottom', () {
     testWithServer(
-      'greeting, title, hero, Browse, Recently added, then Artists',
+      'greeting, title, hero, Recently added, Artists, Browse, Recommendations',
       (tester, server) async {
         server
           ..albums = libraryAlbums(8)
           ..artists = libraryArtists(6);
-        await open(tester, server, height: 1400);
+        await open(tester, server, height: 2000);
 
         double top(Finder f) => tester.getTopLeft(f).dy;
         final greeting = top(find.textContaining('Good '));
         final title = top(find.text('Library'));
         final hero = top(find.byKey(const Key('library-hero')));
-        final browse = top(find.byKey(const Key('browse-albums')));
         final recent = top(find.text('Recently added'));
-        final artists = top(find.text('Artists'));
+        final artists = top(find.text('Artists').first);
+        final browse = top(find.byKey(const Key('browse-albums')));
+        final picks = top(find.text('Recommendations'));
 
         expect(greeting, lessThan(title));
         expect(title, lessThan(hero));
-        expect(hero, lessThan(browse));
-        expect(browse, lessThan(recent));
+        expect(hero, lessThan(recent));
         expect(recent, lessThan(artists));
+        expect(artists, lessThan(browse));
+        expect(browse, lessThan(picks));
         expect(tester.takeException(), isNull);
       },
       server: LibraryServer(),
@@ -127,24 +130,32 @@ void main() {
       expect(find.text("Today's mixes"), findsNothing);
       expect(find.text('Daily Mix'), findsNothing);
       expect(find.text('Discovery'), findsNothing);
-      expect(find.text('All songs'), findsNothing);
+      expect(
+        find.text('All songs'),
+        findsOneWidget,
+        reason: 'only the line on the Songs card, not the old row',
+      );
       expect(find.byType(TrackRow), findsNothing);
       expect(find.text('Shuffle'), findsNothing, reason: 'it moved to Songs');
-      // The Artists and Albums door tiles are the Browse row now, so each
-      // name appears once: the Albums chip, and the Artists section title.
+      // Albums is a card on the Browse shelf. Artists is both the row's
+      // section title and a card on the shelf.
       expect(find.text('Albums'), findsOneWidget);
-      expect(find.text('Artists'), findsOneWidget);
+      expect(find.text('Artists'), findsNWidgets(2));
     }, server: LibraryServer());
   });
 
-  group('Browse row', () {
-    testWithServer('shows Albums, Songs and Playlists', (tester, server) async {
+  group('Browse shelf', () {
+    testWithServer('shows Artists, Albums, Songs and Playlists', (
+      tester,
+      server,
+    ) async {
       server
         ..albums = libraryAlbums(4)
         ..playlists = [
           {'id': 1, 'name': 'Road Trip', 'track_count': 2},
         ];
       await open(tester, server);
+      expect(find.byKey(const Key('browse-artists')), findsOneWidget);
       expect(find.byKey(const Key('browse-albums')), findsOneWidget);
       expect(find.byKey(const Key('browse-songs')), findsOneWidget);
       expect(find.byKey(const Key('browse-playlists')), findsOneWidget);
@@ -161,25 +172,32 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const Key('browse-albums')),
-          matching: find.text('4'),
+          matching: find.text('4 albums'),
         ),
         findsOneWidget,
       );
       expect(
         find.descendant(
           of: find.byKey(const Key('browse-playlists')),
-          matching: find.text('2'),
+          matching: find.text('2 playlists'),
         ),
         findsOneWidget,
       );
-      // A song count would need the whole library; the chip has none.
+      // A song count would need the whole library; the card says All songs.
       expect(
         find.descendant(
           of: find.byKey(const Key('browse-songs')),
           matching: find.byType(Text),
         ),
+        findsNWidgets(2),
+        reason: 'the name and All songs',
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('browse-songs')),
+          matching: find.text('All songs'),
+        ),
         findsOneWidget,
-        reason: 'only the label',
       );
     }, server: LibraryServer());
 
@@ -190,7 +208,13 @@ void main() {
       await tester.tap(find.byKey(const Key('browse-albums')));
       await settleScreen(tester);
       expect(find.byType(AlbumBrowser), findsOneWidget);
-      expect(find.text('4 albums'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlbumBrowser),
+          matching: find.text('4 albums'),
+        ),
+        findsOneWidget,
+      );
     }, server: LibraryServer());
 
     testWithServer('Songs opens the full song list with Shuffle', (
@@ -343,7 +367,7 @@ void main() {
         await open(tester, server);
         expect(find.text('Could not load albums'), findsOneWidget);
         expect(find.byKey(const Key('browse-albums')), findsOneWidget);
-        expect(find.text('Artists'), findsOneWidget);
+        expect(find.text('Artists'), findsNWidgets(2));
         expect(tester.takeException(), isNull);
 
         server.failingPaths.clear();
@@ -384,7 +408,13 @@ void main() {
       await tester.tap(find.text('All'));
       await settleScreen(tester);
       expect(find.byType(ArtistBrowser), findsOneWidget);
-      expect(find.text('3 artists'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(ArtistBrowser),
+          matching: find.text('3 artists'),
+        ),
+        findsOneWidget,
+      );
     }, server: LibraryServer());
 
     testWithServer('tapping an artist opens that artist', (
@@ -496,16 +526,19 @@ void main() {
     }, server: LibraryServer());
 
     testWithServer(
-      'a landscape phone reflows without overflow and still reaches Artists',
+      'a landscape phone reflows without overflow and still reaches Browse '
+      'and Recommendations',
       (tester, server) async {
         server
           ..albums = libraryAlbums(8)
           ..artists = libraryArtists(8);
         await open(tester, server, width: 740, height: 360);
         expect(tester.takeException(), isNull);
-        expect(find.text('Albums'), findsWidgets);
-        await scrollTo(tester, find.text('Artists'));
-        expect(find.text('Artists'), findsWidgets);
+        expect(find.text('Library'), findsOneWidget);
+        await scrollTo(tester, find.byKey(const Key('browse-albums')));
+        expect(find.byKey(const Key('browse-albums')), findsOneWidget);
+        await scrollTo(tester, find.text('Recommendations'));
+        expect(find.text('Recommendations'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
       server: LibraryServer(),
@@ -528,6 +561,7 @@ void main() {
       (tester, server) async {
         server.tracks = manyTracks(250);
         await open(tester, server);
+        await scrollTo(tester, find.byKey(const Key('browse-songs')));
         await tester.tap(find.byKey(const Key('browse-songs')));
         await settleScreen(tester);
         final pages = server.to('/tracks');
