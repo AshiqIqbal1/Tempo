@@ -20,6 +20,7 @@ import (
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/scanner"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/transcode"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/voice"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/waveform"
 )
 
@@ -123,6 +124,10 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 		defer assist.Close()
 	}
 
+	// Voice commands run on the server's own library, with no provider or key,
+	// so they are always on.
+	voiceCommands := voice.NewResolver(voice.NewStoreLibrary(database))
+
 	router := api.NewRouter(api.Options{
 		Store:          database,
 		MusicDir:       cfg.MusicDir,
@@ -133,6 +138,7 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 		Transcoder:     transcoder,
 		Waveforms:      waveforms,
 		Assistant:      assist,
+		Voice:          voiceCommands,
 		Hasher:         hasher,
 		SetupCode:      setupCode,
 		TrustedProxies: cfg.TrustedProxies,

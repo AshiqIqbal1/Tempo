@@ -335,6 +335,7 @@ The routes of the server, from its router. Routes are also reachable under `/api
 | GET | `/api/v1/assistant/status` | session | Whether the assistant is on, its model, health and your limits |
 | GET | `/api/v1/assistant/consent` | session | What is sent to the provider, for a client to show; 503 while the assistant is off |
 | POST | `/api/v1/assistant/chat` | session | One message, answered as a stream of server-sent events |
+| POST | `/api/v1/voice/resolve` | session | What you said (`{"text":"play munbe vaa"}`) as an action and how sure it is, without the assistant |
 
 ## Frontend
 
@@ -427,6 +428,7 @@ frontend/lib/src/
 
 - [docs/api.md](docs/api.md): the two route trees, errors, pagination, covers, search, streaming quality, waveforms
 - [docs/assistant.md](docs/assistant.md): the assistant's limits, storage, safety and chat events
+- [docs/voice.md](docs/voice.md): voice commands that run on the server without the assistant, and how sure they are
 - [docs/operations.md](docs/operations.md): library scans, schema upgrades and the database
 - [CONTRIBUTING.md](CONTRIBUTING.md): building and testing
 

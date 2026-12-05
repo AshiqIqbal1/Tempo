@@ -98,6 +98,10 @@ The cache is controlled by `TEMPO_TRANSCODE_CACHE_DIR`, `TEMPO_TRANSCODE_CACHE_M
 
 `POST /api/v1/history/plays` records one play of one track for the signed-in user: `{"track_id":7,"started_at":"2026-12-04T09:00:00Z","played_ms":31000,"source":"album"}`. Only `track_id` is required. `started_at` is an RFC 3339 time and defaults to now (it may not be more than 5 minutes ahead of the server), `played_ms` defaults to 0 and `source` is a short label such as `album` or `search`, up to 32 bytes. The reply is `201` with the id of the stored play, and a track that does not exist is a `404`. The assistant reads these plays when a user asks about their listening history, only the asking user's own.
 
+## Voice commands
+
+`POST /api/v1/voice/resolve` takes `{"text":"play munbe vaa"}`, what a phone's speech recognizer heard, and answers with the action to carry out, what it chose, a confidence from 0 to 100 and the runner-up's score, or `{"match":false,...}` when it is not a command it owns or nothing in the library is close. It changes nothing and needs no assistant. The actions, the scores and the log line are described in [Voice commands](voice.md).
+
 ## Library scans
 
 `GET /scan` (admin only) reports what the scans are doing:
