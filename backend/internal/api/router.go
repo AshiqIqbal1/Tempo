@@ -14,6 +14,7 @@ import (
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/scanner"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/transcode"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/voice"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/waveform"
 )
 
@@ -115,6 +116,9 @@ type Options struct {
 	// Assistant serves the /api/v1/assistant routes. It may be nil, in which case
 	// the assistant is reported off and chat is refused. The caller closes it.
 	Assistant *assistant.Service
+	// Voice serves POST /api/v1/voice/resolve. It may be nil, in which case the
+	// route answers 503. It needs no provider, key or network.
+	Voice *voice.Resolver
 	// SetupCode is the one-time code that creates the first admin through
 	// POST /setup. Leave it empty when an admin exists or setup is closed.
 	SetupCode string
@@ -141,6 +145,7 @@ type Router struct {
 	transcoder *transcode.Manager
 	waveforms  *waveform.Analyzer
 	assistant  *assistant.Service
+	voice      *voice.Resolver
 
 	hasher      PasswordHasher
 	now         func() time.Time
@@ -172,6 +177,7 @@ func NewRouter(opts Options) *Router {
 		transcoder: opts.Transcoder,
 		waveforms:  opts.Waveforms,
 		assistant:  opts.Assistant,
+		voice:      opts.Voice,
 
 		hasher:         opts.Hasher,
 		now:            opts.Now,
@@ -238,6 +244,9 @@ func NewRouter(opts Options) *Router {
 	a.handleV1("GET /assistant/status", a.assistantStatus)
 	a.handleV1("GET /assistant/consent", a.assistantConsent)
 	a.handleV1("POST /assistant/chat", a.assistantChat)
+
+	// New in /api/v1 only: what a person said, resolved to an action without a model.
+	a.handleV1("POST /voice/resolve", a.voiceResolve)
 
 	// Routes that are the same in both trees.
 	a.publicBoth("GET /health", a.health)

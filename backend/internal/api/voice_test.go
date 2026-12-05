@@ -1,0 +1,206 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/voice"
+)
+
+const resolvePath = "/api/v1/voice/resolve"
+
+// useVoice switches the voice resolver on in the environment's router.
+func (e *testEnv) useVoice() {
+	e.t.Helper()
+	e.opts.Voice = voice.NewResolver(voice.NewStoreLibrary(e.store))
+	e.handler = NewRouter(e.opts)
+}
+
+func (e *testEnv) resolve(text string, headers ...string) (voice.Result, int) {
+	e.t.Helper()
+	body, _ := json.Marshal(map[string]string{"text": text})
+	rec := e.postJSON(resolvePath, string(body), headers...)
+	var res voice.Result
+	if rec.Code == http.StatusOK {
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			e.t.Fatalf("reply is not a result: %q: %v", rec.Body.String(), err)
+		}
+	}
+	return res, rec.Code
+}
+
+func TestVoiceResolveAnswersAPhrase(t *testing.T) {
+	e := newEnv(t)
+	e.useVoice()
+	id := e.addTrack(models.Track{Title: "Get Lucky", Artist: "Daft Punk", Album: "Random Access Memories", Year: 2013, Duration: 248})
+	e.addTrack(models.Track{Title: "Instant Crush", Artist: "Daft Punk", Album: "Random Access Memories"})
+
+	rec := e.postJSON(resolvePath, `{"text":"Play get lucky."}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %q", rec.Code, rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store: what a person said is not for a cache", cc)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"match", "action", "confident", "confidence", "runner_up", "name", "subtitle", "mode", "tracks", "total"} {
+		if _, ok := raw[field]; !ok {
+			t.Errorf("the reply has no %q: %v", field, raw)
+		}
+	}
+	var res voice.Result
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	want := voice.Card{ID: id, Title: "Get Lucky", Artist: "Daft Punk", Album: "Random Access Memories", Year: 2013, Seconds: 248}
+	if !res.Match || res.Action != voice.PlaySong || !res.Confident || res.Confidence != 100 || res.RunnerUp != 0 ||
+		res.Name != "Get Lucky" || res.Subtitle != "Daft Punk" || res.Mode != "replace" ||
+		len(res.Tracks) != 1 || res.Tracks[0] != want || res.Total != 1 {
+		t.Errorf("result = %+v, want a confident play of %+v", res, want)
+	}
+
+	// A spelling by sound still finds it.
+	res, _ = e.resolve("play get luckee")
+	if !res.Match || res.Name != "Get Lucky" {
+		t.Errorf("play get luckee = %+v", res)
+	}
+}
+
+func TestVoiceResolveWithNoMatchIsStillA200(t *testing.T) {
+	e := newEnv(t)
+	e.useVoice()
+	e.addTrack(models.Track{Title: "Get Lucky", Artist: "Daft Punk"})
+	for _, say := range []string{"tell me a joke", "play despacito", "play something relaxing", "pause"} {
+		res, code := e.resolve(say)
+		if code != http.StatusOK || res.Match || res.Action != "" || res.Confidence != 0 || res.Tracks != nil {
+			t.Errorf("%q = %d %+v, want 200 and no match", say, code, res)
+		}
+	}
+	rec := e.postJSON(resolvePath, `{"text":"tell me a joke"}`)
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"match":false,"confident":false,"confidence":0,"runner_up":0}` {
+		t.Errorf("no-match body = %s", got)
+	}
+}
+
+func TestVoiceResolveNeedsASession(t *testing.T) {
+	e := newEnv(t)
+	e.useVoice()
+	assertError(t, e.postJSON(resolvePath, `{"text":"play get lucky"}`, anonymous...), http.StatusUnauthorized, "unauthorized")
+	assertError(t, e.postJSON(resolvePath, `{"text":"play get lucky"}`, bearer("not-a-token")...), http.StatusUnauthorized, "session_expired")
+}
+
+func TestVoiceResolveChecksTheRequest(t *testing.T) {
+	e := newEnv(t)
+	e.useVoice()
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"not json", `play get lucky`},
+		{"no text", `{}`},
+		{"empty text", `{"text":""}`},
+		{"blank text", `{"text":"   \n "}`},
+		{"text is not a string", `{"text":7}`},
+		{"unknown field", `{"text":"play get lucky","user_id":2}`},
+		{"a NUL", `{"text":"play get\u0000 lucky"}`},
+		{"too long", `{"text":"` + strings.Repeat("play ", 100) + `"}`},
+		{"two documents", `{"text":"play get lucky"}{"text":"x"}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assertError(t, e.postJSON(resolvePath, tc.body), http.StatusBadRequest, "bad_request")
+		})
+	}
+	big := strings.NewReader(`{"text":"` + strings.Repeat("a", 100<<10) + `"}`)
+	rec := e.do(http.MethodPost, resolvePath, big, "Content-Type", "application/json")
+	assertError(t, rec, http.StatusRequestEntityTooLarge, "payload_too_large")
+}
+
+func TestVoiceResolveIsOffUntilTheServerHasIt(t *testing.T) {
+	e := newEnv(t) // no resolver
+	assertError(t, e.postJSON(resolvePath, `{"text":"play get lucky"}`), http.StatusServiceUnavailable, "voice_unavailable")
+}
+
+// It does not need the assistant: no provider, no key, nothing leaves the server.
+func TestVoiceResolveWorksWithTheAssistantOff(t *testing.T) {
+	e := newEnv(t)
+	e.useVoice()
+	if e.opts.Assistant != nil {
+		t.Fatal("the test needs the assistant off")
+	}
+	e.addTrack(models.Track{Title: "Get Lucky", Artist: "Daft Punk"})
+	if res, code := e.resolve("play get lucky"); code != http.StatusOK || !res.Match {
+		t.Errorf("= %d %+v", code, res)
+	}
+}
+
+// A person only ever hears their own playlists, and the shared ones.
+func TestVoiceResolveNeverUsesAnotherUsersPlaylist(t *testing.T) {
+	e := newEnv(t)
+	e.useVoice()
+	id := e.addTrack(models.Track{Title: "Get Lucky", Artist: "Daft Punk"})
+	e.addPlaylist("Private Mix", id) // the admin's
+	_, bobToken := e.newAccount("bob", "bob-password-1", models.RoleUser)
+
+	if res, _ := e.resolve("play my private mix playlist"); !res.Match || res.Action != voice.PlayPlaylist || res.Name != "Private Mix" {
+		t.Errorf("the owner asking = %+v", res)
+	}
+	if res, _ := e.resolve("play my private mix playlist", bearer(bobToken)...); res.Match {
+		t.Errorf("another user asking = %+v, want no match", res)
+	}
+	if res, _ := e.resolve("add this to private mix", bearer(bobToken)...); res.Match {
+		t.Errorf("another user adding to it = %+v, want no match", res)
+	}
+}
+
+// The timing log says how long it took and what it decided, and never what was
+// said or what the library holds.
+func TestVoiceResolveLogsTimingsNotWords(t *testing.T) {
+	e := newEnv(t)
+	e.useVoice()
+	e.addTrack(models.Track{Title: "Zanzibar Sunrise", Artist: "Quokka Orchestra"})
+
+	e.resolve("play zanzibar sunrise")
+	e.resolve("play zanzibar sunrize")
+	e.resolve("tell me a quokka joke")
+
+	var lines []map[string]any
+	for _, entry := range e.logs.entries(t) {
+		if entry["msg"] == "voice resolve" {
+			lines = append(lines, entry)
+		}
+	}
+	if len(lines) != 3 {
+		t.Fatalf("%d voice resolve log lines, want 3:\n%s", len(lines), e.logs.String())
+	}
+	first := lines[0]
+	for _, key := range []string{"request_id", "intent", "kind", "stage", "outcome", "action", "confident", "confidence", "runner_up",
+		"candidates", "parse_ms", "index_ms", "scan_ms", "build_ms", "total_ms"} {
+		if _, ok := first[key]; !ok {
+			t.Errorf("the log line has no %q: %v", key, first)
+		}
+	}
+	if first["outcome"] != "match" || first["action"] != "play_song" || first["stage"] != "index" || first["confident"] != true {
+		t.Errorf("first line = %v", first)
+	}
+	if total, _ := first["total_ms"].(float64); total <= 0 {
+		t.Errorf("total_ms = %v, want a time", first["total_ms"])
+	}
+	if lines[1]["stage"] != "scan" {
+		t.Errorf("a misspelling should have needed the scan: %v", lines[1])
+	}
+	if lines[2]["outcome"] != "no match" || lines[2]["reason"] != "not a command" {
+		t.Errorf("third line = %v", lines[2])
+	}
+	for _, secret := range []string{"zanzibar", "sunrise", "sunrize", "quokka", "orchestra", "joke"} {
+		if strings.Contains(strings.ToLower(e.logs.String()), secret) {
+			t.Errorf("the log holds %q:\n%s", secret, e.logs.String())
+		}
+	}
+}
