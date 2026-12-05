@@ -42,7 +42,8 @@ type Status struct {
 }
 
 // RunFunc performs one scan. It should stop soon after ctx is canceled and
-// report its counts through p while it runs.
+// report its counts through p while it runs. A scan asked to cover only some
+// directories finds them with DirsFrom(ctx); none means the whole music folder.
 type RunFunc func(ctx context.Context, p *Progress) (Summary, error)
 
 // A Manager owns the only scan goroutine. Whatever wants a scan (the server at
@@ -56,6 +57,7 @@ type Manager struct {
 	mu       sync.Mutex
 	running  bool
 	status   Status
+	last     Status // the scan that finished last; State is empty before the first
 	progress *Progress
 	done     chan struct{} // closed when the running scan ends
 }
@@ -69,11 +71,17 @@ func NewManager(ctx context.Context, run RunFunc, logger *slog.Logger) *Manager 
 	return &Manager{ctx: ctx, run: run, log: logger, status: Status{State: StateIdle}}
 }
 
-// Start starts a scan in the background unless one is already running; trigger
-// names the cause in the logs and the status. It returns the status of the scan
-// now running and whether this call started it. After shutdown has begun it
-// starts nothing and returns ErrShuttingDown.
+// Start starts a scan of the whole music folder in the background unless one is
+// already running; trigger names the cause in the logs and the status. It
+// returns the status of the scan now running and whether this call started it.
+// After shutdown has begun it starts nothing and returns ErrShuttingDown.
 func (m *Manager) Start(trigger string) (status Status, started bool, err error) {
+	return m.StartDirs(trigger, nil)
+}
+
+// StartDirs is Start for a scan that covers only dirs, which is what a file
+// watcher asks for after music was copied in. No dirs means the whole folder.
+func (m *Manager) StartDirs(trigger string, dirs []Dir) (status Status, started bool, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.ctx.Err() != nil {
@@ -86,8 +94,16 @@ func (m *Manager) Start(trigger string) (status Status, started bool, err error)
 	m.progress = &Progress{}
 	m.done = make(chan struct{})
 	m.status = Status{State: StateRunning, Trigger: trigger, StartedAt: time.Now()}
-	go m.runScan(trigger, m.status.StartedAt, m.progress, m.done)
+	go m.runScan(trigger, dirs, m.status.StartedAt, m.progress, m.done)
 	return m.statusLocked(), true, nil
+}
+
+// LastRun returns the scan that finished last, and false before any has. A scan
+// that is running is not it: GET /scan shows both.
+func (m *Manager) LastRun() (Status, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.last, m.last.State != ""
 }
 
 // Status returns the current status.
@@ -123,8 +139,12 @@ func (m *Manager) Wait(ctx context.Context) error {
 	}
 }
 
-func (m *Manager) runScan(trigger string, start time.Time, p *Progress, done chan struct{}) {
-	m.log.Info("scan started", "trigger", trigger)
+func (m *Manager) runScan(trigger string, dirs []Dir, start time.Time, p *Progress, done chan struct{}) {
+	if len(dirs) > 0 {
+		m.log.Info("scan started", "trigger", trigger, "dirs", loggedDirs(dirs), "dirs_total", len(dirs))
+	} else {
+		m.log.Info("scan started", "trigger", trigger)
+	}
 
 	var sum Summary
 	var err error
@@ -135,7 +155,11 @@ func (m *Manager) runScan(trigger string, start time.Time, p *Progress, done cha
 				sum, err = p.Snapshot(), fmt.Errorf("scan panicked: %v", r)
 			}
 		}()
-		sum, err = m.run(m.ctx, p)
+		ctx := m.ctx
+		if len(dirs) > 0 {
+			ctx = context.WithValue(ctx, dirsKey{}, dirs)
+		}
+		sum, err = m.run(ctx, p)
 	}()
 
 	finished := time.Now()
@@ -168,7 +192,28 @@ func (m *Manager) runScan(trigger string, start time.Time, p *Progress, done cha
 	// (Wait, GET /scan) also finds its log lines.
 	m.mu.Lock()
 	m.status = st
+	m.last = st
 	m.running = false
 	close(done)
 	m.mu.Unlock()
+}
+
+// maxLoggedDirs limits how many directories the log lists for one scan.
+const maxLoggedDirs = 50
+
+func loggedDirs(dirs []Dir) []string {
+	out := make([]string, 0, min(len(dirs), maxLoggedDirs))
+	for _, d := range dirs[:min(len(dirs), maxLoggedDirs)] {
+		out = append(out, d.Path)
+	}
+	return out
+}
+
+type dirsKey struct{}
+
+// DirsFrom returns the directories a scan was asked to cover, or nil when it
+// covers the whole music folder. A RunFunc passes them to Scan as Options.Dirs.
+func DirsFrom(ctx context.Context) []Dir {
+	dirs, _ := ctx.Value(dirsKey{}).([]Dir)
+	return dirs
 }

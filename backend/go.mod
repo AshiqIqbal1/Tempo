@@ -4,6 +4,7 @@ go 1.26.4
 
 require (
 	github.com/dhowden/tag v0.0.0-20240417053706-3d75831295e8
+	github.com/fsnotify/fsnotify v1.9.0
 	github.com/nfnt/resize v0.0.0-20180221191011-83c6a9932646
 	github.com/wtolson/go-taglib v0.0.0-20210406152913-79209c280058
 	golang.org/x/crypto v0.59.0

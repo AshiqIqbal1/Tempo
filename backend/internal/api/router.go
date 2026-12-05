@@ -85,6 +85,8 @@ type Scans interface {
 	Start(trigger string) (status scanner.Status, started bool, err error)
 	// Status returns the status of the current scan, or of the last one.
 	Status() scanner.Status
+	// LastRun returns the scan that finished last, and false before any has.
+	LastRun() (scanner.Status, bool)
 }
 
 // Options configures the HTTP API.

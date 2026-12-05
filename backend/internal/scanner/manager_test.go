@@ -341,3 +341,97 @@ func TestShutdownStopsARealScanPromptly(t *testing.T) {
 		t.Errorf("%d tracks stored, want the scan to have stopped early", n)
 	}
 }
+
+// C6: a watcher asks for a scan of a few directories. The run function learns
+// which, and the log lists them.
+func TestManagerPassesDirectoriesToTheScanAndLogsThem(t *testing.T) {
+	got := make(chan []Dir, 1)
+	m, sink := newManager(t, context.Background(), func(ctx context.Context, _ *Progress) (Summary, error) {
+		got <- DirsFrom(ctx)
+		return Summary{}, nil
+	})
+	dirs := []Dir{{Path: "/music/A/One", Recursive: true}, {Path: "/music/B"}}
+	if _, began, err := m.StartDirs("watcher", dirs); err != nil || !began {
+		t.Fatalf("StartDirs = began %v, err %v", began, err)
+	}
+	waitIdle(t, m)
+	if run := <-got; len(run) != 2 || run[0] != dirs[0] || run[1] != dirs[1] {
+		t.Errorf("the scan got dirs %v, want %v", run, dirs)
+	}
+	rec := sink.find(t, "scan started")
+	logged, _ := rec["dirs"].([]any)
+	if rec["trigger"] != "watcher" || len(logged) != 2 || logged[0] != "/music/A/One" || logged[1] != "/music/B" {
+		t.Errorf("scan started record = %v, want the trigger and the two directories", rec)
+	}
+
+	// A scan with no directories is a full scan and logs none.
+	m.Start("api")
+	waitIdle(t, m)
+	var full map[string]any
+	for _, r := range sink.records(t) {
+		if r["msg"] == "scan started" && r["trigger"] == "api" {
+			full = r
+		}
+	}
+	if full == nil || full["dirs"] != nil {
+		t.Errorf("full scan started record = %v, want no dirs", full)
+	}
+}
+
+// The directory list in the log stays short however many the watcher found.
+func TestManagerLogsAtMostSomeDirectories(t *testing.T) {
+	m, sink := newManager(t, context.Background(), func(context.Context, *Progress) (Summary, error) { return Summary{}, nil })
+	var dirs []Dir
+	for i := 0; i < 500; i++ {
+		dirs = append(dirs, Dir{Path: fmt.Sprintf("/music/%03d", i), Recursive: true})
+	}
+	m.StartDirs("watcher", dirs)
+	waitIdle(t, m)
+	rec := sink.find(t, "scan started")
+	logged, _ := rec["dirs"].([]any)
+	if len(logged) == 0 || len(logged) > 50 || rec["dirs_total"] != float64(500) {
+		t.Errorf("scan started record lists %d dirs with total %v, want a short list and the total of 500", len(logged), rec["dirs_total"])
+	}
+}
+
+// C6: the last run is kept while the next one runs, so the status can show both.
+func TestManagerKeepsTheLastRunWhileTheNextOneRuns(t *testing.T) {
+	release := make(chan struct{}, 4)
+	var fail bool
+	m, _ := newManager(t, context.Background(), func(context.Context, *Progress) (Summary, error) {
+		<-release
+		if fail {
+			return Summary{Seen: 1}, errors.New("boom")
+		}
+		return Summary{Seen: 3, Added: 3}, nil
+	})
+	if _, ok := m.LastRun(); ok {
+		t.Fatal("LastRun reports a run before any scan")
+	}
+
+	release <- struct{}{}
+	m.Start("startup")
+	st := waitIdle(t, m)
+	last, ok := m.LastRun()
+	if !ok || last.State != StateCompleted || last.FinishedAt == nil || last.Summary.Added != 3 || last.Trigger != "startup" {
+		t.Fatalf("LastRun = %+v, %v, want the startup scan's outcome", last, ok)
+	}
+	if st.FinishedAt == nil || !st.FinishedAt.Equal(*last.FinishedAt) {
+		t.Errorf("Status %+v and LastRun %+v disagree about the finished scan", st, last)
+	}
+
+	fail = true
+	m.Start("schedule")
+	if during, _ := m.LastRun(); during.Trigger != "startup" || during.State != StateCompleted {
+		t.Errorf("LastRun while a scan runs = %+v, want the previous run", during)
+	}
+	if cur := m.Status(); cur.State != StateRunning || cur.Trigger != "schedule" {
+		t.Errorf("Status while running = %+v", cur)
+	}
+	release <- struct{}{}
+	waitIdle(t, m)
+	last, _ = m.LastRun()
+	if last.State != StateFailed || last.Trigger != "schedule" || last.Error == "" {
+		t.Errorf("LastRun after a failed scan = %+v, want it failed with an error", last)
+	}
+}
