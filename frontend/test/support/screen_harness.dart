@@ -521,6 +521,7 @@ Widget host(
   StreamingStorage? streaming,
   Stream<NetworkKind>? network,
   WallpaperAccentSource wallpaper = const FakeWallpaper(null),
+  List<Override> overrides = const [],
 }) {
   return ProviderScope(
     overrides: [
@@ -537,6 +538,7 @@ Widget host(
       wallpaperAccentSourceProvider.overrideWithValue(wallpaper),
       serverUrlProvider.overrideWith(_TestServerUrl.new),
       httpClientProvider.overrideWithValue(_ZoneClient()),
+      ...overrides,
     ],
     child: CoverImages(
       resolver: TestCovers.resolve,

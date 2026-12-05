@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/audio/eq_store.dart';
 import 'package:tempo/src/audio/stream_quality_providers.dart';
 import 'package:tempo/src/auth/auth.dart';
@@ -9,6 +10,7 @@ import 'package:tempo/src/services/server_config.dart';
 import 'package:tempo/src/theme/appearance_providers.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/appearance.dart';
+import 'package:tempo/src/views/assistant/voice_settings.dart';
 import 'package:tempo/src/views/connect_server.dart';
 import 'package:tempo/src/views/streaming_quality.dart';
 import 'package:tempo/src/widgets/equalizer.dart';
@@ -59,6 +61,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const StreamingQualityPage()),
     );
+  }
+
+  void _openVoice() {
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const VoiceSettingsPage()));
   }
 
   void _openAppearance() {
@@ -125,6 +133,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final server = ref.watch(serverUrlProvider);
     final streaming = ref.watch(streamingSettingsProvider);
     final auth = ref.watch(authProvider);
+    final assistantOn = ref.watch(
+      assistantAvailabilityProvider.select((a) => a.visible),
+    );
+    final assistant = ref.watch(assistantSettingsProvider);
 
     return ListView(
       children: [
@@ -169,6 +181,52 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             ),
           ],
         ),
+        if (assistantOn)
+          SettingsGroup(
+            label: 'Assistant',
+            cardKey: const Key('settings-group-Assistant'),
+            children: [
+              SettingsRow(
+                key: const Key('settings-row-voice'),
+                icon: Icons.record_voice_over_outlined,
+                title: 'Voice',
+                subtitle: assistant.voiceName ?? 'Phone default',
+                onTap: _openVoice,
+              ),
+              SettingsRow(
+                key: const Key('settings-row-spoken'),
+                icon: Icons.volume_up_outlined,
+                title: 'Spoken replies',
+                subtitle: 'Say the answer aloud in voice mode',
+                onTap: () => ref
+                    .read(assistantSettingsProvider.notifier)
+                    .setSpokenReplies(!assistant.spokenReplies),
+                trailing: Switch(
+                  key: const Key('settings-switch-spoken'),
+                  value: assistant.spokenReplies,
+                  onChanged: ref
+                      .read(assistantSettingsProvider.notifier)
+                      .setSpokenReplies,
+                ),
+              ),
+              SettingsRow(
+                key: const Key('settings-row-captions'),
+                icon: Icons.closed_caption_outlined,
+                title: 'Captions',
+                subtitle: 'Show the words in voice mode',
+                onTap: () => ref
+                    .read(assistantSettingsProvider.notifier)
+                    .setCaptions(!assistant.captions),
+                trailing: Switch(
+                  key: const Key('settings-switch-captions'),
+                  value: assistant.captions,
+                  onChanged: ref
+                      .read(assistantSettingsProvider.notifier)
+                      .setCaptions,
+                ),
+              ),
+            ],
+          ),
         SettingsGroup(
           label: 'Appearance',
           cardKey: const Key('settings-group-Appearance'),
