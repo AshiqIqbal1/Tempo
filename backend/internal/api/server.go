@@ -16,7 +16,8 @@ const ShutdownTimeout = 8 * time.Second
 
 // NewServer returns an http.Server for h with timeouts that protect against
 // slow or stalled clients. Audio streams lift the read and write deadlines for
-// their own responses (see streamTrack), so long playback is not cut off.
+// their own responses (see streamTrack), so long playback is not cut off. Event
+// streams give every event a write deadline of its own (see newEventStream).
 func NewServer(addr string, h http.Handler, logger *slog.Logger) *http.Server {
 	return &http.Server{
 		Addr:              addr,
