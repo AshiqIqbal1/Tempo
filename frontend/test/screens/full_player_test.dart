@@ -1,5 +1,6 @@
 import 'dart:ui' show SemanticsAction;
 
+import 'package:flutter/cupertino.dart' show CupertinoSlider;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tempo/src/models/track.dart';
@@ -396,14 +397,29 @@ void main() {
       }
     });
 
-    _test('the volume slider sets the volume', (tester) async {
+    _test('there is no volume slider: the phone\'s own buttons set it', (
+      tester,
+    ) async {
       final h = _handler();
       await _open(tester, handler: h);
-      final slider = find.byType(Slider);
-      await tester.ensureVisible(slider);
-      final rect = tester.getRect(slider);
-      await tester.tapAt(Offset(rect.left + rect.width * 0.25, rect.center.dy));
-      expect((h.player as FakePlayer).fakeVolume, lessThan(0.5));
+      expect(find.byType(Slider), findsNothing);
+      expect(find.byType(CupertinoSlider), findsNothing);
+      expect(find.byIcon(Icons.volume_down_rounded), findsNothing);
+      expect(find.byIcon(Icons.volume_up_rounded), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('[Vv]olume')), findsNothing);
+      expect((h.player as FakePlayer).fakeVolume, 1);
+    });
+
+    _test('no volume slider in landscape either', (tester) async {
+      await _open(tester, width: 740, height: 360);
+      expect(find.byType(Slider), findsNothing);
+      expect(find.byIcon(Icons.volume_down_rounded), findsNothing);
+      expect(find.byIcon(Icons.volume_up_rounded), findsNothing);
+    });
+
+    _test('the footer still shows Up next or the queue button', (tester) async {
+      await _open(tester, handler: _handler(playing: 1, of: 3));
+      expect(find.text('UP NEXT'), findsOneWidget);
     });
 
     _test('add to playlist asks the server for the playlists', (tester) async {

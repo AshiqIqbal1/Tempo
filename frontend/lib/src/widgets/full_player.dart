@@ -22,7 +22,8 @@ const _seekStep = Duration(seconds: 10);
 
 /// Now Playing. A bottom sheet over a gradient wash of the song's accent:
 /// cover, title, the waveform (or the plain seek bar until peaks arrive), the
-/// controls, volume, and the next song.
+/// controls, and the next song. There is no volume slider: the phone's own
+/// buttons set the volume.
 class FullPlayer extends ConsumerStatefulWidget {
   const FullPlayer({super.key});
 
@@ -145,8 +146,6 @@ class _Body {
 
   Widget controls() => _Controls(handler: handler);
 
-  Widget volume() => _Volume(handler: handler);
-
   /// The next song, or the queue button when nothing is left.
   Widget footer() => next == null
       ? Center(
@@ -222,11 +221,7 @@ class _Portrait extends StatelessWidget {
                       padding: EdgeInsets.only(bottom: sp.md),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          body.volume(),
-                          SizedBox(height: sp.sm),
-                          body.footer(),
-                        ],
+                        children: [body.footer()],
                       ),
                     ),
                   ],
@@ -268,7 +263,6 @@ class _Landscape extends StatelessWidget {
                       SizedBox(height: sp.sm),
                       body.seek(),
                       body.controls(),
-                      body.volume(),
                       SizedBox(height: sp.xs),
                       body.footer(),
                     ],
@@ -643,40 +637,6 @@ class _PlayButton extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _Volume extends StatelessWidget {
-  const _Volume({required this.handler});
-
-  final TempoAudioHandler handler;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return StreamBuilder<double>(
-      stream: handler.player.volumeStream,
-      builder: (context, snap) {
-        final volume = (snap.data ?? 1.0).clamp(0.0, 1.0);
-        return Row(
-          children: [
-            Icon(
-              Icons.volume_down_rounded,
-              color: c.textSecondary,
-              size: TempoTokens.size.iconSmall,
-            ),
-            Expanded(
-              child: Slider(value: volume, onChanged: handler.player.setVolume),
-            ),
-            Icon(
-              Icons.volume_up_rounded,
-              color: c.textSecondary,
-              size: TempoTokens.size.iconSmall,
-            ),
-          ],
-        );
-      },
     );
   }
 }
