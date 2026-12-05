@@ -48,10 +48,18 @@ type AlbumGroup struct {
 	FirstTrackID int64  `json:"first_track_id"`
 }
 
+// Playlist is a playlist as the lists show it. A smart playlist fills itself
+// from rules (see SmartRules), and its tracks cannot be edited by hand. Smart
+// is left out for an ordinary playlist. BuiltIn marks the ones every user has,
+// which no one can rename, edit or delete; their ids are negative. Rules is
+// set for a smart playlist that its owner made, so an editor can show it.
 type Playlist struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	TrackCount int    `json:"track_count"`
+	ID         int64       `json:"id"`
+	Name       string      `json:"name"`
+	TrackCount int         `json:"track_count"`
+	Smart      bool        `json:"smart,omitempty"`
+	BuiltIn    bool        `json:"builtin,omitempty"`
+	Rules      *SmartRules `json:"rules,omitempty"`
 }
 
 // Waveform is the stored analysis of a track's audio. It is valid only for the

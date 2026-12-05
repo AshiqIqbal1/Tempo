@@ -39,6 +39,7 @@ var migrations = []migration{
 	{7, "each cover stored once, by content hash", migrateV7, reclaimArtSpace},
 	{8, "chat conversations, messages and model usage", migrateV8, nil},
 	{9, "full-text index of track title, artist, album and genre", migrateV9, nil},
+	{10, "when each track was added, smart playlists and settings", migrateV10, nil},
 }
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
@@ -681,5 +682,44 @@ func migrateV9(ctx context.Context, tx *sql.Tx) error {
 			INSERT INTO track_search (rowid, `+names+`)
 				SELECT new.id, `+newValues+` WHERE new.missing_since IS NULL;
 		END`,
+	)
+}
+
+// migrateV10 adds what smart playlists need.
+//
+// tracks.added_at is the Unix time a track joined the library. A scan stamps a
+// new track with its own time and never changes it afterwards, so it survives
+// a retag or a file that goes missing and comes back. The tracks that exist
+// now get the modification time of their file, which is when it reached the
+// disk for most libraries, or the time of the scan that read it when the file
+// has none stored, or 0 (unknown, the oldest) for a track no scan has read
+// since migration 5.
+//
+// A smart playlist is a row of playlists like any other (so it has an owner, a
+// unique name per owner, and goes with its owner), plus a row of
+// smart_playlists that holds its rules as JSON. The built-in smart playlists
+// are not stored: they are rules in the code, evaluated for whoever asks.
+//
+// settings holds server settings an administrator changes through the API.
+// The indexes serve the year filters (a decade is a range of years), the order
+// by date added, and a user's play counts per track.
+func migrateV10(ctx context.Context, tx *sql.Tx) error {
+	return execAll(ctx, tx,
+		`ALTER TABLE tracks ADD COLUMN added_at INTEGER NOT NULL DEFAULT 0`,
+		`UPDATE tracks SET added_at = CASE
+			WHEN mtime_ns > 0 THEN mtime_ns / 1000000000
+			ELSE scanned_at
+		END`,
+		`CREATE TABLE smart_playlists (
+			playlist_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE,
+			rules       TEXT NOT NULL
+		)`,
+		`CREATE TABLE settings (
+			key   TEXT PRIMARY KEY,
+			value TEXT NOT NULL
+		)`,
+		`CREATE INDEX idx_tracks_year ON tracks(year)`,
+		`CREATE INDEX idx_tracks_added ON tracks(added_at, id)`,
+		`CREATE INDEX idx_play_events_user_track ON play_events(user_id, track_id, started_at)`,
 	)
 }

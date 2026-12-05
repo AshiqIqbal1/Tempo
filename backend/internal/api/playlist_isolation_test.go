@@ -59,6 +59,9 @@ func playlistIDs(t *testing.T, e *testEnv, prefix string, auth []string) []int64
 	}
 	ids := make([]int64, 0, len(lists))
 	for _, p := range lists {
+		if p.BuiltIn {
+			continue // every user has the built-in smart playlists; these tests are about stored ones
+		}
 		ids = append(ids, p.ID)
 	}
 	slices.Sort(ids)

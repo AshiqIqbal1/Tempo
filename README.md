@@ -178,6 +178,8 @@ The person enters an invite code in the app by tapping **Have an invite code? Jo
 
 **Playlists are private.** A playlist belongs to the person who made it. `GET /playlists` lists your own playlists and the shared auto playlists, and nobody else's, admins included. Reading, changing or deleting a playlist that belongs to someone else gets `404`, the same answer as for an id that does not exist. A regular user who tries to change an auto playlist gets `403` with the code `system_playlist_read_only`. Two people can each have a playlist called `Favourites`; one person cannot have two with the same name (`409`).
 
+**Smart playlists** fill themselves from rules and are read live: Recently added, Most played, Never played, one per decade in the library, and your own. They read your plays and likes only, never another person's. Their tracks cannot be added or removed by hand (`403`, `smart_playlist_read_only`). The built-in Audiobooks one appears once an admin sets the audiobook folders with `PUT /api/v1/settings/audiobook-folders`. See [Smart playlists](docs/api.md#smart-playlists).
+
 **Rate limits.** After 10 failed attempts for one username within a minute, further attempts get `429` with a `Retry-After` header (seconds); other usernames are not affected. Each client address also gets 30 attempts a minute across login, setup, register and password changes. Behind a reverse proxy every request arrives from the proxy's address, so without `TEMPO_TRUSTED_PROXIES` all clients share those 30, and one client sending bad guesses can lock everyone else out, see [HTTPS](#https).
 
 **Locked out?** Run this on the server. It reads the new password from a file or standard input, not from the command line, and ends every session of that account:
@@ -324,12 +326,17 @@ The routes of the server, from its router. Routes are also reachable under `/api
 | GET | `/artists/tracks?name=...` | session | Tracks by an artist |
 | GET | `/albums` | session | Album list with cover art |
 | GET | `/albums/tracks?album=...&artist=...` | session | Tracks on an album |
-| GET | `/playlists` | session | Your playlists and the shared auto playlists |
+| GET | `/playlists` | session | Your playlists and the shared auto playlists. Under `/api/v1` it also lists the smart playlists, marked `smart` |
 | POST | `/playlists` | session | Create a playlist of yours: `{"name":"..."}` (409 if you already have one with that name) |
-| GET | `/playlists/{id}/tracks?limit=20&offset=0` | session | Tracks in one of your playlists or a shared one (404 for anyone else's) |
-| POST | `/playlists/{id}/tracks` | session | Add a track to one of your playlists: `{"track_id":1}` |
+| GET | `/playlists/{id}/tracks?limit=20&offset=0` | session | Tracks in one of your playlists or a shared one (404 for anyone else's). Under `/api/v1` a smart playlist is read here too |
+| POST | `/playlists/{id}/tracks` | session | Add a track to one of your playlists: `{"track_id":1}` (403 for a smart playlist) |
 | DELETE | `/playlists/{id}/tracks/{trackId}` | session | Remove a track from one of your playlists |
-| DELETE | `/playlists/{id}` | session | Delete one of your playlists |
+| DELETE | `/playlists/{id}` | session | Delete one of your playlists, a smart one included |
+| POST | `/api/v1/smart-playlists` | session | Save a smart playlist of yours: `{"name":"...","rules":{...}}` (409 if you already have a playlist with that name) |
+| POST | `/api/v1/smart-playlists/preview` | session | How many tracks a set of rules keeps for you, without saving: `{"rules":{...}}` |
+| PATCH | `/api/v1/smart-playlists/{id}` | session | Rename one of your smart playlists or replace its rules |
+| GET | `/api/v1/settings/audiobook-folders` | admin | The folders the Audiobooks smart playlist is made from, empty until set |
+| PUT | `/api/v1/settings/audiobook-folders` | admin | Replace them: `{"folders":["Books/Piranesi"]}` |
 | GET | `/api/v1/art/{hash}?size=full\|thumb` | session | A cover by the hash in a track's `art_hash`, cached for a year |
 | GET | `/api/v1/tracks/{id}/waveform` | session | The track's 120 peak levels, 0 to 255, computed on first request |
 | POST | `/api/v1/history/plays` | session | Record that you played a track: `{"track_id":1,"played_ms":31000}` |

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -899,8 +900,8 @@ func TestMigrationV9BackfillsTheSearchIndex(t *testing.T) {
 	}
 	defer database.Close()
 
-	if got := pragmaString(t, conn, "user_version"); got != "9" {
-		t.Errorf("user_version = %q, want 9", got)
+	if got := pragmaString(t, conn, "user_version"); got != strconv.Itoa(latestVersion()) {
+		t.Errorf("user_version = %q, want %d", got, latestVersion())
 	}
 	bak := rawDB(t, path+".pre-v9.bak")
 	if got := pragmaString(t, bak, "user_version"); got != "8" {
@@ -949,8 +950,8 @@ func TestMigrationV9BackfillsTheSearchIndex(t *testing.T) {
 func TestFreshDatabaseHasTheSearchIndex(t *testing.T) {
 	database, path := openTestDB(t)
 	conn := rawDB(t, path)
-	if got := pragmaString(t, conn, "user_version"); got != "9" {
-		t.Errorf("user_version = %q, want 9", got)
+	if got := pragmaString(t, conn, "user_version"); got != strconv.Itoa(latestVersion()) {
+		t.Errorf("user_version = %q, want %d", got, latestVersion())
 	}
 	var sqlText string
 	if err := conn.QueryRow("SELECT sql FROM sqlite_master WHERE name = 'track_search'").Scan(&sqlText); err != nil {

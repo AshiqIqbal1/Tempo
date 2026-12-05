@@ -96,7 +96,7 @@ func (db *DB) PlaylistNames(userID int64) ([]PlaylistName, error) {
 		FROM playlists p
 		LEFT JOIN playlist_tracks pt ON p.id = pt.playlist_id
 		LEFT JOIN tracks t ON t.id = pt.track_id AND t.`+notMissing+`
-		WHERE p.owner_id = ? OR p.kind = 'system'
+		WHERE (p.owner_id = ? OR p.kind = 'system') AND `+notSmart+`
 		GROUP BY p.id
 		ORDER BY p.name, p.id`, userID, userID)
 	if err != nil {
