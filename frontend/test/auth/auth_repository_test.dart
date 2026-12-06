@@ -397,4 +397,63 @@ void main() {
       );
     });
   });
+
+  group('the enrollment flag', () {
+    test('a sign-in reply whose user must enroll says so', () async {
+      answer = (_) => _json({
+        ..._sessionBody(),
+        'user': {
+          ...(_sessionBody()['user'] as Map<String, Object?>),
+          'mfa_enrollment_required': true,
+        },
+      });
+      final session = await _signedIn(repo.login('alice', 'pw'));
+      expect(session.enrollmentRequired, isTrue);
+    });
+
+    test('without the key, or with false, it is not required', () async {
+      answer = (_) => _json(_sessionBody());
+      expect(
+        (await _signedIn(repo.login('alice', 'pw'))).enrollmentRequired,
+        isFalse,
+      );
+      answer = (_) => _json({
+        ..._sessionBody(),
+        'user': {
+          ...(_sessionBody()['user'] as Map<String, Object?>),
+          'mfa_enrollment_required': false,
+        },
+      });
+      expect(
+        (await _signedIn(repo.login('alice', 'pw'))).enrollmentRequired,
+        isFalse,
+      );
+    });
+
+    test('a code step reply carries it too', () async {
+      answer = (_) => _json({
+        ..._sessionBody(),
+        'user': {
+          ...(_sessionBody()['user'] as Map<String, Object?>),
+          'mfa_enrollment_required': true,
+        },
+      });
+      final session = await repo.loginWithCode(
+        const MfaChallenge(token: 'c'),
+        '123456',
+      );
+      expect(session.enrollmentRequired, isTrue);
+    });
+
+    test('it is not part of what is saved on the phone', () {
+      const session = Session(
+        token: 't',
+        username: 'a',
+        role: 'admin',
+        enrollmentRequired: true,
+      );
+      expect(session.toJson().containsKey('enrollmentRequired'), isFalse);
+      expect(Session.fromJson(session.toJson()).enrollmentRequired, isFalse);
+    });
+  });
 }

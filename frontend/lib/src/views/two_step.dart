@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tempo/src/api/api_exception.dart';
+import 'package:tempo/src/auth/auth.dart';
 import 'package:tempo/src/auth/mfa_ports.dart';
 import 'package:tempo/src/auth/mfa_repository.dart';
 import 'package:tempo/src/data/providers.dart';
@@ -78,14 +79,24 @@ enum _Step {
 /// on the screen. They are not logged, saved or kept by a provider, the window
 /// is kept out of screenshots while they show, and a copy on the clipboard is
 /// cleared after a minute and when the page is left.
+///
+/// With [forced] it is the screen an administrator is held on when the server
+/// requires two-step verification of administrators and theirs is not set up
+/// (`mfa_enrollment_required`). It is the same setup, steps and code, but it
+/// opens on the password, says why, cannot be backed out of, offers Sign out
+/// instead, and lets the person into the app once the backup codes are saved.
 class TwoStepPage extends ConsumerStatefulWidget {
-  const TwoStepPage({super.key});
+  const TwoStepPage({super.key, this.forced = false});
+
+  /// Whether this is the forced setup rather than the Settings page.
+  final bool forced;
 
   @override
   ConsumerState<TwoStepPage> createState() => _TwoStepPageState();
 }
 
-class _TwoStepPageState extends ConsumerState<TwoStepPage> {
+class _TwoStepPageState extends ConsumerState<TwoStepPage>
+    with WidgetsBindingObserver {
   final _password = TextEditingController();
   final _code = TextEditingController();
   final _stepPassword = TextEditingController();
@@ -111,11 +122,13 @@ class _TwoStepPageState extends ConsumerState<TwoStepPage> {
     super.initState();
     _secure = ref.read(secureScreenProvider);
     _clipboard = ref.read(sensitiveClipboardProvider);
+    if (widget.forced) WidgetsBinding.instance.addObserver(this);
     _load();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _password.dispose();
     _code.dispose();
     _stepPassword.dispose();
@@ -162,9 +175,20 @@ class _TwoStepPageState extends ConsumerState<TwoStepPage> {
     try {
       final status = await ref.read(mfaRepositoryProvider).status();
       if (!mounted) return;
+      if (widget.forced && _noLongerRequired(status)) {
+        _leave();
+        return;
+      }
       setState(() {
         _status = status;
-        _go(status.enabled ? _Step.on : _Step.off, note: note);
+        _go(
+          status.enabled
+              ? _Step.on
+              : widget.forced
+              ? _Step.password
+              : _Step.off,
+          note: note,
+        );
       });
       if (snack != null) _snack(snack);
     } on Object catch (e) {
@@ -173,6 +197,65 @@ class _TwoStepPageState extends ConsumerState<TwoStepPage> {
         _go(_Step.loadFailed, error: _problem(e));
       });
     }
+  }
+
+  /// Whether the server has stopped asking this admin to set it up: it is on
+  /// already (done on another phone), or the operator switched the policy off.
+  /// A server that does not say is taken at its word that it asked.
+  bool _noLongerRequired(MfaStatus status) =>
+      status.enabled || status.enrollmentRequired == false;
+
+  /// Lets the admin into the app. The gate swaps this screen for the library.
+  void _leave() => ref.read(authProvider.notifier).enrollmentDone();
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _recheck();
+  }
+
+  /// Asks again whether the setup is still required, when the person comes back
+  /// to the app. Only before a key is on screen: a setup that is under way is
+  /// not taken away from them, and what they typed is not wiped.
+  Future<void> _recheck() async {
+    if (!widget.forced || _busy) return;
+    if (_step != _Step.password && _step != _Step.loadFailed) return;
+    try {
+      final status = await ref.read(mfaRepositoryProvider).status();
+      if (!mounted || (_step != _Step.password && _step != _Step.loadFailed)) {
+        return;
+      }
+      if (_noLongerRequired(status)) _leave();
+    } on Object {
+      // Offline: the screen stays as it is, and the next try finds out.
+    }
+  }
+
+  Future<void> _signOut() async {
+    if (_step == _Step.codes && !_saved) {
+      final out = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Sign out without saving?'),
+          content: const Text(
+            'Two-step verification is on now, and your backup codes are shown '
+            'only this once. Without them you will need your authenticator '
+            'app to sign in.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Stay'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Sign out anyway'),
+            ),
+          ],
+        ),
+      );
+      if (out != true || !mounted) return;
+    }
+    await ref.read(authProvider.notifier).signOut();
   }
 
   void _snack(String text) {
@@ -294,6 +377,10 @@ class _TwoStepPageState extends ConsumerState<TwoStepPage> {
 
   void _finishCodes() {
     _clipboard.clear();
+    if (widget.forced) {
+      _leave();
+      return;
+    }
     _load();
   }
 
@@ -337,8 +424,9 @@ class _TwoStepPageState extends ConsumerState<TwoStepPage> {
   @override
   Widget build(BuildContext context) {
     final blocked = _step == _Step.codes && !_saved;
+    final forced = widget.forced;
     return PopScope(
-      canPop: !blocked,
+      canPop: !forced && !blocked,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && blocked) {
           setState(
@@ -349,11 +437,15 @@ class _TwoStepPageState extends ConsumerState<TwoStepPage> {
         }
       },
       child: Scaffold(
+        key: forced ? const Key('forced-enrollment') : null,
         body: SafeArea(
           child: ListView(
             padding: EdgeInsets.only(bottom: TempoTokens.space.lg),
             children: [
-              const PageHeader(title: 'Two-step verification'),
+              if (forced)
+                ..._forcedHeader()
+              else
+                const PageHeader(title: 'Two-step verification'),
               ..._body(context),
             ],
           ),
@@ -361,6 +453,32 @@ class _TwoStepPageState extends ConsumerState<TwoStepPage> {
       ),
     );
   }
+
+  /// The top of the forced setup: no way back, Sign out instead, and why.
+  List<Widget> _forcedHeader() => [
+    PageHeader(
+      title: 'Set up two-step verification',
+      showBack: false,
+      actions: [
+        TextButton(
+          key: const Key('forced-enrollment-sign-out'),
+          onPressed: _signOut,
+          child: const Text('Sign out'),
+        ),
+      ],
+    ),
+    _pad(
+      _text(
+        'This server requires administrators to use two-step verification. '
+        'Set it up to keep using Tempo. It takes a minute and needs an '
+        'authenticator app on your phone, such as Google Authenticator, Aegis '
+        'or 2FAS. If you would rather not now, you can sign out.',
+        key: const Key('forced-enrollment-why'),
+        secondary: false,
+      ),
+      top: TempoTokens.space.sm,
+    ),
+  ];
 
   List<Widget> _body(BuildContext context) => switch (_step) {
     _Step.loading => [
@@ -613,12 +731,14 @@ class _TwoStepPageState extends ConsumerState<TwoStepPage> {
             onPressed: _busy ? null : _start,
             child: _busyChild('Continue'),
           ),
-          SizedBox(width: TempoTokens.space.sm),
-          TextButton(
-            key: const Key('two-step-cancel'),
-            onPressed: _busy ? null : () => _load(),
-            child: const Text('Cancel'),
-          ),
+          if (!widget.forced) ...[
+            SizedBox(width: TempoTokens.space.sm),
+            TextButton(
+              key: const Key('two-step-cancel'),
+              onPressed: _busy ? null : () => _load(),
+              child: const Text('Cancel'),
+            ),
+          ],
         ],
       ),
       top: TempoTokens.space.md,

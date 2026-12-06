@@ -129,9 +129,16 @@ class AuthRepository {
     });
     if (reply case {
       'token': final String token,
-      'user': {'username': final String username, 'role': final String role},
+      'user':
+          {'username': final String username, 'role': final String role} &&
+          final Map<String, Object?> user,
     } when token.isNotEmpty) {
-      return Session(token: token, username: username, role: role);
+      return Session(
+        token: token,
+        username: username,
+        role: role,
+        enrollmentRequired: user['mfa_enrollment_required'] == true,
+      );
     }
     throw const BadResponseException();
   }

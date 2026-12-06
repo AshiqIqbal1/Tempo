@@ -38,6 +38,7 @@ ApiClient _apiFor(Ref ref, Uri server) {
     baseUrl: server,
     tokenReader: () => auth.token,
     onSessionExpired: auth.expire,
+    onEnrollmentRequired: auth.requireEnrollment,
   );
 }
 

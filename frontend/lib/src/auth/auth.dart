@@ -13,9 +13,13 @@ sealed class AuthState {
 }
 
 final class SignedIn extends AuthState {
-  const SignedIn(this.session);
+  const SignedIn(this.session, {this.mustEnroll = false});
 
   final Session session;
+
+  /// The server requires this admin to set up two-step verification before
+  /// anything else: the app shows only the setup until it is done.
+  final bool mustEnroll;
 }
 
 final class SignedOut extends AuthState {
@@ -77,7 +81,29 @@ class AuthController extends Notifier<AuthState> {
     } on Object {
       // The session still works for this launch; the next one asks again.
     }
-    state = SignedIn(session);
+    state = SignedIn(
+      session,
+      mustEnroll: session.isAdmin && session.enrollmentRequired,
+    );
+  }
+
+  /// The server answered `mfa_enrollment_required` (a call, or the user in a
+  /// sign-in reply): hold the admin on the setup. Only an admin is ever held,
+  /// so a member's phone ignores it. Called by every request that fails this
+  /// way; only the first one does anything.
+  void requireEnrollment() {
+    final current = state;
+    if (current is! SignedIn || current.mustEnroll) return;
+    if (!current.session.isAdmin) return;
+    state = SignedIn(current.session, mustEnroll: true);
+  }
+
+  /// The setup is done, or the server no longer asks for it: let the admin
+  /// into the app with the session they have.
+  void enrollmentDone() {
+    final current = state;
+    if (current is! SignedIn || !current.mustEnroll) return;
+    state = SignedIn(current.session);
   }
 
   /// The server rejected the token. Goes back to sign in and says why. Called
