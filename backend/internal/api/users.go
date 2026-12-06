@@ -1,0 +1,205 @@
+package api
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
+)
+
+var (
+	errUserNotFound   = notFound("User not found.")
+	errInviteNotFound = notFound("Invite not found.")
+	errLastAdmin      = &apiError{
+		status:  http.StatusConflict,
+		code:    "conflict",
+		message: "This is the last enabled administrator account, so it cannot be deleted or disabled.",
+	}
+)
+
+// validRole returns role, or the default user role when it is empty.
+func validRole(role string) (string, error) {
+	switch role {
+	case "":
+		return models.RoleUser, nil
+	case models.RoleUser, models.RoleAdmin:
+		return role, nil
+	}
+	return "", badRequest(`The role must be "user" or "admin".`)
+}
+
+func (a *Router) listUsers(w http.ResponseWriter, r *http.Request) error {
+	users, err := a.store.ListUsers()
+	if err != nil {
+		return internalError(err)
+	}
+	for i := range users {
+		users[i].User = a.withPolicy(users[i].User)
+	}
+	return writeJSON(w, r, http.StatusOK, nonNil(users))
+}
+
+func (a *Router) createUser(w http.ResponseWriter, r *http.Request) error {
+	var body struct {
+		credentials
+		Role string `json:"role"`
+	}
+	if err := decodeBody(w, r, &body); err != nil {
+		return err
+	}
+	if err := auth.ValidateUsername(body.Username); err != nil {
+		return inputError(err)
+	}
+	if err := auth.ValidatePassword(body.Password); err != nil {
+		return inputError(err)
+	}
+	role, err := validRole(body.Role)
+	if err != nil {
+		return err
+	}
+	hash, err := a.hasher.Hash(r.Context(), body.Password)
+	if err != nil {
+		return internalError(err)
+	}
+	user, err := a.store.CreateUser(body.Username, hash, role, a.now())
+	if errors.Is(err, db.ErrUserExists) {
+		return errUsernameTaken
+	}
+	if err != nil {
+		return internalError(err)
+	}
+	return writeJSON(w, r, http.StatusCreated, a.withPolicy(user))
+}
+
+// updateUser disables or enables an account, or sets a new password for it,
+// which ends its sessions.
+func (a *Router) updateUser(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, "id", "User")
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Disabled *bool   `json:"disabled"`
+		Password *string `json:"password"`
+	}
+	if err := decodeBody(w, r, &body); err != nil {
+		return err
+	}
+	if body.Disabled == nil && body.Password == nil {
+		return badRequest(`The request must set "disabled" or "password".`)
+	}
+	if body.Password != nil {
+		if err := auth.ValidatePassword(*body.Password); err != nil {
+			return inputError(err)
+		}
+	}
+	if _, err := a.store.GetUser(id); errors.Is(err, sql.ErrNoRows) {
+		return errUserNotFound
+	} else if err != nil {
+		return internalError(err)
+	}
+	if body.Disabled != nil {
+		err := a.store.SetUserDisabled(id, *body.Disabled, a.now())
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return errUserNotFound
+		case errors.Is(err, db.ErrLastAdmin):
+			return errLastAdmin
+		case err != nil:
+			return internalError(err)
+		}
+	}
+	if body.Password != nil {
+		hash, err := a.hasher.Hash(r.Context(), *body.Password)
+		if err != nil {
+			return internalError(err)
+		}
+		if err := a.store.SetPasswordHash(id, hash); err != nil {
+			return internalError(err)
+		}
+		if err := a.store.DeleteSessions(id, nil); err != nil {
+			return internalError(err)
+		}
+	}
+	user, err := a.store.GetUser(id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errUserNotFound
+	}
+	if err != nil {
+		return internalError(err)
+	}
+	return writeJSON(w, r, http.StatusOK, a.withPolicy(user))
+}
+
+// deleteUser deletes an account. Its sessions end at once, and the playlists it
+// owns are deleted with it; GET /users reports how many there are, for the
+// confirmation a client shows first.
+func (a *Router) deleteUser(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, "id", "User")
+	if err != nil {
+		return err
+	}
+	switch err := a.store.DeleteUser(id); {
+	case errors.Is(err, sql.ErrNoRows):
+		return errUserNotFound
+	case errors.Is(err, db.ErrLastAdmin):
+		return errLastAdmin
+	case err != nil:
+		return internalError(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (a *Router) listInvites(w http.ResponseWriter, r *http.Request) error {
+	invites, err := a.store.ListInvites(a.now())
+	if err != nil {
+		return internalError(err)
+	}
+	return writeJSON(w, r, http.StatusOK, nonNil(invites))
+}
+
+// createInvite makes a one-time code that lets one person create a regular
+// account. Admin accounts come only from setup or POST /users. The code is in
+// the reply and nowhere else: only its hash is stored.
+func (a *Router) createInvite(w http.ResponseWriter, r *http.Request) error {
+	code, err := auth.NewCode()
+	if err != nil {
+		return internalError(err)
+	}
+	now := a.now()
+	invite, err := a.store.CreateInvite(db.NewInvite{
+		CodeHash: auth.HashCode(code), Role: models.RoleUser, CreatedBy: principalFrom(r).user.ID,
+		CreatedAt: now, ExpiresAt: now.Add(inviteTTL),
+	})
+	if err != nil {
+		return internalError(err)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return writeJSON(w, r, http.StatusCreated, struct {
+		ID        int64     `json:"id"`
+		Code      string    `json:"code"`
+		Role      string    `json:"role"`
+		CreatedAt time.Time `json:"created_at"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}{invite.ID, code, invite.Role, invite.CreatedAt, invite.ExpiresAt})
+}
+
+func (a *Router) deleteInvite(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, "id", "Invite")
+	if err != nil {
+		return err
+	}
+	switch err := a.store.DeleteInvite(id); {
+	case errors.Is(err, sql.ErrNoRows):
+		return errInviteNotFound
+	case err != nil:
+		return internalError(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}

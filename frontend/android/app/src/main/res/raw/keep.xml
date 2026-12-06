@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- audio_service loads the notification icon by its string name at runtime
+     (androidNotificationIcon in main.dart). The release resource shrinker only
+     follows references it can see, so without this it drops the icon and the
+     first notification crashes the app. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_tempo" />
