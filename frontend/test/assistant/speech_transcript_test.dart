@@ -141,6 +141,34 @@ void main() {
     });
   });
 
+  group('segments', () {
+    test('nothing said yet has none', () {
+      expect(SpeechTranscript().segments, isEmpty);
+    });
+
+    test('a growing result is one', () {
+      expect(_said(['call', 'call mum']).segments, ['call mum']);
+    });
+
+    test('a revised first word is two, and text is them joined', () {
+      final t = _said(['cool', 'call mum']);
+      expect(t.segments, ['cool', 'call mum']);
+      expect(t.text, 'cool call mum');
+    });
+
+    test('a pause and new words are two', () {
+      expect(_said(['play moon river', 'and more']).segments, [
+        'play moon river',
+        'and more',
+      ]);
+    });
+
+    test('clear forgets them', () {
+      final t = _said(['cool', 'call mum'])..clear();
+      expect(t.segments, isEmpty);
+    });
+  });
+
   group('blank results', () {
     test('add nothing and say so', () {
       final t = SpeechTranscript();

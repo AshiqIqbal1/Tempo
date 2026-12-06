@@ -47,6 +47,12 @@ speaker", "right away", "quickly", "asap" and the like at the end):
 - Digits ("call 0412 345 678", "call nine one one") set `dialsDigits`. v1 only
   calls contacts.
 
+In voice mode the recognizer may change its mind about the first word and the
+transcript then holds both pieces ("cool call mum"). The voice controller reads
+a call from the piece it starts in (`SpeechHeard.segments`), so that sentence
+is still answered on the phone and never sent on. Any other sentence is left as
+it was heard.
+
 A sentence that starts with a call verb is a call even when it is really
 something else ("call me maybe" is a contact called "me maybe"). It finds
 nobody, so the app answers on the phone and never sends it on (owner decision

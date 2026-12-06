@@ -107,8 +107,12 @@ class SpeechToTextInput implements SpeechInput {
     _onHeard?.call(_heard(isFinal: false));
   }
 
-  SpeechHeard _heard({required bool isFinal}) =>
-      SpeechHeard(_said.text, isFinal: isFinal, confidence: _said.confidence);
+  SpeechHeard _heard({required bool isFinal}) => SpeechHeard(
+    _said.text,
+    isFinal: isFinal,
+    confidence: _said.confidence,
+    segments: _said.segments,
+  );
 
   void _onStatus(String status) {
     if (status != 'done' && status != 'notListening') return;

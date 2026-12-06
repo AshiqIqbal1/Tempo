@@ -461,7 +461,24 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     );
     if (!heard.isFinal) return;
     _endListen();
-    _handle(heard.text.trim(), heard.confidence);
+    _handle(_wordsToAct(heard), heard.confidence);
+  }
+
+  /// The words to act on: what was heard, except that a call sentence is read
+  /// from the piece of speech it starts in. A recognizer that changes its mind
+  /// about the first word ("cool", then "call mum") leaves "cool call mum",
+  /// which does not start like a call and would go to the server. A piece that
+  /// starts a call is the sentence, whatever came before it; any other
+  /// sentence is left as it was heard.
+  String _wordsToAct(SpeechHeard heard) {
+    final text = heard.text.trim();
+    if (readCallPhrase(text) != null) return text;
+    final pieces = heard.segments;
+    for (var from = pieces.length - 1; from >= 1; from--) {
+      final call = pieces.sublist(from).join(' ').trim();
+      if (readCallPhrase(call) != null) return call;
+    }
+    return text;
   }
 
   void _handle(String text, double confidence) {
@@ -586,7 +603,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
         _orb(OrbEvent.orbTapped);
         _set(state.copyWith(clearPending: true, heard: text));
         if (state.orb.phase == OrbPhase.listening) {
-          _handle(text, heard.confidence);
+          _handle(_wordsToAct(heard), heard.confidence);
         }
     }
   }
