@@ -779,4 +779,287 @@ void main() {
       expect(rig.reply.text, 'Here.');
     });
   });
+
+  group('two or three songs are as near as each other', () {
+    AssistantCard song(int id, String title, {String artist = 'Artist'}) =>
+        AssistantCard(
+          id: id,
+          title: title,
+          artist: artist,
+          album: 'Album',
+          seconds: 200,
+        );
+
+    Future<TurnResult> ask({
+      List<AssistantCard>? songs,
+      PlayMode mode = PlayMode.replace,
+      bool voice = false,
+    }) {
+      rig.resolveTo(chooseResolution(songs: songs, mode: mode));
+      return rig.chat.send('play netru', voice: voice);
+    }
+
+    test('are asked about, and none is played', () async {
+      final result = await ask();
+
+      expect(result.end, TurnEnd.songAsk);
+      expect(
+        result.reply,
+        'Did you mean Netru Aval Irundhaal or Netru Illatha Maatram?',
+      );
+      expect(result.startedPlayback, isFalse);
+      expect(rig.queued, isEmpty);
+      expect(rig.player.playing, isFalse);
+      expect(
+        rig.backend.requests,
+        isEmpty,
+        reason: 'the assistant is not asked',
+      );
+      expect(rig.state.busy, isFalse);
+      expect(rig.state.undoableId, isNull);
+    });
+
+    test(
+      'are shown as the choice cards, with the question as the reply',
+      () async {
+        await ask();
+
+        final reply = rig.reply;
+        expect(reply.role, ChatRole.assistant);
+        expect(
+          reply.text,
+          'Did you mean Netru Aval Irundhaal or Netru Illatha Maatram?',
+        );
+        expect(reply.finished, isTrue);
+        final items = reply.choices!.items;
+        expect([for (final c in items) c.card.id], [7, 8]);
+        expect(items.every((c) => !c.album), isTrue);
+        expect(reply.actions, isEmpty);
+      },
+    );
+
+    test('three are read as a list', () async {
+      final result = await ask(
+        songs: [
+          song(7, 'Nethu'),
+          song(8, 'Netru Aval Irundhaal'),
+          song(9, 'Netru Illatha Maatram'),
+        ],
+      );
+      expect(
+        result.reply,
+        'Did you mean Nethu, Netru Aval Irundhaal or Netru Illatha Maatram?',
+      );
+    });
+
+    test('are named by the title alone, without the note after it', () async {
+      final result = await ask(
+        songs: [
+          song(7, 'Nethu (From "Jagame Thandhiram")'),
+          song(8, 'Netru Aval Irundhaal - From "Maryan"'),
+        ],
+      );
+      expect(result.reply, 'Did you mean Nethu or Netru Aval Irundhaal?');
+      // The cards keep the full title.
+      expect(
+        rig.reply.choices!.items.first.card.title,
+        'Nethu (From "Jagame Thandhiram")',
+      );
+    });
+
+    test(
+      'with one title by two artists, the artist tells them apart',
+      () async {
+        final result = await ask(
+          songs: [
+            song(7, 'Hello', artist: 'Adele'),
+            song(8, 'Hello', artist: 'Lionel Richie'),
+          ],
+        );
+        expect(
+          result.reply,
+          'Did you mean Hello by Adele or Hello by Lionel Richie?',
+        );
+      },
+    );
+
+    test('the second one is played, and the question is over', () async {
+      await ask();
+      final result = await rig.chat.send('the second one', voice: true);
+
+      expect(result.end, TurnEnd.command);
+      expect(result.startedPlayback, isTrue);
+      expect(result.reply, 'Playing Netru Illatha Maatram by Artist.');
+      expect(rig.queued, [8]);
+      expect(rig.player.playing, isTrue);
+      expect(rig.backend.resolved, [
+        'play netru',
+      ], reason: 'the answer stays on the phone');
+      expect(rig.backend.requests, isEmpty);
+      expect(
+        rig.state.undoableId,
+        'voice-2',
+        reason: 'the question was voice-1',
+      );
+
+      final [asked, heard, played] = rig.state.messages.reversed
+          .take(3)
+          .toList()
+          .reversed
+          .toList();
+      expect(asked.choices, isNotNull);
+      expect(heard.text, 'the second one');
+      expect(heard.voice, isTrue);
+      expect(played.actions.single.label, 'Playing Netru Illatha Maatram');
+    });
+
+    test('a place or the words of a title picks one', () async {
+      Future<List<int>> pick(String said) async {
+        rig.player.queue = [];
+        await ask(
+          songs: [
+            song(7, 'Netru Aval Irundhaal'),
+            song(8, 'Netru Illatha Maatram'),
+            song(9, 'Nethu (From "Jagame Thandhiram")'),
+          ],
+        );
+        await rig.chat.send(said);
+        return rig.queued;
+      }
+
+      expect(await pick('first'), [7]);
+      expect(await pick('number two'), [8]);
+      expect(await pick('the third one'), [9]);
+      expect(await pick('last'), [9]);
+      expect(await pick('2'), [8]);
+      expect(await pick('netru illatha'), [8]);
+      expect(await pick('Nethu'), [9]);
+      expect(rig.backend.requests, isEmpty);
+    });
+
+    test(
+      'a pick keeps how it was asked: play next goes after what plays',
+      () async {
+        rig.player.startWith([trackModel(1), trackModel(2)]);
+        await ask(mode: PlayMode.next);
+        final result = await rig.chat.send('the first one');
+
+        expect(rig.queued, [1, 7, 2]);
+        expect(result.reply, 'Netru Aval Irundhaal by Artist plays next.');
+      },
+    );
+
+    test('a reply that fits two of them, or none, is not a pick', () async {
+      rig.backend.script = (_) => [
+        const DeltaEvent('Ok.'),
+        const DoneEvent(conversationId: 1, turns: 1),
+      ];
+      await ask(
+        songs: [
+          song(7, 'Netru Aval Irundhaal'),
+          song(8, 'Netru Illatha Maatram'),
+        ],
+      );
+      rig.resolveTo(null);
+      await rig.chat.send('netru');
+
+      expect(rig.queued, isEmpty, reason: 'two songs have that word');
+      expect(rig.backend.resolved, [
+        'play netru',
+        'netru',
+      ], reason: 'it goes on as a new sentence');
+    });
+
+    test('none of these, no and cancel end the question', () async {
+      for (final said in [
+        'None of these',
+        'neither',
+        'no',
+        'cancel',
+        'never mind',
+        'none',
+      ]) {
+        await ask();
+        final result = await rig.chat.send(said);
+
+        expect(result.end, TurnEnd.command, reason: said);
+        expect(result.startedPlayback, isFalse, reason: said);
+        expect(result.reply, 'Okay.', reason: said);
+        expect(rig.queued, isEmpty, reason: said);
+        expect(rig.reply.text, 'Okay.', reason: said);
+      }
+      expect(rig.backend.requests, isEmpty);
+    });
+
+    test(
+      'a new request drops the question and is read as it always is',
+      () async {
+        await ask();
+        rig.resolveTo(songResolution());
+        final result = await rig.chat.send('play munbe vaa');
+
+        expect(rig.backend.resolved, ['play netru', 'play munbe vaa']);
+        expect(result.reply, 'Playing Munbe Vaa by A. R. Rahman.');
+        expect(rig.queued, [7]);
+
+        // The question is gone: this is no longer an answer to it.
+        rig.resolveTo(null);
+        await rig.chat.send('the second one');
+        expect(rig.backend.resolved.last, 'the second one');
+      },
+    );
+
+    test('a command on the phone drops the question too', () async {
+      await ask();
+      rig.player.startWith([trackModel(1), trackModel(2)]);
+      final result = await rig.chat.send('pause');
+
+      expect(result.end, TurnEnd.local);
+      expect(rig.player.playing, isFalse);
+      rig.resolveTo(null);
+      await rig.chat.send('first');
+      expect(rig.queued, [
+        1,
+        2,
+      ], reason: 'the first was not an answer any more');
+    });
+
+    test('a question is answered once, and a new chat forgets it', () async {
+      await ask();
+      await rig.chat.send('first');
+      expect(rig.queued, [7]);
+      rig.player.queue = [];
+      rig.resolveTo(null);
+      await rig.chat.send('second');
+      expect(rig.queued, isEmpty);
+
+      await ask();
+      rig.chat.newChat();
+      await rig.chat.send('first');
+      expect(rig.queued, isEmpty);
+    });
+
+    test('a tap on a card plays it and ends the question', () async {
+      await ask();
+      expect(rig.chat.asksWhichSong, isTrue);
+      final cards = rig.reply.choices!.items;
+
+      expect(await rig.chat.playCards([cards[1].card], 0), isTrue);
+      expect(rig.queued, [8]);
+      expect(rig.chat.asksWhichSong, isFalse);
+
+      // "First" is no longer an answer to it.
+      rig.resolveTo(null);
+      await rig.chat.send('first');
+      expect(rig.backend.resolved.last, 'first');
+    });
+
+    test('a failed start is said, as for any command', () async {
+      await ask();
+      rig.player.failWith = StateError('no audio');
+      final result = await rig.chat.send('first');
+      expect(result.reply, "I couldn't play that.");
+      expect(result.startedPlayback, isFalse);
+    });
+  });
 }

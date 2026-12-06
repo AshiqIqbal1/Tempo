@@ -238,6 +238,9 @@ class TempoSizes {
   final double fieldHeight = 56;
   final double fab = 56;
   final double playButton = 84;
+
+  /// The player's play button in landscape, where the screen is short.
+  final double playButtonCompact = 64;
   final double miniPlayButton = 40;
   final double appBarHeight = 56;
   final double navHeight = 64;
@@ -297,6 +300,23 @@ class TempoSizes {
   /// the content instead of stretching covers.
   final double maxContentWidth = 600;
 
+  /// The nav bar's width in landscape, where it sits beside the mini player
+  /// instead of under it so the short screen keeps its height for content.
+  final double navBarLandscapeWidth = 400;
+
+  /// Largest width of the connect and sign-in forms on a wide screen.
+  final double formMaxWidth = 480;
+
+  /// The left pane of a detail page in landscape (cover, name, Play): this
+  /// share of the screen's width, up to [sidePaneMaxWidth]. The share is not
+  /// a dp value, so it is not part of [all].
+  final double sidePaneFraction = 0.42;
+  final double sidePaneMaxWidth = 360;
+
+  /// The smallest the Album page's cover gets in landscape, where it shrinks
+  /// to keep Play in view.
+  final double albumCoverCompact = 96;
+
   List<double> get all => [
     gutter,
     minTouch,
@@ -329,6 +349,7 @@ class TempoSizes {
     fieldHeight,
     fab,
     playButton,
+    playButtonCompact,
     miniPlayButton,
     appBarHeight,
     navHeight,
@@ -359,6 +380,10 @@ class TempoSizes {
     iconState,
     iconPlaceholder,
     maxContentWidth,
+    navBarLandscapeWidth,
+    formMaxWidth,
+    sidePaneMaxWidth,
+    albumCoverCompact,
   ];
 }
 

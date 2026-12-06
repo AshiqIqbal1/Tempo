@@ -1,6 +1,9 @@
 package voice
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // A person says "mister", "doctor" and "versus"; a library writes "Mr.", "Dr."
 // and "vs.". They are one name, so they must compare as one, in either direction.
@@ -164,17 +167,20 @@ func TestDifferentNamesDoNotMatchBecauseOfSpokenForms(t *testing.T) {
 	}
 }
 
-// When two names fit what was said equally well, the answer is one of them and it
-// is not sure, which is what makes the app say what it chose and offer to undo it.
-// A name that is exactly what was said is never second-guessed.
+// When two names fit what was said equally well, neither is chosen for the person:
+// both are asked about. A name that is exactly what was said is never
+// second-guessed.
 func TestTwoSoundAlikesAreNotAClearWinner(t *testing.T) {
 	l := newLib(t).add(
 		song{"Aye Raja", "Asha Rao", "Moonlit Reels"},
 		song{"Hey Raja", "Vikram Das", "Quiet Harbour"},
 	)
 	res, _ := l.resolve("play eyy raja")
-	if !res.Match || (res.Name != "Aye Raja" && res.Name != "Hey Raja") {
-		t.Fatalf("got match=%v name=%q, want one of the two", res.Match, res.Name)
+	if !res.Match || res.Action != ChooseSong {
+		t.Fatalf("got match=%v action=%q, want the two names asked about", res.Match, res.Action)
+	}
+	if got := titlesOf(res.Tracks); len(got) != 2 || !slices.Contains(got, "Aye Raja") || !slices.Contains(got, "Hey Raja") {
+		t.Errorf("choices = %q, want the two names", got)
 	}
 	if res.Confident || res.RunnerUp < MinScore {
 		t.Errorf("confident=%v with runner-up %d: the other name is as good a guess, so it must be unsure", res.Confident, res.RunnerUp)

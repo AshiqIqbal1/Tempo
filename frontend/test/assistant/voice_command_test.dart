@@ -71,12 +71,60 @@ void main() {
         'like': VoiceAction.like,
         'add_to_playlist': VoiceAction.addToPlaylist,
         'what_is_playing': VoiceAction.whatIsPlaying,
+        'choose_song': VoiceAction.chooseSong,
       };
       expect(VoiceAction.values.length, names.length);
       names.forEach((name, action) {
         expect(VoiceAction.byServerName(name), action);
         expect(action.serverName, name);
       });
+    });
+
+    test('a question about which song, with the songs to pick from', () {
+      Map<String, Object?> card(int id, String title) => {
+        'id': id,
+        'title': title,
+        'artist': 'A. R. Rahman',
+        'album': 'Album',
+        'seconds': 200,
+      };
+      final r = VoiceResolution.tryParse({
+        'match': true,
+        'action': 'choose_song',
+        'confident': false,
+        'confidence': 85,
+        'runner_up': 84,
+        'mode': 'next',
+        'tracks': [
+          card(7, 'Netru Aval Irundhaal'),
+          card(8, 'Netru Illatha Maatram'),
+        ],
+        'total': 2,
+      })!;
+      expect(r.action, VoiceAction.chooseSong);
+      expect(r.confident, isFalse);
+      expect(r.mode, PlayMode.next);
+      expect([for (final t in r.tracks) t.id], [7, 8]);
+      // It is a question, not tracks to start.
+      expect(r.action.hasTracks, isFalse);
+    });
+
+    test('a question needs two songs, or it is left to the assistant', () {
+      final one = {
+        'match': true,
+        'action': 'choose_song',
+        'confident': false,
+        'tracks': [
+          {
+            'id': 7,
+            'title': 'Netru Aval Irundhaal',
+            'artist': 'A',
+            'album': 'B',
+          },
+        ],
+      };
+      expect(VoiceResolution.tryParse(one), isNull);
+      expect(VoiceResolution.tryParse({...one, 'tracks': <Object>[]}), isNull);
     });
 
     test('modes, shuffle and the playlist', () {

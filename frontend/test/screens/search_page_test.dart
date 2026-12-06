@@ -123,9 +123,9 @@ void main() {
       recent,
     ) async {
       await _open(tester, ui, recent);
-      expect(find.byTooltip('Voice command'), findsNothing);
+      expect(find.byTooltip('Hold to talk'), findsNothing);
       await _type(tester, 'night');
-      expect(find.byTooltip('Voice command'), findsNothing);
+      expect(find.byTooltip('Hold to talk'), findsNothing);
       expect(find.byTooltip('Clear'), findsOneWidget);
     }, make: _assistantOff);
 
@@ -136,7 +136,7 @@ void main() {
       recent,
     ) async {
       await _open(tester, ui, recent);
-      final mic = find.byTooltip('Voice command');
+      final mic = find.byTooltip('Hold to talk');
       expect(mic, findsOneWidget);
       expect(find.byTooltip('Clear'), findsNothing);
       final size = tester.getSize(mic);
@@ -160,7 +160,7 @@ void main() {
       await _open(tester, ui, recent);
       await _type(tester, 'night');
       final clear = tester.getRect(find.byTooltip('Clear'));
-      final mic = tester.getRect(find.byTooltip('Voice command'));
+      final mic = tester.getRect(find.byTooltip('Hold to talk'));
       expect(clear.right, lessThanOrEqualTo(mic.left));
       expect(mic.left - clear.right, lessThan(8));
       expect(clear.width, greaterThanOrEqualTo(_z.minTouch));
@@ -169,7 +169,7 @@ void main() {
       expect(tester.getSize(find.byType(TextField)).height, _z.fieldHeight);
     });
 
-    _pageTest('the microphone opens voice mode once the person has agreed', (
+    _pageTest('a tap on the microphone no longer opens voice mode', (
       tester,
       server,
       ui,
@@ -177,26 +177,12 @@ void main() {
     ) async {
       var asked = 0;
       await _open(tester, ui, recent, onAsk: () => asked++);
-      await tester.tap(find.byTooltip('Voice command'));
+      await tester.tap(find.byTooltip('Hold to talk'));
       await settleUi(tester);
-      expect(find.byType(VoicePage), findsOneWidget);
+      expect(find.byType(VoicePage), findsNothing);
+      expect(find.text('Hold to talk'), findsOneWidget);
       expect(asked, 0);
     });
-
-    _pageTest(
-      'before the person has agreed, the microphone opens the Assistant tab',
-      (tester, server, ui, recent) async {
-        var asked = 0;
-        await _open(tester, ui, recent, onAsk: () => asked++);
-        await tester.tap(find.byTooltip('Voice command'));
-        await settleUi(tester);
-        expect(find.byType(VoicePage), findsNothing);
-        expect(asked, 1);
-        // Nothing is sent to the assistant from here.
-        expect(ui.backend.requests, isEmpty);
-      },
-      make: () => AssistantUi(consentAccepted: false),
-    );
 
     _pageTest('the page and its microphone fit at 1.3x text', (
       tester,

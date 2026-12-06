@@ -267,3 +267,36 @@ func TestVoiceResolveLogsTimingsNotWords(t *testing.T) {
 		}
 	}
 }
+
+// A single and its song are one thing, so a title on both is played at once
+// (this was a tie that left every such song unsure). Two songs that are as near
+// as each other come back as a question: the action is choose_song and the
+// tracks are the songs to pick from, with how the pick is to join the queue.
+func TestVoiceResolveAsksWhichSong(t *testing.T) {
+	e := newEnv(t)
+	e.useVoice()
+	nethu := e.addTrack(models.Track{Title: `Nethu (From "Jagame Thandhiram")`, Artist: "Santhosh Narayanan/Dhanush", Album: `Nethu (From "Jagame Thandhiram")`, Duration: 200})
+	e.addTrack(models.Track{Title: "Nethu Adicha Sarakku", Artist: "Ratty Adhiththan/Sathyan Ilanko", Album: "Nethu Adicha Sarakku", Duration: 200})
+	first := e.addTrack(models.Track{Title: "Netru Aval Irundhaal", Artist: "A.R. Rahman/Chinmayi/Vijay Prakash", Album: "Maryan (Original Motion Picture Soundtrack)", Duration: 200})
+	second := e.addTrack(models.Track{Title: "Netru Illatha Maatram", Artist: "A.R. Rahman/Sujatha", Album: "Pudhiya Mugam (Original Motion Picture Soundtrack)", Duration: 200})
+
+	res, code := e.resolve("play nethu")
+	if code != http.StatusOK || !res.Match || res.Action != voice.PlaySong || !res.Confident || len(res.Tracks) != 1 || res.Tracks[0].ID != nethu {
+		t.Errorf("play nethu = %d %+v, want the song played at once", code, res)
+	}
+	if res, _ := e.resolveSpoken("netu"); !res.Match || res.Action != voice.PlaySong || !res.Confident || res.Tracks[0].ID != nethu {
+		t.Errorf(`{"voice":true} "netu" = %+v, want the song played at once`, res)
+	}
+
+	res, code = e.resolve("play netru next")
+	if code != http.StatusOK || !res.Match || res.Action != voice.ChooseSong || res.Confident || res.Mode != "next" {
+		t.Fatalf("play netru next = %d %+v, want a question with mode next", code, res)
+	}
+	ids := map[int64]bool{}
+	for _, c := range res.Tracks {
+		ids[c.ID] = true
+	}
+	if len(res.Tracks) < 2 || len(res.Tracks) > voice.MaxChoices || !ids[first] || !ids[second] || res.Total != len(res.Tracks) {
+		t.Errorf("choices = %+v, want two or three songs, with both Netru songs, and total %d", res.Tracks, len(res.Tracks))
+	}
+}

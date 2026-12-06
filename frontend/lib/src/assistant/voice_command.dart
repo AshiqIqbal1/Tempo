@@ -12,7 +12,11 @@ enum VoiceAction {
   clearQueue('clear_queue'),
   like('like'),
   addToPlaylist('add_to_playlist'),
-  whatIsPlaying('what_is_playing');
+  whatIsPlaying('what_is_playing'),
+
+  /// Two or three songs are as near as each other: the tracks are the songs to
+  /// ask about, and none of them is played yet.
+  chooseSong('choose_song');
 
   const VoiceAction(this.serverName);
 
@@ -26,7 +30,8 @@ enum VoiceAction {
     return null;
   }
 
-  /// The action starts or queues tracks the server sent.
+  /// The action starts or queues tracks the server sent. A question
+  /// ([chooseSong]) has tracks too, but they are to pick from, not to start.
   bool get hasTracks => switch (this) {
     playSong ||
     playAlbum ||
@@ -99,6 +104,8 @@ class VoiceResolution {
     final tracks = AssistantCard.parseList(json['tracks']);
     final playlistId = readInt(json, 'playlist_id') ?? 0;
     if (action.hasTracks && tracks.isEmpty) return null;
+    // A question about one song is no question: it is left to the assistant.
+    if (action == VoiceAction.chooseSong && tracks.length < 2) return null;
     if (action == VoiceAction.addToPlaylist && playlistId <= 0) return null;
     return VoiceResolution(
       action: action,

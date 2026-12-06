@@ -2,6 +2,7 @@ import 'package:tempo/src/api/api_exception.dart';
 import 'package:tempo/src/assistant/action_executor.dart';
 import 'package:tempo/src/assistant/events.dart';
 import 'package:tempo/src/assistant/playback.dart';
+import 'package:tempo/src/assistant/song_question.dart';
 import 'package:tempo/src/assistant/voice_command.dart';
 import 'package:tempo/src/data/playlist_repository.dart';
 
@@ -13,6 +14,7 @@ class VoiceRun {
     this.ok = true,
     this.startedPlayback = false,
     this.undo,
+    this.question,
   }) : canceled = false;
 
   const VoiceRun.canceled()
@@ -21,6 +23,7 @@ class VoiceRun {
       ok = true,
       startedPlayback = false,
       undo = null,
+      question = null,
       canceled = true;
 
   /// What is shown and said: what was chosen, or what was found.
@@ -35,6 +38,10 @@ class VoiceRun {
   /// applies, or when there is nothing to undo.
   final Future<bool> Function()? undo;
 
+  /// The songs that were asked about instead of one being played. [line] is
+  /// the question, and nothing has started.
+  final SongQuestion? question;
+
   /// The person cut it off before it did anything.
   final bool canceled;
 }
@@ -43,8 +50,9 @@ class VoiceRun {
 /// playlists, and says what it did.
 ///
 /// A guess is said as one ("I think you meant ..."), and is done all the same.
-/// Playing is announced before it starts, so the voice is not talking over the
-/// song.
+/// When two or three songs are as near as each other, nothing is guessed: the
+/// songs are asked about and nothing starts. Playing is announced before it
+/// starts, so the voice is not talking over the song.
 class VoiceCommandRunner {
   VoiceCommandRunner({
     required this._player,
@@ -83,6 +91,7 @@ class VoiceCommandRunner {
       VoiceAction.playPlaylist ||
       VoiceAction.playNext ||
       VoiceAction.addToQueue => _play(r, actionId, announce, canceled),
+      VoiceAction.chooseSong => Future.value(_ask(r)),
       VoiceAction.clearQueue => _clear(actionId),
       VoiceAction.like => _add(
         r,
@@ -172,6 +181,17 @@ class VoiceCommandRunner {
       VoiceAction.playPlaylist => 'the playlist $name',
       _ => name,
     };
+  }
+
+  // ---- asking which ----
+
+  VoiceRun _ask(VoiceResolution r) {
+    final question = SongQuestion(
+      songs: r.tracks,
+      mode: r.mode,
+      shuffle: r.shuffle,
+    );
+    return VoiceRun(line: question.line, question: question);
   }
 
   // ---- the queue ----

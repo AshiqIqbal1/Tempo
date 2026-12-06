@@ -48,6 +48,8 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
+      // On its side the queue takes the whole width for its two columns.
+      constraints: context.landscape ? const BoxConstraints() : null,
       builder: (_) => const QueueSheet(),
     );
     // The queue may have changed while it was open.
@@ -171,7 +173,8 @@ class _Body {
 
   Widget seek() => _SeekBar(handler: handler);
 
-  Widget controls() => _Controls(handler: handler);
+  Widget controls({bool compact = false}) =>
+      _Controls(handler: handler, compact: compact);
 
   /// The next song, or the queue button when nothing is left, with the Ask
   /// button beside it when the Assistant is there.
@@ -294,6 +297,9 @@ class _Portrait extends StatelessWidget {
   }
 }
 
+/// The phone on its side: the portrait groups set side by side. The top bar
+/// and the cover on the left, the song, the seek bar, the controls and the
+/// next song on the right, so the short screen needs no scrolling.
 class _Landscape extends StatelessWidget {
   const _Landscape({required this.body});
 
@@ -303,35 +309,71 @@ class _Landscape extends StatelessWidget {
   Widget build(BuildContext context) {
     const z = TempoTokens.size;
     const sp = TempoTokens.space;
-    return LayoutBuilder(
-      builder: (context, box) {
-        final cover = math.min(box.maxHeight - 2 * sp.md, box.maxWidth * 0.4);
-        return Padding(
-          padding: EdgeInsets.symmetric(horizontal: z.gutter, vertical: sp.md),
-          child: Row(
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: z.gutter, vertical: sp.xs),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // The cover fills what the top bar leaves of the height; a large
+          // font makes the top bar taller and the cover smaller.
+          final width = math.max(
+            0.0,
+            math.min(box.maxHeight - z.minTouch - sp.xs, box.maxWidth * 0.4),
+          );
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Center(child: body.cover(math.max(cover, 0))),
+              SizedBox(
+                width: width,
+                child: Column(
+                  children: [
+                    body.topBar(),
+                    SizedBox(height: sp.xs),
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, left) => Align(
+                          alignment: Alignment.topCenter,
+                          child: body.cover(
+                            math.min(left.maxWidth, left.maxHeight),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               SizedBox(width: sp.lg),
               Expanded(
+                // Scrolls only when a large font makes it taller than the
+                // screen.
                 child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      body.topBar(),
-                      body.info(),
-                      SizedBox(height: sp.sm),
-                      body.seek(),
-                      body.controls(),
-                      SizedBox(height: sp.xs),
-                      body.footer(),
-                    ],
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: box.maxHeight),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            body.info(),
+                            SizedBox(height: sp.xs),
+                            body.seek(),
+                            body.controls(compact: true),
+                          ],
+                        ),
+                        Padding(
+                          padding: EdgeInsets.only(top: sp.xs),
+                          child: body.footer(),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ],
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }
@@ -608,9 +650,12 @@ class _SeekBar extends ConsumerWidget {
 }
 
 class _Controls extends StatelessWidget {
-  const _Controls({required this.handler});
+  const _Controls({required this.handler, this.compact = false});
 
   final TempoAudioHandler handler;
+
+  /// A smaller play button, for the short landscape screen.
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -650,6 +695,7 @@ class _Controls extends StatelessWidget {
             ),
             _PlayButton(
               playing: playing,
+              compact: compact,
               onPressed: playing ? handler.pause : handler.play,
             ),
             IconButton(
@@ -686,10 +732,15 @@ class _Controls extends StatelessWidget {
 }
 
 class _PlayButton extends StatelessWidget {
-  const _PlayButton({required this.playing, required this.onPressed});
+  const _PlayButton({
+    required this.playing,
+    required this.onPressed,
+    this.compact = false,
+  });
 
   final bool playing;
   final VoidCallback onPressed;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -701,7 +752,9 @@ class _PlayButton extends StatelessWidget {
       onTap: onPressed,
       child: SizedBox.square(
         key: const Key('play-button'),
-        dimension: TempoTokens.size.playButton,
+        dimension: compact
+            ? TempoTokens.size.playButtonCompact
+            : TempoTokens.size.playButton,
         child: Material(
           color: accent.color,
           shape: const CircleBorder(),
@@ -712,7 +765,9 @@ class _PlayButton extends StatelessWidget {
               child: Icon(
                 playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
                 color: accent.onColor,
-                size: TempoTokens.size.iconPlay,
+                size: compact
+                    ? TempoTokens.size.iconLarge
+                    : TempoTokens.size.iconPlay,
               ),
             ),
           ),

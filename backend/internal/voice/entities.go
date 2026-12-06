@@ -20,7 +20,8 @@ type entity struct {
 	tracks    int    // the tracks of a playlist
 
 	key        string // two entities with one key are the same thing
-	nameFold   string // the squashed name without its notes
+	nameFold   string // the squashed name; for a song, without its notes
+	titleFold  string // for an album, the squashed name without its notes
 	artistFold string // the squashed lead artist; for an artist, its own name
 
 	forms       *forms // the name, and for songs and albums the artist as well
@@ -107,10 +108,18 @@ func buildIndex(rows []Row) *index {
 			key := "a|" + album.squash + "|" + newText(row.Artist).squash
 			if !albums[key] {
 				albums[key] = true
+				forms := nameForms(row.Album)
+				// A single is an album of its own with the song's name and the same
+				// note after it ("Nethu (From "Jagame Thandhiram")"), so the album
+				// is also known by its name without the note.
+				titleFold := album.squash
+				if forms.core != nil {
+					titleFold = forms.core.squash
+				}
 				ix.albums = append(ix.albums, &entity{
 					kind: KindAlbum, name: row.Album, subtitle: row.Artist, id: row.ID, album: row.Album, rawArtist: row.Artist,
-					key: key, nameFold: album.squash, artistFold: info.primarySq,
-					forms: nameForms(row.Album).withArtist(row.Artist), artistForms: info.forms,
+					key: key, nameFold: album.squash, titleFold: titleFold, artistFold: info.primarySq,
+					forms: forms.withArtist(row.Artist), artistForms: info.forms,
 				})
 			}
 		}
@@ -238,8 +247,8 @@ func sameThing(a, b *entity) bool {
 		a, b = b, a
 	}
 	switch {
-	case a.kind == KindSong && b.kind == KindAlbum: // the title track of an album
-		return a.nameFold == b.nameFold && a.artistFold == b.artistFold
+	case a.kind == KindSong && b.kind == KindAlbum: // the title track of an album, or of a single
+		return a.nameFold == b.titleFold && a.artistFold == b.artistFold
 	case a.kind == KindAlbum && b.kind == KindArtist: // an album named after its artist
 		return a.nameFold == b.nameFold && a.artistFold == b.nameFold
 	}

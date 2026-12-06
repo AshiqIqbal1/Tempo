@@ -10,6 +10,7 @@ The app tries three things in order: the exact phrases it handles on the phone (
 |-----|--------|
 | `play munbe vaa`, `play get lucky by daft punk`, `put on abbey road` | `play_song`, `play_album`, `play_artist` or `play_playlist`, whichever the name is |
 | `play the album abbey road`, `play songs by queen`, `play my gym playlist` | the same, when you say which kind it is |
+| `play nethu song` | the same as `play nethu`: when nothing is named by all the words, a `song`, `track` or `tune` after them is dropped and the rest is looked up as a song |
 | `shuffle my chill vibes playlist`, `play the beatles on shuffle` | the same, with `"shuffle":true` |
 | `play get lucky next`, `play get lucky after this` | `play_next` |
 | `add instant crush to the queue`, `queue up come together` | `add_to_queue` |
@@ -32,6 +33,8 @@ Filler such as "hey tempo", "can you please" and "for me" is ignored. It stays w
 
 `tracks` holds at most 100 tracks to play or queue, and `total` how many there are. A track has `accent`, the colour of its cover as `#RRGGBB`, when its cover has one (see [Cover colour](api.md#cover-colour)). `mode` is `replace`, `next` or `append`. `playlist_id` is the playlist to play or to add to (`0` for a like when there is no `Liked Songs` yet). The server changes nothing: the app carries the action out, and can undo it.
 
+When two or three songs are about as near as each other, the server does not choose one: it asks. The action is `choose_song`, `confident` is false, and `tracks` holds the songs to pick from, best first (at most three, `total` is how many), each one a card like the ones above. `mode` and `shuffle` say how the song that is picked is to join the queue, as they do for a play. The app asks "Did you mean A or B?" and plays the one that is picked; it never plays one of them before the person has picked. See [Asking which song](#asking-which-song).
+
 When nothing matches the reply is `{"match":false,"confident":false,"confidence":0,"runner_up":0}` with status 200. The body is `{"text":"..."}`, at most 300 characters, with an optional `"voice":true` (a number, a string or any other field is a 400). The route needs a session, answers 503 `voice_unavailable` if the server was started without it, and never reads another user's playlists.
 
 ## How sure it is
@@ -43,10 +46,11 @@ Every candidate gets a score from 0 to 100. The best score is `confidence` and t
 | 100 | the same name, ignoring case, spacing, accents and punctuation (`munbevaa` is `Munbe Vaa`) |
 | 99 | the same song with a note after the title, `Get Lucky (Radio Edit)` |
 | 95 | the same sound spelled differently (`moonbay vaa`, `mumbai vaa`) |
+| 88 | the same sound but for letters that spellings swap: d and t, b and p, g and k, and "tr" and t (`nedu` for `Nethu`) |
 | 62 to 98 | a typo or two (the share of letters that differ is taken off), or part of a longer name (the more of it you said, the higher) |
 | under 65 | not a match |
 
-The answer is `confident` when `confidence` is at least 85 and at least 10 ahead of `runner_up`. Two songs with the same title by different artists both score 100, so that is never confident. Between 65 and the bar the app still plays its best guess, says what it chose. Under 65 the assistant gets the request. A song on two albums, or with and without a note, counts as one song, and a song and its album of the same name count as one thing.
+The answer is `confident` when `confidence` is at least 85 and at least 10 ahead of `runner_up`. Two songs with the same title by different artists both score 100, so that is never confident, and the server asks which one (see below). Between 65 and the bar, with one song near and no other, the app still plays its best guess and says what it chose. Under 65 the assistant gets the request. A song on two albums, or with and without a note, counts as one song, and a song and its album of the same name count as one thing, with or without the note after the name: a streaming single is an album of its own named like the song, `Nethu (From "Jagame Thandhiram")` on the album `Nethu (From "Jagame Thandhiram")`, and it is not a rival of its own song. (Before, the note on the album's name made it a different thing, so every such song scored the same as its own single, and was never confident.)
 
 The four numbers are constants at the top of `backend/internal/voice/voice.go`: `ConfidentScore` (85), `ConfidentMargin` (10), `MinScore` (65) and `BareScore` (95, used only for a title with no play word, see below).
 
@@ -60,7 +64,17 @@ Numbers up to 99 are read in the spoken form the same way: `7 Rings` is the same
 
 A second phonetic key ignores an h that starts a word before a vowel, so "hey", "ay", "aye" and "eye" have one sound, as do "hai" and "ai". Two names whose second keys are equal score 95, the same as any other same-sound pair. The second key is only compared for being equal: the first key keeps the h and the edits it allows. A recognizer that writes "hey mister minor" for `Aye Mr. Minor!` scores 95, a clear match, where the two spellings were too far apart to score at all before.
 
+A third key folds the letters that Tamil spellings swap, because the script has one letter for each pair: d is t, b is p and g is k, and a t before r is a t (`netru` is `netu`). Two words with equal third keys score 88, under the same-sound pair, and need four letters in the key, since a shorter word has too many neighbours once its stops are folded together. So `nedu` finds `Nethu` where it found nothing, but a title spelled the way it is said still beats it, and a name that is only this near is never confident when another is as near.
+
 The keys are built from spelling rules and have no word list or language model behind them, so an English name and a Tamil name written in English letters are treated the same way. English sound-alike codes such as Soundex and Metaphone were not used: they drop vowels and assume English spelling, and in a transliterated Tamil title the vowels are what tell names apart.
+
+## Asking which song
+
+When the best match is a song and one or two other songs score within `ConfidentMargin` of it (and all are at least `MinScore`), the server answers with `choose_song` and the songs, best first, at most `MaxChoices` (3). Two songs with one title by different artists is the common case (`play hello`, with `Hello` by two artists), and so is a word that is near several titles (`play netru`, near `Netru Aval Irundhaal`, `Netru Illatha Maatram` and `Nethu`). A question is only about songs: when the best match is an album, an artist or a playlist, or only one song is near, the answer is a play, sure or a guess, as before. The sentence that says which one (`play hello by adele`) is not a question.
+
+Said with no play word in voice mode, a title is asked about only when every song is the same name or sound (95 or more), which is the same bar as for playing it. A close spelling alone is left to the assistant.
+
+An app that does not know `choose_song` hands the sentence to the assistant, as it does for any action it does not know.
 
 ## A title with no play word (voice mode only)
 
@@ -70,8 +84,8 @@ It is for voice mode only. The app sends `"voice":true` for a sentence it heard 
 
 With no play word to vouch for the sentence, the server asks for more than it does after one, and otherwise leaves the sentence to the assistant:
 
-- The score must be at least `BareScore`, 95: the same name (100, 99) or the same sound spelled differently (95). A typo, a part of a longer name or a word out of order is not enough, though each of them plays after a play word.
-- It must also be `confident`: at least 10 ahead of the best match of a different thing. Two songs with one title by different artists is a tie, so `yesterday` with two artists goes to the assistant, which can ask which one.
+- The score must be at least `BareScore`, 95: the same name (100, 99) or the same sound spelled differently (95). A typo, a part of a longer name, a word out of order, or a spelling that only the third key (88) joins is not enough, though each of them plays after a play word.
+- It must also be `confident`: at least 10 ahead of the best match of a different thing. Two songs with one title by different artists is a tie, so `yesterday` with two artists is not played: the server asks which one (`choose_song`, see above).
 - A bare mood or genre word (`jazz`, `happy`, `chill`, `something relaxing`) is a request for a kind of music far more often than a title, so it goes to the assistant even when a song has that name. `play happy` still plays the song.
 - What a play word would leave to the assistant stays there: music like something, the listening history, a decade, and only "this" or "it".
 
