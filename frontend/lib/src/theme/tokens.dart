@@ -179,11 +179,15 @@ class TempoRadius {
   final double thumb = 14;
   final double card = 20;
   final double hero = 28;
+
+  /// The Album page's smaller cover.
+  final double sleeve = 22;
   final double pill = 999;
 
   BorderRadius get thumbAll => BorderRadius.circular(thumb);
   BorderRadius get cardAll => BorderRadius.circular(card);
   BorderRadius get heroAll => BorderRadius.circular(hero);
+  BorderRadius get sleeveAll => BorderRadius.circular(sleeve);
   BorderRadius get pillAll => BorderRadius.circular(pill);
   BorderRadius get sheetTop =>
       BorderRadius.vertical(top: Radius.circular(hero));
@@ -208,6 +212,10 @@ class TempoSizes {
   final double artistCircle = 72;
   final double mosaicSmall = 120;
   final double mosaicLarge = 210;
+
+  /// The Album page's cover, and the height of its Play and Shuffle pills.
+  final double albumCover = 150;
+  final double pillHeight = 52;
   final double heroCardHeight = 196;
   final double artistFanCover = 150;
   final double artistFanCenterCover = 160;
@@ -298,6 +306,8 @@ class TempoSizes {
     artistCircle,
     mosaicSmall,
     mosaicLarge,
+    albumCover,
+    pillHeight,
     heroCardHeight,
     artistFanCover,
     artistFanCenterCover,
