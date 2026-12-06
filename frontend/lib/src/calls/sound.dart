@@ -178,11 +178,23 @@ String voicedSoundKey(String word) => _squeeze(
 /// Words that are one word for a person's contacts. The first of each group is
 /// what the others become. Family words are one group each, so "Mum" finds a
 /// contact saved as "Mom"; the rest are the many spellings of common names
-/// that a key cannot join. Names for mum or dad in another language (Amma,
-/// Appa) are deliberately not here: no rule can know them.
+/// that a key cannot join. Ibu, ayah and bapak (Indonesian and Malay) are
+/// here with the English ones. Other names for mum or dad in another language
+/// (Amma, Appa) are deliberately not here: no rule can know them.
 const _groups = <List<String>>[
-  ['mum', 'mom', 'mother', 'mummy', 'mommy', 'mama', 'mamma', 'mam', 'ma'],
-  ['dad', 'daddy', 'papa', 'father', 'pa'],
+  [
+    'mum',
+    'mom',
+    'mother',
+    'mummy',
+    'mommy',
+    'mama',
+    'mamma',
+    'mam',
+    'ma',
+    'ibu',
+  ],
+  ['dad', 'daddy', 'papa', 'father', 'pa', 'ayah', 'bapak'],
   [
     'grandma',
     'granny',
