@@ -267,11 +267,17 @@ class CallRunner {
   /// The person said yes to "Call ...?". Pauses the music, opens the dialer
   /// and returns. Returns null when [id] is not the question that is waiting,
   /// so a second tap on the same button does nothing.
-  Future<CallOutcome?> confirm(int id) async {
+  ///
+  /// [beforeLaunch] runs after the music is paused and before the dialer
+  /// opens. Its failure or slowness never stops the call.
+  Future<CallOutcome?> confirm(
+    int id, {
+    Future<void> Function()? beforeLaunch,
+  }) async {
     final p = _pending;
     if (p is! _WaitConfirm || p.prompt.id != id) return null;
     final epoch = _begin();
-    return _handOff(p.name, p.dial, epoch);
+    return _handOff(p.name, p.dial, epoch, beforeLaunch: beforeLaunch);
   }
 
   /// The person said no, or tapped Cancel. Nothing is paused or dialed.
@@ -619,7 +625,15 @@ class CallRunner {
 
   // ---- the hand-off ----
 
-  Future<CallOutcome?> _handOff(String name, String dial, int epoch) async {
+  /// The longest [confirm]'s `beforeLaunch` may take.
+  static const _beforeLaunchWait = Duration(seconds: 2);
+
+  Future<CallOutcome?> _handOff(
+    String name,
+    String dial,
+    int epoch, {
+    Future<void> Function()? beforeLaunch,
+  }) async {
     var paused = false;
     try {
       paused = await pauseMusic();
@@ -629,6 +643,17 @@ class CallRunner {
     if (epoch != _epoch) {
       if (paused) await _giveBack();
       return null;
+    }
+    if (beforeLaunch != null) {
+      try {
+        await beforeLaunch().timeout(_beforeLaunchWait);
+      } on Object {
+        // Whatever the caller had to let go of, the call goes on.
+      }
+      if (epoch != _epoch) {
+        if (paused) await _giveBack();
+        return null;
+      }
     }
     try {
       await dialer.dial(dial);

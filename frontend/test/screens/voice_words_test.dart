@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tempo/src/assistant/chat_state.dart';
 import 'package:tempo/src/assistant/orb_machine.dart';
 import 'package:tempo/src/assistant/voice_controller.dart';
+import 'package:tempo/src/calls/call_voice.dart';
 import 'package:tempo/src/views/assistant/voice_words.dart';
 
 import '../support/fakes.dart' show trackModel;
@@ -252,6 +253,97 @@ void main() {
       expect(w.headline, 'play moon gil tottam');
       expect(w.sub, contains('Say yes'));
       expect(w.hint, 'Swipe down to go back to the chat.');
+    });
+  });
+
+  group('a question about a call', () {
+    VoiceCall mum() => const VoiceCall(
+      ask: VoiceCallAsk.confirm,
+      words: CallWords(
+        say: 'Call Mum, mobile?',
+        headline: 'Call Mum, mobile?',
+        detail: '0400 000 111\nSay yes to call, or no.',
+      ),
+    );
+
+    test('the question is the main line and the number is under it', () {
+      final w = _words(
+        VoiceState(orb: _paused(PauseReason.call), opening: false, call: mum()),
+      );
+      expect(w.phase, OrbPhase.paused);
+      expect(w.dim, isFalse);
+      expect(w.headline, 'Call Mum, mobile?');
+      expect(w.sub, contains('0400 000 111'));
+      expect(w.sub, contains('Say yes'));
+      expect(w.openSettings, isFalse);
+    });
+
+    test('a tap on the orb cancels it, and the hint says so', () {
+      final w = _words(
+        VoiceState(orb: _paused(PauseReason.call), opening: false, call: mum()),
+      );
+      expect(w.hint, 'Tap the orb to cancel.');
+    });
+
+    test('it is a question that matters, so captions off do not hide it', () {
+      final w = _words(
+        VoiceState(orb: _paused(PauseReason.call), opening: false, call: mum()),
+        captions: false,
+      );
+      expect(w.headline, 'Call Mum, mobile?');
+      expect(w.sub, isNotNull);
+    });
+
+    test('a question with no more to show still has a hint', () {
+      final w = _words(
+        VoiceState(orb: _paused(PauseReason.call), opening: false),
+      );
+      expect(w.hint, isNotEmpty);
+      expect(w.headline, isNotNull);
+    });
+
+    test('who to call is asked on the same look', () {
+      final w = _words(
+        VoiceState(
+          orb: _paused(PauseReason.call),
+          opening: false,
+          call: const VoiceCall(
+            ask: VoiceCallAsk.who,
+            words: CallWords(
+              say: 'Who should I call?',
+              headline: 'Who should I call?',
+              detail: 'Say a name from your contacts, or no.',
+            ),
+          ),
+        ),
+      );
+      expect(w.headline, 'Who should I call?');
+      expect(w.sub, 'Say a name from your contacts, or no.');
+    });
+
+    test('Contacts off is said while the orb listens, with the button', () {
+      final off = VoiceState(
+        orb: _listening,
+        opening: false,
+        call: const VoiceCall(
+          ask: VoiceCallAsk.off,
+          words: CallWords(
+            say: 'Contacts is off. Turn it on in Settings to call people.',
+            headline: 'Contacts is off. Turn it on in Settings to call people.',
+          ),
+        ),
+      );
+      for (final captions in [true, false]) {
+        final w = _words(off, captions: captions);
+        expect(w.phase, OrbPhase.listening, reason: 'captions $captions');
+        expect(w.headline, startsWith('Contacts is off'));
+        expect(w.openSettings, isTrue);
+      }
+    });
+
+    test('a listening orb with no call shows no button', () {
+      final w = _words(const VoiceState(orb: _listening, opening: false));
+      expect(w.openSettings, isFalse);
     });
   });
 

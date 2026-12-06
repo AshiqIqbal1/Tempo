@@ -157,6 +157,18 @@ VoiceWords _listening(
       hint: hint,
     );
   }
+  // Contacts is off: the one line that says why a call did not start, and the
+  // button that turns it on. It is a state line, so captions off keep it.
+  final call = v.call;
+  if (call != null && call.ask == VoiceCallAsk.off) {
+    return VoiceWords(
+      phase: OrbPhase.listening,
+      hearing: hearing,
+      headline: call.words.headline,
+      openSettings: true,
+      hint: hint,
+    );
+  }
   if (captions && v.reply.isNotEmpty) {
     // The answer stays until the person speaks.
     return VoiceWords(
@@ -227,6 +239,16 @@ VoiceWords _paused(VoiceState v, {required bool captions}) {
         headline: v.pending ?? v.heard,
         sub: 'Did I hear that right? Say yes, or tap the orb and say it again.',
         hint: _swipe,
+      );
+    case PauseReason.call:
+      // A question about a call, shown whatever the captions say: it is the
+      // one thing the person must see, or hear, before a call is placed.
+      final call = v.call;
+      return VoiceWords(
+        phase: OrbPhase.paused,
+        headline: call?.words.headline ?? '',
+        sub: call?.words.detail,
+        hint: 'Tap the orb to cancel.',
       );
     case PauseReason.none:
       return const VoiceWords(
