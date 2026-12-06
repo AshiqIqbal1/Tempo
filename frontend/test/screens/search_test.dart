@@ -2,10 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/search.dart';
 import 'package:tempo/src/widgets/cover.dart';
 import 'package:tempo/src/widgets/state_view.dart';
+import 'package:tempo/src/widgets/top_result_card.dart';
 import 'package:tempo/src/widgets/track_row.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -43,18 +46,39 @@ void _serverTest(
   });
 }
 
+/// The assistant, switched on or off without asking a server.
+class _Assistant extends AssistantAvailabilityNotifier {
+  _Assistant(this.on);
+
+  final bool on;
+
+  @override
+  AssistantAvailability build() =>
+      AssistantAvailability(visible: on, loaded: true);
+}
+
 /// The screen where the home screen puts it. Tracks in [missingCovers] have
 /// art that fails to load.
-Widget _screen(FakeHandler handler, {Set<int> missingCovers = const {}}) {
+Widget _screen(
+  FakeHandler handler, {
+  Set<int> missingCovers = const {},
+  bool assistant = false,
+  VoidCallback? onAsk,
+  List<Override> overrides = const [],
+}) {
   return host(
     CoverImages(
       resolver: (url) {
         final missing = missingCovers.any((id) => url.contains('/tracks/$id/'));
         return TestCovers.resolve(missing ? 'http://x/missing' : url);
       },
-      child: const Scaffold(body: SearchView()),
+      child: Scaffold(body: SearchView(onAsk: onAsk)),
     ),
     handler: handler,
+    overrides: [
+      assistantAvailabilityProvider.overrideWith(() => _Assistant(assistant)),
+      ...overrides,
+    ],
   );
 }
 
@@ -63,10 +87,19 @@ Future<void> _open(
   FakeHandler? handler,
   double scale = 1,
   Set<int> missingCovers = const {},
+  bool assistant = false,
+  VoidCallback? onAsk,
+  List<Override> overrides = const [],
 }) async {
   setPhone(tester, textScale: scale);
   await tester.pumpWidget(
-    _screen(handler ?? FakeHandler(), missingCovers: missingCovers),
+    _screen(
+      handler ?? FakeHandler(),
+      missingCovers: missingCovers,
+      assistant: assistant,
+      onAsk: onAsk,
+      overrides: overrides,
+    ),
   );
   await tester.pump();
 }
@@ -133,14 +166,19 @@ void main() {
       await _open(tester);
       await _type(tester, 'night');
 
-      final rows = tester.widgetList<TrackRow>(find.byType(TrackRow)).toList();
       final named = '$testServer/api/v1/art/$hash?size=thumb';
-      expect([for (final r in rows.take(3)) r.coverUrl], [named, named, named]);
+      // The first song is the Top result card, the rest are rows.
+      expect(
+        tester.widget<TopResultCard>(find.byType(TopResultCard)).coverUrl,
+        named,
+      );
+      final rows = tester.widgetList<TrackRow>(find.byType(TrackRow)).toList();
+      expect([for (final r in rows.take(2)) r.coverUrl], [named, named]);
       // A track the server gave no hash keeps the per-track route.
-      expect(rows[3].coverUrl, '$testServer/tracks/4/art/thumbnail');
+      expect(rows[2].coverUrl, '$testServer/tracks/4/art/thumbnail');
     });
 
-    _serverTest('songs are cover rows: 52 dp cover, title, artist and album', (
+    _serverTest('the first song is a Top result card, the rest are rows', (
       tester,
       server,
     ) async {
@@ -148,27 +186,61 @@ void main() {
       await _open(tester);
       await _type(tester, 'night');
 
+      final top = tester.widget<TopResultCard>(find.byType(TopResultCard));
+      expect(top.title, 'Track 1');
+      expect(top.subtitle, 'Artist · Album');
+      expect(top.coverUrl, '$testServer/tracks/1/art/thumbnail');
+      expect(top.coverAccent, '#FF7A64');
+
       final rows = tester.widgetList<TrackRow>(find.byType(TrackRow)).toList();
-      expect(rows.length, 4);
-      expect(rows[0].title, 'Track 1');
+      expect(rows.length, 3);
+      expect(rows[0].title, 'Track 2');
       expect(rows[0].subtitle, 'Artist · Album');
       expect(rows[0].number, isNull);
-      expect(rows[0].coverUrl, '$testServer/tracks/1/art/thumbnail');
+      expect(rows[0].coverUrl, '$testServer/tracks/2/art/thumbnail');
       // The track's own accent goes to its cover tile.
-      expect(rows[0].coverAccent, '#FF7A64');
-      expect(rows[1].coverAccent, '#3FD6D3');
+      expect(rows[0].coverAccent, '#3FD6D3');
       expect(
-        tester.getSize(find.byType(TempoCover).first),
+        tester.getSize(find.byType(TempoCover).at(1)),
         Size.square(_z.rowCover),
       );
       expect(
         tester.getSize(find.byType(TrackRow).first).height,
         greaterThanOrEqualTo(_z.rowHeight),
       );
-      final style = tester.widget<Text>(find.text('Track 1').first).style!;
+      final style = tester.widget<Text>(find.text('Track 2').first).style!;
       expect(style.fontSize, _t.titleSmall.fontSize);
       expect(style.color, _c.text);
       expect(tester.takeException(), isNull);
+    });
+
+    _serverTest('Top result and Songs are titled sections, in that order', (
+      tester,
+      server,
+    ) async {
+      server.json(manyTracks(4));
+      await _open(tester);
+      await _type(tester, 'night');
+      final top = tester.getTopLeft(find.text('Top result')).dy;
+      final card = tester.getTopLeft(find.byType(TopResultCard)).dy;
+      final songs = tester.getTopLeft(find.text('Songs')).dy;
+      final row = tester.getTopLeft(find.byType(TrackRow).first).dy;
+      expect(top, lessThan(card));
+      expect(card, lessThan(songs));
+      expect(songs, lessThan(row));
+    });
+
+    _serverTest('one match is just the Top result, with no Songs title', (
+      tester,
+      server,
+    ) async {
+      server.json(manyTracks(1));
+      await _open(tester);
+      await _type(tester, 'night');
+      expect(find.byType(TopResultCard), findsOneWidget);
+      expect(find.text('Top result'), findsOneWidget);
+      expect(find.text('Songs'), findsNothing);
+      expect(find.byType(TrackRow), findsNothing);
     });
 
     _serverTest('no blur or image filter anywhere, with or without results', (
@@ -195,12 +267,14 @@ void main() {
       final clear = tester.getSize(find.byTooltip('Clear'));
       expect(clear.width, greaterThanOrEqualTo(_z.minTouch));
       expect(clear.height, greaterThanOrEqualTo(_z.minTouch));
-      for (var i = 0; i < 4; i++) {
+      for (var i = 0; i < 3; i++) {
         expect(
           tester.getSize(find.byType(TrackRow).at(i)).height,
           greaterThanOrEqualTo(_z.minTouch),
         );
       }
+      final card = tester.getSize(find.byType(TopResultCard));
+      expect(card.height, greaterThanOrEqualTo(_z.minTouch));
     });
 
     _serverTest('a row is one semantic button with its title and artist', (
@@ -270,12 +344,30 @@ void main() {
       server.json(manyTracks(4));
       await _open(tester, handler: handler);
       await _type(tester, 'night');
-      await tester.tap(find.byType(TrackRow).at(2));
+      // The second row is the third song.
+      await tester.tap(find.byType(TrackRow).at(1));
       await tester.pump();
       expect(handler.loaded.length, 1);
       expect(handler.loaded.single.map((t) => t.id), [1, 2, 3, 4]);
       expect(handler.loadedIndex.single, 2);
     });
+
+    _serverTest(
+      'the Top result card and its play button start the first song',
+      (tester, server) async {
+        final handler = FakeHandler();
+        server.json(manyTracks(4));
+        await _open(tester, handler: handler);
+        await _type(tester, 'night');
+        await tester.tap(find.byKey(const Key('top-result')));
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('top-result-play')));
+        await tester.pump();
+        expect(handler.loaded.length, 2);
+        expect(handler.loaded.last.map((t) => t.id), [1, 2, 3, 4]);
+        expect(handler.loadedIndex, [0, 0]);
+      },
+    );
 
     _serverTest('the playing song shows the bars and an accent title', (
       tester,
@@ -291,10 +383,22 @@ void main() {
       await tester.pump(Duration.zero);
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(NowPlayingBars), findsOneWidget);
-      expect(_inRow(1, find.byType(NowPlayingBars)), findsOneWidget);
-      final style = tester.widget<Text>(_inRow(1, find.text('Track 2'))).style!;
+      expect(_inRow(0, find.byType(NowPlayingBars)), findsOneWidget);
+      final style = tester.widget<Text>(_inRow(0, find.text('Track 2'))).style!;
       expect(style.color, _c.fallbackAccent);
-      expect(_inRow(0, find.byType(NowPlayingBars)), findsNothing);
+      expect(_inRow(1, find.byType(NowPlayingBars)), findsNothing);
+
+      // The Top result card marks it too, when it is the song playing.
+      handler.nowPlaying(track(1));
+      await tester.pump(Duration.zero);
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.descendant(
+          of: find.byType(TopResultCard),
+          matching: find.byType(NowPlayingBars),
+        ),
+        findsOneWidget,
+      );
     });
 
     _serverTest(
@@ -336,16 +440,13 @@ void main() {
       server.json(<Object>[]);
       await _open(tester);
       await _type(tester, 'zzzz');
-      expect(find.byType(TempoStateView), findsOneWidget);
       expect(find.text('No results'), findsOneWidget);
       expect(
-        find.descendant(
-          of: find.byType(TempoStateView),
-          matching: find.textContaining('zzzz'),
-        ),
+        find.text('Nothing in your library matches "zzzz".'),
         findsOneWidget,
       );
       expect(find.byType(TrackRow), findsNothing);
+      expect(find.byType(TopResultCard), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -355,10 +456,12 @@ void main() {
         server.json(manyTracks(3));
         await _open(tester);
         await _type(tester, 'night');
-        expect(find.byType(TrackRow), findsNWidgets(3));
+        expect(find.byType(TopResultCard), findsOneWidget);
+        expect(find.byType(TrackRow), findsNWidgets(2));
         await tester.enterText(find.byType(TextField), 'nights');
         await tester.pump(const Duration(milliseconds: 50));
         expect(find.byType(TrackRow), findsNothing);
+        expect(find.byType(TopResultCard), findsNothing);
         expect(find.byType(CircularProgressIndicator), findsOneWidget);
         expect(server.log.length, 1);
       },
@@ -384,7 +487,8 @@ void main() {
       expect(server.log.length, 2);
       expect(server.log.last.queryParameters, {'q': 'night', 'limit': '30'});
       expect(find.byType(TempoStateView), findsNothing);
-      expect(find.byType(TrackRow), findsNWidgets(3));
+      expect(find.byType(TopResultCard), findsOneWidget);
+      expect(find.byType(TrackRow), findsNWidgets(2));
     });
 
     _serverTest('an unreachable server shows the same retry', (
@@ -399,7 +503,8 @@ void main() {
       await tester.tap(find.text('Retry'));
       await tester.pump();
       await settleScreen(tester);
-      expect(find.byType(TrackRow), findsNWidgets(2));
+      expect(find.byType(TopResultCard), findsOneWidget);
+      expect(find.byType(TrackRow), findsOneWidget);
     });
 
     _serverTest('a new query clears the error', (tester, server) async {
@@ -410,7 +515,8 @@ void main() {
       server.json(manyTracks(2));
       await _type(tester, 'nights');
       expect(find.text("Can't search right now"), findsNothing);
-      expect(find.byType(TrackRow), findsNWidgets(2));
+      expect(find.byType(TopResultCard), findsOneWidget);
+      expect(find.byType(TrackRow), findsOneWidget);
     });
 
     _serverTest('while the server thinks: a spinner, then the results', (
@@ -438,7 +544,8 @@ void main() {
       reply.complete(jsonResponse(manyTracks(3)));
       await settleScreen(tester);
       expect(find.byType(CircularProgressIndicator), findsNothing);
-      expect(find.byType(TrackRow), findsNWidgets(3));
+      expect(find.byType(TopResultCard), findsOneWidget);
+      expect(find.byType(TrackRow), findsNWidgets(2));
     });
   });
 
@@ -519,7 +626,8 @@ void main() {
       await tester.pumpWidget(host(const SearchView()));
       await tester.pump();
       await _type(tester, 'night');
-      expect(find.byType(TrackRow), findsNWidgets(2));
+      expect(find.byType(TopResultCard), findsOneWidget);
+      expect(find.byType(TrackRow), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -532,9 +640,16 @@ void main() {
       await _type(tester, 'night');
       await TestCovers.settle(tester);
       expect(tester.takeException(), isNull);
+      // Track 1 is the Top result card, tracks 2 and 3 are the rows.
+      expect(
+        find.descendant(
+          of: find.byType(TopResultCard),
+          matching: find.byIcon(Icons.music_note_rounded),
+        ),
+        findsOneWidget,
+      );
       expect(_inRow(0, find.byIcon(Icons.music_note_rounded)), findsOneWidget);
-      expect(_inRow(1, find.byIcon(Icons.music_note_rounded)), findsOneWidget);
-      expect(_inRow(2, find.byIcon(Icons.music_note_rounded)), findsNothing);
+      expect(_inRow(1, find.byIcon(Icons.music_note_rounded)), findsNothing);
       expect(
         _inRow(0, find.byKey(const Key('cover-placeholder'))),
         findsOneWidget,
