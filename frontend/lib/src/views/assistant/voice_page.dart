@@ -12,6 +12,7 @@ import 'package:tempo/src/services/service.dart';
 import 'package:tempo/src/theme/appearance.dart';
 import 'package:tempo/src/theme/appearance_providers.dart';
 import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/views/assistant/voice_mini_player.dart';
 import 'package:tempo/src/views/assistant/voice_orb.dart';
 import 'package:tempo/src/views/assistant/voice_words.dart';
 import 'package:tempo/src/widgets/cover.dart';
@@ -235,6 +236,12 @@ class _VoicePageState extends ConsumerState<VoicePage>
                         onOpenSettings: () => unawaited(_voice.openSettings()),
                       ),
                     ),
+                    // What is playing, under the orb and its words. On its
+                    // side the phone has it under the words, beside the orb.
+                    if (!context.landscape)
+                      const VoiceMiniPlayer(
+                        padding: EdgeInsets.fromLTRB(16, 8, 16, 12),
+                      ),
                     _Hint(words.hint),
                   ],
                 ),
@@ -431,8 +438,16 @@ class _Stage extends StatelessWidget {
             ),
             const SizedBox(width: _gap),
             Flexible(
-              child: SingleChildScrollView(
-                child: _Say(words: words, onOpenSettings: onOpenSettings),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: _Say(words: words, onOpenSettings: onOpenSettings),
+                    ),
+                  ),
+                  const VoiceMiniPlayer(padding: EdgeInsets.only(top: 16)),
+                ],
               ),
             ),
           ],
