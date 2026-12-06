@@ -109,6 +109,9 @@ class AssistantSettingsNotifier extends Notifier<AssistantSettings> {
 
   Future<void> setCaptions(bool on) => _set(state.copyWith(captions: on));
 
+  Future<void> setCloseAfterMusic(bool on) =>
+      _set(state.copyWith(closeAfterMusic: on));
+
   /// Chooses a phone voice, or the phone's default with a null [name].
   Future<void> setVoice(String? name, String? locale) => _set(
     name == null

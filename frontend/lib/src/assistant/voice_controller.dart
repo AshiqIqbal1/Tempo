@@ -438,6 +438,9 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
       // would hear the song.
       _orb(OrbEvent.replyFinished);
       _orb(OrbEvent.silenceTimeout);
+      // With Close voice mode after music starts off, it waits paused until
+      // the orb is tapped.
+      if (!ref.read(assistantSettingsProvider).closeAfterMusic) return;
       _closing = Timer(
         command ? _timings.afterCommand : _timings.afterMusic,
         () {

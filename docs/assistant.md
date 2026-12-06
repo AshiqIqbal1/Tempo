@@ -33,6 +33,10 @@ To the provider: the user's messages and the replies of the same conversation, a
 
 Never sent: audio, cover art, file names or paths, passwords, session tokens or the API key. With Gemini's free tier Google may use what it receives to improve its products and people may read it. `GET /api/v1/assistant/consent` returns this as text and lists, for a client to show before first use; it answers 503 while the assistant is off.
 
+The consent answer has a short form for the first screen and the full note behind it. `summary` is two plain sentences (who gets the messages, and that music, covers, files and the account stay on the server). `warning` is what to know before typing, or null when there is none; for Gemini it says Google's free tier may use and read what it receives. `sent_short` and `not_sent_short` are one line each for the Sent and Never sent cards. `text`, `sent` and `not_sent` are the full note, shown on request. `version` is 2, because the short form changed what people are shown; the app asks again once whenever it goes up.
+
+The app keeps the voice choices in Settings, Assistant: the voice, with a sample, and three switches (speak replies, captions in voice mode, close voice mode after music starts). They are stored on the phone, not on the server.
+
 ## Storage
 
 Conversations are kept per user: the messages and a short note of which tools ran and which track ids they returned, never the raw results. They are deleted after 30 days, beyond a user's newest 20, and with the user. The log holds counts and token totals, never message text.

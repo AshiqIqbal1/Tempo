@@ -186,7 +186,19 @@ class DeviceSpeechClient implements SpeechClient {
         final name = item['name'];
         final locale = item['locale'];
         if (name is String && name.isNotEmpty && locale is String) {
-          out.add(SpeechVoice(name: name, locale: locale));
+          final quality = item['quality'];
+          out.add(
+            SpeechVoice(
+              name: name,
+              locale: locale,
+              quality: quality is String && quality.isNotEmpty ? quality : null,
+              networkRequired: switch (item['network_required']) {
+                '1' || 1 || true => true,
+                '0' || 0 || false => false,
+                _ => null,
+              },
+            ),
+          );
         }
       }
       out.sort((a, b) {
