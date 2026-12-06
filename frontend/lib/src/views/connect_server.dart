@@ -4,6 +4,7 @@ import 'package:tempo/src/api/server_probe.dart';
 import 'package:tempo/src/api/server_url.dart';
 import 'package:tempo/src/data/providers.dart';
 import 'package:tempo/src/services/server_config.dart';
+import 'package:tempo/src/theme/layout.dart';
 import 'package:tempo/src/widgets/tempo_style.dart';
 
 /// The address a `tempo://connect` link wants the first-run connect screen to
@@ -114,7 +115,9 @@ class _ConnectServerViewState extends ConsumerState<ConnectServerView> {
           : null,
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
+          padding: context.formPadding(
+            const EdgeInsets.fromLTRB(24, 48, 24, 24),
+          ),
           children: [
             const Text('Connect to server', style: TempoStyle.title),
             const SizedBox(height: 8),
