@@ -126,11 +126,20 @@ void main() {
         'mama',
         'mamma',
         'ma',
+        'ibu',
       ]);
     });
 
     test('dad, papa and the rest are one word', () {
-      expectSame(canonicalWord, ['dad', 'daddy', 'papa', 'father', 'pa']);
+      expectSame(canonicalWord, [
+        'dad',
+        'daddy',
+        'papa',
+        'father',
+        'pa',
+        'ayah',
+        'bapak',
+      ]);
     });
 
     test('the two families are not each other', () {
