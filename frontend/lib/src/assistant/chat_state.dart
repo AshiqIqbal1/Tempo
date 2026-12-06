@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:tempo/src/assistant/events.dart';
+import 'package:tempo/src/calls/call_prompt.dart';
 
 enum ChatRole { user, assistant }
 
@@ -246,6 +247,7 @@ class ChatState {
     this.offline = false,
     this.limit,
     this.undoableId,
+    this.callPrompt,
   });
 
   final List<ChatMessage> messages;
@@ -263,6 +265,12 @@ class ChatState {
 
   /// The action that Undo would undo.
   final String? undoableId;
+
+  /// The question a call is waiting on ("Call Mum, mobile?"), or null. It is
+  /// shown under the message [CallPrompt.messageId], lives in memory only, and
+  /// goes with the chat. It holds a name and a number: it is never sent
+  /// anywhere.
+  final CallPrompt? callPrompt;
 
   /// The conversation is long enough that a new one is a good idea.
   bool get suggestNewChat => turns >= 12;
@@ -284,6 +292,8 @@ class ChatState {
     bool clearLimit = false,
     String? undoableId,
     bool clearUndoable = false,
+    CallPrompt? callPrompt,
+    bool clearCallPrompt = false,
   }) => ChatState(
     messages: messages ?? this.messages,
     busy: busy ?? this.busy,
@@ -294,6 +304,7 @@ class ChatState {
     offline: offline ?? this.offline,
     limit: clearLimit ? null : limit ?? this.limit,
     undoableId: clearUndoable ? null : undoableId ?? this.undoableId,
+    callPrompt: clearCallPrompt ? null : callPrompt ?? this.callPrompt,
   );
 }
 
@@ -316,6 +327,20 @@ enum TurnEnd {
   /// The server read the sentence as a command, without the assistant, and
   /// the app did it.
   command,
+
+  /// A call is being arranged on the phone and a question waits for the
+  /// person (`ChatState.callPrompt`). [TurnResult.reply] is the question, to
+  /// show and say. Nothing was sent to the server.
+  callAsk,
+
+  /// The phone's dialer was opened. [TurnResult.reply] says for whom. Nothing
+  /// was sent to the server.
+  callOpened,
+
+  /// A call sentence was answered on the phone and the call is over: nobody
+  /// found, an error, or a cancel. [TurnResult.reply] is the sentence.
+  /// Nothing was sent to the server.
+  callEnded,
 }
 
 class TurnResult {

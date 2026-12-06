@@ -64,6 +64,10 @@ void main() {
           'sound.dart',
           'contact.dart',
           'calls.dart',
+          'call_answer.dart',
+          'call_prompt.dart',
+          'call_runner.dart',
+          'region_code.dart',
         }),
       );
       expect(strict.intersection(bridgeFiles), isEmpty);
@@ -76,6 +80,21 @@ void main() {
     );
     for (final f in files) {
       expect(bad.hasMatch(source(f)), isFalse, reason: f.path);
+    }
+  });
+
+  test('the chat side of a call does not log either', () {
+    // The chat controller holds the question about a call, with a name and a
+    // number in it, and the providers hand it the phone's contacts.
+    final bad = RegExp(
+      r'\bprint\s*\(|debugPrint|developer\.log|dart:developer|\blog\s*\(|stdout|stderr|Logger',
+    );
+    for (final path in [
+      'lib/src/assistant/chat_controller.dart',
+      'lib/src/assistant/chat_state.dart',
+      'lib/src/assistant/call_providers.dart',
+    ]) {
+      expect(bad.hasMatch(source(File(path))), isFalse, reason: path);
     }
   });
 

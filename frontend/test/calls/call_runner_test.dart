@@ -1,0 +1,1015 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tempo/src/calls/call_phrase.dart';
+import 'package:tempo/src/calls/call_prompt.dart';
+import 'package:tempo/src/calls/call_runner.dart';
+import 'package:tempo/src/calls/contacts_port.dart';
+import 'package:tempo/src/calls/dialer_port.dart';
+
+import 'fake_calls.dart';
+
+class _LogDialer extends FakeDialer {
+  _LogDialer(this.log);
+
+  final List<String> log;
+
+  @override
+  Future<void> dial(String number) async {
+    log.add('dial');
+    await super.dial(number);
+  }
+}
+
+class _Rig {
+  _Rig({
+    ContactsStatus status = ContactsStatus.granted,
+    List<ContactEntry>? contacts,
+  }) {
+    this.contacts = FakeContacts(status, list: contacts ?? phoneBook);
+    dialer = _LogDialer(log);
+    runner = CallRunner(
+      contacts: this.contacts,
+      dialer: dialer,
+      pauseMusic: () async {
+        if (!playing) return false;
+        log.add('pause');
+        playing = false;
+        return true;
+      },
+      resumeMusic: () async {
+        log.add('resume');
+        playing = true;
+      },
+      promptRefused: () => refused,
+      markRefused: () => refused = true,
+      readTimeout: const Duration(milliseconds: 80),
+    );
+  }
+
+  late final FakeContacts contacts;
+  late final _LogDialer dialer;
+  late final CallRunner runner;
+  final log = <String>[];
+  bool playing = false;
+  bool refused = false;
+
+  Future<CallOutcome?> say(String sentence, {int messageId = 7}) {
+    final request = readCallPhrase(sentence)!;
+    return runner.start(request, messageId: messageId);
+  }
+
+  CallPrompt get prompt => runner.prompt!;
+}
+
+void main() {
+  group('what is said before anything is read', () {
+    test('digits are refused and nothing on the phone is asked', () async {
+      final r = _Rig();
+      final out = (await r.say('call 0412 345 678'))!;
+      expect(out.end, CallEnd.stopped);
+      expect(out.line, 'I can only call people in your contacts.');
+      expect(r.contacts.statusChecks, 0);
+      expect(r.dialer.placeChecks, 0);
+      expect(r.runner.prompt, isNull);
+    });
+
+    test('no name asks who and waits for the name', () async {
+      final r = _Rig();
+      final out = (await r.say('call'))!;
+      expect(out.end, CallEnd.asks);
+      expect(out.line, 'Who should I call?');
+      expect(out.prompt, isA<CallWho>());
+      expect(out.prompt!.messageId, 7);
+      expect(r.contacts.statusChecks, 0);
+      expect(r.runner.prompt, same(out.prompt));
+    });
+
+    test('a phone that cannot place calls says so before Contacts', () async {
+      final r = _Rig(status: ContactsStatus.denied);
+      r.dialer.canCall = false;
+      final out = (await r.say('call Mum'))!;
+      expect(out.end, CallEnd.stopped);
+      expect(out.line, "This phone can't place calls.");
+      expect(r.contacts.statusChecks, 0);
+      expect(r.contacts.requests, 0);
+      expect(r.contacts.reads, 0);
+      expect(r.runner.prompt, isNull);
+    });
+  });
+
+  group('one person, one number', () {
+    test('asks "Call Mum, mobile?" with who, label and number', () async {
+      final r = _Rig();
+      final out = (await r.say('call Mum'))!;
+      expect(out.end, CallEnd.asks);
+      expect(out.line, 'Call Mum, mobile?');
+      final p = out.prompt as CallConfirm;
+      expect(p.name, 'Mum');
+      expect(p.label, 'Mobile');
+      expect(p.number, '0400 000 111');
+      expect(p.international, isFalse);
+      expect(p.guess, isFalse);
+      expect(p.messageId, 7);
+      expect(p.line, out.line);
+      expect(r.runner.prompt, same(p));
+      expect(r.dialer.dialed, isEmpty);
+      expect(r.log, isEmpty);
+    });
+
+    test('nothing is dialed or paused until it is confirmed', () async {
+      final r = _Rig()..playing = true;
+      await r.say('call Mum');
+      expect(r.dialer.dialed, isEmpty);
+      expect(r.log, isEmpty);
+      expect(r.playing, isTrue);
+    });
+
+    test('the label that was said picks the number', () async {
+      final r = _Rig();
+      final out = (await r.say('call Mum on work'))!;
+      final p = out.prompt as CallConfirm;
+      expect(p.label, 'Work');
+      expect(p.number, '02 5550 0113');
+      expect(out.line, 'Call Mum, work?');
+    });
+
+    test('a number with no label is asked without one', () async {
+      final r = _Rig();
+      final out = (await r.say('call John Baker'))!;
+      expect(out.line, 'Call John Baker?');
+      expect((out.prompt as CallConfirm).label, isNull);
+    });
+
+    test('an international number is said and shown', () async {
+      final r = _Rig();
+      r.dialer.region = 'AU';
+      final out = (await r.say('call Aunt Beatrix'))!;
+      final p = out.prompt as CallConfirm;
+      expect(p.international, isTrue);
+      expect(out.line, 'Call Aunt Beatrix, mobile, international number?');
+    });
+
+    test('a number in the home country is not international', () async {
+      final r = _Rig();
+      r.dialer.region = 'AU';
+      final out = (await r.say('call Dad'))!;
+      expect((out.prompt as CallConfirm).international, isFalse);
+    });
+
+    test('a phone that cannot name its country flags every + number', () async {
+      final r = _Rig();
+      r.dialer.region = null;
+      final out = (await r.say('call Dad'))!;
+      expect((out.prompt as CallConfirm).international, isTrue);
+    });
+
+    test('a guess says what was heard and still asks', () async {
+      final r = _Rig();
+      final out = (await r.say('call Don'))!;
+      expect(out.end, CallEnd.asks);
+      final p = out.prompt as CallConfirm;
+      expect(p.guess, isTrue);
+      expect(p.name, 'Dan Smith');
+      expect(p.heard, 'Don');
+      expect(
+        out.line,
+        'I heard "Don". I think you mean Dan Smith, mobile. Call them?',
+      );
+    });
+
+    test('a name that is exactly what was said is not a guess', () async {
+      final r = _Rig();
+      final out = (await r.say('call Dan Smith'))!;
+      expect((out.prompt as CallConfirm).guess, isFalse);
+    });
+
+    test('the number is never in the line', () async {
+      final r = _Rig();
+      for (final who in ['Mum', 'Dad', 'Aunt Beatrix', 'Don']) {
+        final out = (await r.say('call $who'))!;
+        expect(out.line, isNot(matches(RegExp(r'\d'))), reason: who);
+      }
+    });
+  });
+
+  group('no match', () {
+    test('says it could not find them and offers nothing to dial', () async {
+      final r = _Rig();
+      final out = (await r.say('call Zorblax'))!;
+      expect(out.end, CallEnd.stopped);
+      expect(out.line, "I couldn't find Zorblax in your contacts.");
+      expect(r.runner.prompt, isNull);
+      expect(r.dialer.dialed, isEmpty);
+    });
+
+    test('"call me maybe" finds nobody and stays on the phone', () async {
+      final r = _Rig();
+      final out = (await r.say('call me maybe'))!;
+      expect(out.end, CallEnd.stopped);
+      expect(out.line, "I couldn't find me maybe in your contacts.");
+    });
+
+    test('an empty phone phoneBook finds nobody', () async {
+      final r = _Rig(contacts: const []);
+      final out = (await r.say('call Mum'))!;
+      expect(out.end, CallEnd.stopped);
+      expect(out.line, "I couldn't find Mum in your contacts.");
+    });
+  });
+
+  group('several people', () {
+    test('become choices with a name, a label and a masked number', () async {
+      final r = _Rig();
+      final out = (await r.say('call John'))!;
+      expect(out.end, CallEnd.asks);
+      expect(out.line, 'Which John do you mean?');
+      final p = out.prompt as CallChoose;
+      expect(p.forNumbers, isFalse);
+      expect(
+        p.options.map((o) => o.name),
+        unorderedEquals(['John Adams', 'John Baker', 'John Chen']),
+      );
+      expect(p.options.map((o) => o.index), [0, 1, 2]);
+      final ends = {for (final o in p.options) o.name: o.maskedNumber};
+      expect(ends, {
+        'John Adams': '•••• 0131',
+        'John Baker': '•••• 0132',
+        'John Chen': '•••• 0133',
+      });
+      for (final o in p.options) {
+        expect(o.maskedNumber, isNot(contains('0400')));
+      }
+      expect(r.dialer.dialed, isEmpty);
+    });
+
+    test('the first sentence dials nothing', () async {
+      final r = _Rig()..playing = true;
+      await r.say('call John');
+      expect(r.log, isEmpty);
+      expect(r.playing, isTrue);
+    });
+
+    test('a tap on a card is the confirmation and hands off', () async {
+      final r = _Rig();
+      final first = (await r.say('call John'))!;
+      final p = first.prompt as CallChoose;
+      final at = p.options.indexWhere((o) => o.name == 'John Baker');
+      final out = (await r.runner.choose(p.id, at, messageId: 7))!;
+      expect(out.end, CallEnd.opened);
+      expect(out.name, 'John Baker');
+      expect(r.dialer.dialed, ['0400000132']);
+      expect(r.runner.prompt, isNull);
+    });
+
+    test('a choice that is spoken still asks yes or no', () async {
+      final r = _Rig();
+      final first = (await r.say('call John'))!;
+      final p = first.prompt as CallChoose;
+      final at = p.options.indexWhere((o) => o.name == 'John Chen');
+      final out = (await r.runner.choose(
+        p.id,
+        at,
+        thenConfirm: true,
+        messageId: 7,
+      ))!;
+      expect(out.end, CallEnd.asks);
+      expect(out.line, 'Call John Chen?');
+      final confirm = out.prompt as CallConfirm;
+      expect(confirm.guess, isFalse);
+      expect(r.dialer.dialed, isEmpty);
+      final done = (await r.runner.confirm(confirm.id))!;
+      expect(done.end, CallEnd.opened);
+      expect(r.dialer.dialed, ['0400000133']);
+    });
+
+    test('a card that is not there does nothing', () async {
+      final r = _Rig();
+      final first = (await r.say('call John'))!;
+      final p = first.prompt as CallChoose;
+      expect(await r.runner.choose(p.id, 3, messageId: 7), isNull);
+      expect(await r.runner.choose(p.id, -1, messageId: 7), isNull);
+      expect(await r.runner.choose(p.id + 1, 0, messageId: 7), isNull);
+      expect(r.dialer.dialed, isEmpty);
+      // The question is still there to answer.
+      expect(r.runner.prompt, same(p));
+    });
+
+    test('the same number saved under two names is one person', () async {
+      final r = _Rig(
+        contacts: [
+          contactEntry('John Adams', const [
+            ContactNumber(number: '0400 000 131'),
+          ]),
+          contactEntry('John Adams (work)', const [
+            ContactNumber(number: '+61 400 000 131'),
+          ]),
+        ],
+      );
+      final out = (await r.say('call John'))!;
+      expect(out.prompt, isA<CallConfirm>());
+    });
+
+    test('people with no number that can be dialed are left out', () async {
+      final r = _Rig(
+        contacts: [
+          contactEntry('John Adams', const [
+            ContactNumber(number: '0400 000 131'),
+          ]),
+          contactEntry('John Baker', const [
+            ContactNumber(number: '#31#0400000132'),
+          ]),
+        ],
+      );
+      final out = (await r.say('call John'))!;
+      // Only one of them can be called, but it is not a sure match.
+      final p = out.prompt as CallConfirm;
+      expect(p.name, 'John Adams');
+      expect(p.guess, isTrue);
+    });
+  });
+
+  group('several numbers', () {
+    test('asks which number and names the choices', () async {
+      final r = _Rig();
+      final out = (await r.say('call Priya'))!;
+      expect(out.end, CallEnd.asks);
+      expect(out.line, 'Which number for Priya: work or home?');
+      final p = out.prompt as CallChoose;
+      expect(p.forNumbers, isTrue);
+      expect(p.options.map((o) => o.label), ['Work', 'Home']);
+      expect(p.options.map((o) => o.name), ['Priya', 'Priya']);
+      expect(p.options.first.maskedNumber, '•••• 0171');
+    });
+
+    test('a tap on a number hands off with that number', () async {
+      final r = _Rig();
+      final p = (await r.say('call Priya'))!.prompt as CallChoose;
+      final out = (await r.runner.choose(p.id, 1, messageId: 7))!;
+      expect(out.end, CallEnd.opened);
+      expect(r.dialer.dialed, ['0400000172']);
+    });
+
+    test(
+      'two numbers with the same label are told apart by their end',
+      () async {
+        final r = _Rig();
+        final out = (await r.say('call Sam Lee'))!;
+        expect(
+          out.line,
+          'Which number for Sam Lee: number ending 0161 or number ending 0162?',
+        );
+      },
+    );
+
+    test('a label with no number lists what there is', () async {
+      final r = _Rig();
+      final out = (await r.say('call Priya on mobile'))!;
+      expect(out.end, CallEnd.asks);
+      expect(
+        out.line,
+        "I couldn't find a mobile number for Priya. Which one: work or home?",
+      );
+      expect(out.prompt, isA<CallChoose>());
+    });
+
+    test(
+      'a label with no number and only one number just asks to call',
+      () async {
+        final r = _Rig();
+        final out = (await r.say('call Dad on work'))!;
+        expect(out.end, CallEnd.asks);
+        expect(
+          out.line,
+          "I couldn't find a work number for Dad. Call Dad, mobile?",
+        );
+        expect((out.prompt as CallConfirm).label, 'Mobile');
+      },
+    );
+
+    test('a number that is a phone code is refused', () async {
+      final r = _Rig();
+      final out = (await r.say('call Dr Okafor'))!;
+      expect(out.end, CallEnd.stopped);
+      expect(
+        out.line,
+        "That number has characters the phone treats as codes, so I won't dial it.",
+      );
+      expect(r.dialer.dialed, isEmpty);
+    });
+
+    test('a number that cannot be read has no dialable number', () async {
+      final r = _Rig(
+        contacts: [
+          contactEntry('Mum', const [
+            ContactNumber(number: '12', label: 'Mobile'),
+          ]),
+        ],
+      );
+      final out = (await r.say('call Mum'))!;
+      expect(out.end, CallEnd.stopped);
+      expect(out.line, "I can't find a number I can dial for Mum.");
+    });
+  });
+
+  group('the Contacts permission', () {
+    test('never asked: explains first and does not ask yet', () async {
+      final r = _Rig(status: ContactsStatus.denied);
+      final out = (await r.say('call Mum'))!;
+      expect(out.end, CallEnd.asks);
+      expect(
+        out.line,
+        'To call someone I need to look in your contacts. '
+        'They stay on this phone.',
+      );
+      expect(out.prompt, isA<CallExplain>());
+      expect(r.contacts.requests, 0);
+      expect(r.contacts.reads, 0);
+      expect(r.refused, isFalse);
+    });
+
+    test(
+      'allowed after the explanation: carries on with the same call',
+      () async {
+        final r = _Rig(status: ContactsStatus.denied);
+        final explain = (await r.say('call Mum'))!.prompt as CallExplain;
+        final out = (await r.runner.continueCall(explain.id, messageId: 7))!;
+        expect(r.contacts.requests, 1);
+        expect(out.end, CallEnd.asks);
+        expect(out.line, 'Call Mum, mobile?');
+        expect(out.prompt, isA<CallConfirm>());
+        expect(out.prompt!.messageId, 7);
+      },
+    );
+
+    test(
+      'refused: says Contacts is off, offers Settings, is not asked again',
+      () async {
+        final r = _Rig(status: ContactsStatus.denied)
+          ..contacts.answer = ContactsStatus.denied;
+        final explain = (await r.say('call Mum'))!.prompt as CallExplain;
+        final out = (await r.runner.continueCall(explain.id, messageId: 7))!;
+        expect(out.end, CallEnd.asks);
+        expect(
+          out.line,
+          'Contacts is off. Turn it on in Settings to call people.',
+        );
+        expect(out.prompt, isA<CallContactsOff>());
+        expect(r.refused, isTrue);
+        expect(r.contacts.reads, 0);
+
+        // The same run: no explanation, no prompt, straight to the Settings line.
+        final again = (await r.say('call Mum'))!;
+        expect(again.prompt, isA<CallContactsOff>());
+        expect(r.contacts.requests, 1);
+      },
+    );
+
+    test('refused with "don\'t ask again" is the same', () async {
+      final r = _Rig(status: ContactsStatus.denied)
+        ..contacts.answer = ContactsStatus.permanentlyDenied;
+      final explain = (await r.say('call Mum'))!.prompt as CallExplain;
+      final out = (await r.runner.continueCall(explain.id, messageId: 7))!;
+      expect(out.prompt, isA<CallContactsOff>());
+      expect(r.refused, isTrue);
+    });
+
+    test('permanently denied before the first ask goes to Settings', () async {
+      final r = _Rig(status: ContactsStatus.permanentlyDenied);
+      final out = (await r.say('call Mum'))!;
+      expect(out.end, CallEnd.asks);
+      expect(out.prompt, isA<CallContactsOff>());
+      expect(
+        out.line,
+        'Contacts is off. Turn it on in Settings to call people.',
+      );
+      expect(r.contacts.requests, 0);
+      expect(r.contacts.reads, 0);
+    });
+
+    test(
+      'Open settings opens the phone settings and closes the prompt',
+      () async {
+        final r = _Rig(status: ContactsStatus.permanentlyDenied);
+        final off = (await r.say('call Mum'))!.prompt as CallContactsOff;
+        expect(await r.runner.openSettings(off.id), isTrue);
+        expect(r.contacts.settingsOpened, 1);
+        expect(r.runner.prompt, isNull);
+        expect(await r.runner.openSettings(off.id), isFalse);
+        expect(r.contacts.settingsOpened, 1);
+      },
+    );
+
+    test(
+      'the status is checked on every command, so a revoke is seen',
+      () async {
+        final r = _Rig();
+        expect((await r.say('call Mum'))!.prompt, isA<CallConfirm>());
+        expect(r.contacts.statusChecks, 1);
+        // Android resets the permission of an app that is not used.
+        r.contacts.current = ContactsStatus.denied;
+        final out = (await r.say('call Mum'))!;
+        expect(r.contacts.statusChecks, 2);
+        expect(out.prompt, isA<CallExplain>());
+        expect(r.contacts.reads, 1);
+      },
+    );
+
+    test(
+      'revoked while the contacts are being read goes back to the flow',
+      () async {
+        final r = _Rig();
+        r.contacts.readError = const ContactsUnreadable();
+        r.contacts.readGate = Completer<void>();
+        final pending = r.say('call Mum');
+        await Future<void>.delayed(Duration.zero);
+        r.contacts.current = ContactsStatus.denied;
+        r.contacts.readGate!.complete();
+        final out = (await pending)!;
+        expect(out.prompt, isA<CallExplain>());
+      },
+    );
+
+    test('Cancel on the explanation asks nothing', () async {
+      final r = _Rig(status: ContactsStatus.denied);
+      final explain = (await r.say('call Mum'))!.prompt as CallExplain;
+      final out = r.runner.cancel()!;
+      expect(out.end, CallEnd.stopped);
+      expect(out.line, "Okay, I won't look in your contacts.");
+      expect(r.contacts.requests, 0);
+      expect(await r.runner.continueCall(explain.id, messageId: 7), isNull);
+      expect(r.contacts.requests, 0);
+    });
+  });
+
+  group('reading the contacts goes wrong', () {
+    test('a failed read says so', () async {
+      final r = _Rig();
+      r.contacts.readError = const ContactsUnreadable();
+      final out = (await r.say('call Mum'))!;
+      expect(out.end, CallEnd.stopped);
+      expect(out.line, "I couldn't read your contacts.");
+      expect(r.dialer.dialed, isEmpty);
+    });
+
+    test('any error from the read is the same plain sentence', () async {
+      final r = _Rig();
+      r.contacts.readError = StateError('Mum 0400 000 111 exploded');
+      final out = (await r.say('call Mum'))!;
+      expect(out.line, "I couldn't read your contacts.");
+      expect(out.line, isNot(contains('Mum')));
+      expect(out.line, isNot(contains('0400')));
+    });
+
+    test('a slow read gives up after the time allowed', () async {
+      final r = _Rig();
+      r.contacts.readGate = Completer<void>();
+      final out = (await r.say('call Mum'))!;
+      expect(out.end, CallEnd.stopped);
+      expect(out.line, "I couldn't read your contacts.");
+    });
+
+    test('a status that cannot be read is the same sentence', () async {
+      final r = _Rig();
+      final broken = _BrokenStatus();
+      final runner = CallRunner(
+        contacts: broken,
+        dialer: FakeDialer(),
+        pauseMusic: () async => false,
+        resumeMusic: () async {},
+        promptRefused: () => false,
+        markRefused: () {},
+      );
+      final out = (await runner.start(
+        readCallPhrase('call Mum')!,
+        messageId: 1,
+      ))!;
+      expect(out.line, "I couldn't read your contacts.");
+      expect(r.dialer.dialed, isEmpty);
+    });
+  });
+
+  group('handing off to the dialer', () {
+    test('pauses the music, then opens the dialer with the number', () async {
+      final r = _Rig()..playing = true;
+      final p = (await r.say('call Mum'))!.prompt as CallConfirm;
+      final out = (await r.runner.confirm(p.id))!;
+      expect(out.end, CallEnd.opened);
+      expect(out.name, 'Mum');
+      expect(out.line, 'Opened the phone app for Mum.');
+      expect(r.log, ['pause', 'dial']);
+      expect(r.dialer.dialed, ['0400000111']);
+      expect(r.playing, isFalse);
+      expect(r.runner.prompt, isNull);
+    });
+
+    test('music that is not playing is left alone', () async {
+      final r = _Rig();
+      final p = (await r.say('call Mum'))!.prompt as CallConfirm;
+      await r.runner.confirm(p.id);
+      expect(r.log, ['dial']);
+    });
+
+    test('only digits and a plus are handed over', () async {
+      final r = _Rig();
+      final p = (await r.say('call Dad'))!.prompt as CallConfirm;
+      await r.runner.confirm(p.id);
+      expect(r.dialer.dialed, ['+61400000121']);
+      expect(r.dialer.dialed.single, matches(RegExp(r'^\+?[0-9]+$')));
+    });
+
+    test('a double confirm hands off once', () async {
+      final r = _Rig()..playing = true;
+      final p = (await r.say('call Mum'))!.prompt as CallConfirm;
+      final both = await Future.wait([
+        r.runner.confirm(p.id),
+        r.runner.confirm(p.id),
+      ]);
+      expect(both.where((o) => o != null), hasLength(1));
+      expect(r.dialer.dialed, hasLength(1));
+      expect(r.log, ['pause', 'dial']);
+      expect(await r.runner.confirm(p.id), isNull);
+      expect(r.dialer.dialed, hasLength(1));
+    });
+
+    test('an old prompt cannot confirm a newer one', () async {
+      final r = _Rig();
+      final old = (await r.say('call Mum'))!.prompt as CallConfirm;
+      final fresh = (await r.say('call Dad'))!.prompt as CallConfirm;
+      expect(fresh.id, isNot(old.id));
+      expect(await r.runner.confirm(old.id), isNull);
+      expect(r.dialer.dialed, isEmpty);
+      final out = (await r.runner.confirm(fresh.id))!;
+      expect(out.end, CallEnd.opened);
+      expect(r.dialer.dialed, ['+61400000121']);
+    });
+
+    test('an id that was never given confirms nothing', () async {
+      final r = _Rig();
+      await r.say('call Mum');
+      expect(await r.runner.confirm(9999), isNull);
+      expect(r.dialer.dialed, isEmpty);
+    });
+
+    test('a question that is not a Call cannot be confirmed', () async {
+      final r = _Rig();
+      final choose = (await r.say('call John'))!.prompt as CallChoose;
+      expect(await r.runner.confirm(choose.id), isNull);
+      expect(r.dialer.dialed, isEmpty);
+    });
+
+    test(
+      'a dialer that will not open says so and gives the music back',
+      () async {
+        final r = _Rig()..playing = true;
+        r.dialer.dialError = const DialerUnavailable();
+        final p = (await r.say('call Mum'))!.prompt as CallConfirm;
+        final out = (await r.runner.confirm(p.id))!;
+        expect(out.end, CallEnd.stopped);
+        expect(out.line, "I couldn't open the phone app.");
+        expect(r.log, ['pause', 'dial', 'resume']);
+        expect(r.playing, isTrue);
+        expect(r.runner.prompt, isNull);
+      },
+    );
+
+    test('a failure with nothing paused resumes nothing', () async {
+      final r = _Rig();
+      r.dialer.dialError = const DialerUnavailable();
+      final p = (await r.say('call Mum'))!.prompt as CallConfirm;
+      await r.runner.confirm(p.id);
+      expect(r.log, ['dial']);
+    });
+
+    test('any error from the dialer is the same plain sentence', () async {
+      final r = _Rig();
+      r.dialer.dialError = StateError('0400 000 111 for Mum');
+      final p = (await r.say('call Mum'))!.prompt as CallConfirm;
+      final out = (await r.runner.confirm(p.id))!;
+      expect(out.line, "I couldn't open the phone app.");
+    });
+
+    test('music that cannot be paused does not stop the call', () async {
+      final r = _Rig();
+      final runner = CallRunner(
+        contacts: r.contacts,
+        dialer: r.dialer,
+        pauseMusic: () async => throw StateError('player gone'),
+        resumeMusic: () async {},
+        promptRefused: () => false,
+        markRefused: () {},
+      );
+      final p =
+          (await runner.start(
+                readCallPhrase('call Mum')!,
+                messageId: 1,
+              ))!.prompt
+              as CallConfirm;
+      final out = (await runner.confirm(p.id))!;
+      expect(out.end, CallEnd.opened);
+      expect(r.dialer.dialed, ['0400000111']);
+    });
+  });
+
+  group('cancelling', () {
+    test('touches nothing: no dial, no pause', () async {
+      final r = _Rig()..playing = true;
+      await r.say('call Mum');
+      final out = r.runner.cancel()!;
+      expect(out.end, CallEnd.stopped);
+      expect(out.line, "Okay, I won't call Mum.");
+      expect(r.log, isEmpty);
+      expect(r.dialer.dialed, isEmpty);
+      expect(r.playing, isTrue);
+      expect(r.runner.prompt, isNull);
+    });
+
+    test('a cancelled prompt cannot be confirmed afterwards', () async {
+      final r = _Rig();
+      final p = (await r.say('call Mum'))!.prompt as CallConfirm;
+      r.runner.cancel();
+      expect(await r.runner.confirm(p.id), isNull);
+      expect(r.dialer.dialed, isEmpty);
+    });
+
+    test('with nothing waiting there is nothing to cancel', () {
+      final r = _Rig();
+      expect(r.runner.cancel(), isNull);
+    });
+
+    test('cancelling a choice or a Settings offer says Okay', () async {
+      final r = _Rig();
+      await r.say('call John');
+      expect(r.runner.cancel()!.line, 'Okay.');
+      final off = _Rig(status: ContactsStatus.permanentlyDenied);
+      await off.say('call Mum');
+      expect(off.runner.cancel()!.line, 'Okay.');
+    });
+  });
+
+  group('starting over and being abandoned', () {
+    test('a new call replaces the one that was waiting', () async {
+      final r = _Rig();
+      final old = (await r.say('call Mum'))!.prompt as CallConfirm;
+      await r.say('call Dad');
+      expect(await r.runner.confirm(old.id), isNull);
+      expect(r.dialer.dialed, isEmpty);
+    });
+
+    test('reset drops the question without a word', () async {
+      final r = _Rig();
+      final p = (await r.say('call Mum'))!.prompt as CallConfirm;
+      r.runner.reset();
+      expect(r.runner.prompt, isNull);
+      expect(await r.runner.confirm(p.id), isNull);
+      expect(r.dialer.dialed, isEmpty);
+    });
+
+    test('reset while the contacts are read dials and shows nothing', () async {
+      final r = _Rig();
+      r.contacts.readGate = Completer<void>();
+      final pending = r.say('call Mum');
+      await Future<void>.delayed(Duration.zero);
+      r.runner.reset();
+      r.contacts.readGate!.complete();
+      expect(await pending, isNull);
+      expect(r.runner.prompt, isNull);
+      expect(r.dialer.dialed, isEmpty);
+    });
+
+    test(
+      'reset while the music is paused does not dial and gives it back',
+      () async {
+        final r = _Rig()..playing = true;
+        final gate = Completer<void>();
+        final runner = CallRunner(
+          contacts: r.contacts,
+          dialer: r.dialer,
+          pauseMusic: () async {
+            await gate.future;
+            r.log.add('pause');
+            r.playing = false;
+            return true;
+          },
+          resumeMusic: () async {
+            r.log.add('resume');
+            r.playing = true;
+          },
+          promptRefused: () => false,
+          markRefused: () {},
+        );
+        final p =
+            (await runner.start(
+                  readCallPhrase('call Mum')!,
+                  messageId: 1,
+                ))!.prompt
+                as CallConfirm;
+        final pending = runner.confirm(p.id);
+        await Future<void>.delayed(Duration.zero);
+        runner.reset();
+        gate.complete();
+        expect(await pending, isNull);
+        expect(r.dialer.dialed, isEmpty);
+        expect(r.log, ['pause', 'resume']);
+      },
+    );
+  });
+
+  group('the name after "Who should I call?"', () {
+    Future<CallWho> asked(_Rig r) async =>
+        (await r.say('call'))!.prompt as CallWho;
+
+    test('a name carries on as a call', () async {
+      final r = _Rig();
+      final who = await asked(r);
+      final out = (await r.runner.continueWho(
+        who.id,
+        readCallPhrase('call Mum on work')!,
+        messageId: 9,
+      ))!;
+      expect(out.end, CallEnd.asks);
+      expect(out.line, 'Call Mum, work?');
+      expect(out.prompt!.messageId, 9);
+      expect(r.dialer.dialed, isEmpty);
+    });
+
+    test('a name nobody has is said and ends it', () async {
+      final r = _Rig();
+      final who = await asked(r);
+      final out = (await r.runner.continueWho(
+        who.id,
+        const CallRequest(name: 'Zorblax'),
+        messageId: 9,
+      ))!;
+      expect(out.end, CallEnd.stopped);
+      expect(out.line, "I couldn't find Zorblax in your contacts.");
+    });
+
+    test('digits are refused', () async {
+      final r = _Rig();
+      final who = await asked(r);
+      final out = (await r.runner.continueWho(
+        who.id,
+        readCallPhrase('call 0412 345 678')!,
+        messageId: 9,
+      ))!;
+      expect(out.line, 'I can only call people in your contacts.');
+    });
+
+    test('no name again asks again', () async {
+      final r = _Rig();
+      final who = await asked(r);
+      final out = (await r.runner.continueWho(
+        who.id,
+        const CallRequest(),
+        messageId: 9,
+      ))!;
+      expect(out.end, CallEnd.asks);
+      expect(out.prompt, isA<CallWho>());
+      expect(out.prompt!.id, isNot(who.id));
+    });
+
+    test('an old question cannot be answered', () async {
+      final r = _Rig();
+      final who = await asked(r);
+      r.runner.cancel();
+      expect(
+        await r.runner.continueWho(
+          who.id,
+          const CallRequest(name: 'Mum'),
+          messageId: 9,
+        ),
+        isNull,
+      );
+      expect(r.contacts.statusChecks, 0);
+    });
+
+    test('cancelling it says Okay', () async {
+      final r = _Rig();
+      await asked(r);
+      expect(r.runner.cancel()!.line, 'Okay.');
+    });
+  });
+
+  group('an answer that is not clear', () {
+    test(
+      'cancels the question with a plain line and touches nothing',
+      () async {
+        final r = _Rig()..playing = true;
+        await r.say('call Mum');
+        final out = r.runner.cancel(unclear: true)!;
+        expect(out.end, CallEnd.stopped);
+        expect(
+          out.line,
+          "I didn't catch that, so I've dropped the call. "
+          'Say call and a name to try again.',
+        );
+        expect(r.runner.prompt, isNull);
+        expect(r.log, isEmpty);
+        expect(r.dialer.dialed, isEmpty);
+      },
+    );
+  });
+
+  group('the phone is slow to answer', () {
+    test('a status that never comes is the same sentence', () async {
+      final r = _Rig();
+      r.contacts.statusGate = Completer<void>();
+      final out = (await r.say('call Mum'))!;
+      expect(out.end, CallEnd.stopped);
+      expect(out.line, "I couldn't read your contacts.");
+      expect(r.dialer.dialed, isEmpty);
+    });
+
+    test(
+      'a phone that never says it can call is a phone that cannot',
+      () async {
+        final r = _Rig();
+        r.dialer.placeGate = Completer<void>();
+        final out = (await r.say('call Mum'))!;
+        expect(out.end, CallEnd.stopped);
+        expect(out.line, "This phone can't place calls.");
+        expect(r.contacts.statusChecks, 0);
+      },
+    );
+
+    test('a home region that never comes is not needed', () async {
+      final r = _Rig();
+      r.dialer.regionGate = Completer<void>();
+      final out = (await r.say('call Mum'))!;
+      expect(out.end, CallEnd.asks);
+      expect(out.prompt, isA<CallConfirm>());
+    });
+
+    test(
+      'the permission prompt is not cut short: the person may take a while',
+      () async {
+        final r = _Rig(status: ContactsStatus.denied);
+        final explain = (await r.say('call Mum'))!.prompt as CallExplain;
+        final gate = Completer<void>();
+        final slow = _SlowRequest(r.contacts, gate);
+        final runner = CallRunner(
+          contacts: slow,
+          dialer: r.dialer,
+          pauseMusic: () async => false,
+          resumeMusic: () async {},
+          promptRefused: () => false,
+          markRefused: () {},
+          readTimeout: const Duration(milliseconds: 80),
+        );
+        final first = (await runner.start(
+          readCallPhrase('call Mum')!,
+          messageId: 1,
+        ))!;
+        final pending = runner.continueCall(first.prompt!.id, messageId: 1);
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        gate.complete();
+        final out = (await pending)!;
+        expect(out.prompt, isA<CallConfirm>());
+        expect(explain.id, isNonZero);
+      },
+    );
+  });
+
+  group('what is printed', () {
+    test('no prompt or outcome prints a name or a number', () async {
+      final r = _Rig();
+      final confirm = (await r.say('call Mum'))!;
+      final several = (await r.say('call John'))!;
+      final numbers = (await r.say('call Priya'))!;
+      for (final out in [confirm, several, numbers]) {
+        final text = '${out.prompt} $out';
+        expect(text, isNot(contains('Mum')));
+        expect(text, isNot(contains('John')));
+        expect(text, isNot(contains('Priya')));
+        expect(text, isNot(matches(RegExp(r'\d{4}'))));
+      }
+      final p = confirm.prompt as CallConfirm;
+      for (final o in (several.prompt as CallChoose).options) {
+        expect('$o', isNot(contains('John')));
+        expect('$o', isNot(matches(RegExp(r'\d{4}'))));
+      }
+      expect('$p', isNot(contains('0400')));
+    });
+  });
+}
+
+class _BrokenStatus extends FakeContacts {
+  _BrokenStatus() : super(ContactsStatus.granted);
+
+  @override
+  Future<ContactsStatus> status() async => throw StateError('no');
+}
+
+class _SlowRequest extends FakeContacts {
+  _SlowRequest(FakeContacts base, this.gate)
+    : super(ContactsStatus.denied, list: base.list);
+
+  final Completer<void> gate;
+
+  @override
+  Future<ContactsStatus> request() async {
+    await gate.future;
+    return super.request();
+  }
+}

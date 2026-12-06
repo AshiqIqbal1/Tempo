@@ -43,6 +43,7 @@ class AssistantTimings {
   const AssistantTimings({
     this.command = const Duration(seconds: 4),
     this.firstReply = const Duration(seconds: 10),
+    this.contactsRead = const Duration(seconds: 5),
   });
 
   /// How long the server's command reader may take. It reads the library and
@@ -54,6 +55,10 @@ class AssistantTimings {
   /// After that the turn is dropped with a message, instead of leaving the
   /// person on a spinner (or, in voice mode, in silence).
   final Duration firstReply;
+
+  /// How long reading the phone's contacts may take before a call gives up
+  /// with a sentence, instead of leaving the person waiting.
+  final Duration contactsRead;
 }
 
 final assistantTimingsProvider = Provider<AssistantTimings>(

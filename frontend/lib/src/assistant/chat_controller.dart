@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tempo/src/api/api_exception.dart';
 import 'package:tempo/src/assistant/backend.dart';
+import 'package:tempo/src/assistant/call_providers.dart';
 import 'package:tempo/src/assistant/chat_state.dart';
 import 'package:tempo/src/assistant/command_runner.dart';
 import 'package:tempo/src/assistant/events.dart';
@@ -13,6 +14,10 @@ import 'package:tempo/src/assistant/playback.dart';
 import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/assistant/request.dart';
 import 'package:tempo/src/assistant/voice_command.dart';
+import 'package:tempo/src/calls/call_answer.dart';
+import 'package:tempo/src/calls/call_phrase.dart';
+import 'package:tempo/src/calls/call_prompt.dart';
+import 'package:tempo/src/calls/call_runner.dart';
 import 'package:tempo/src/data/providers.dart';
 
 final chatControllerProvider = NotifierProvider<ChatController, ChatState>(
@@ -23,9 +28,13 @@ final chatControllerProvider = NotifierProvider<ChatController, ChatState>(
 /// reply, runs the actions it asks for on the player, and keeps the thread.
 ///
 /// One turn runs at a time. A local command (pause, next, previous, shuffle)
-/// never leaves the phone. After that the server reads the sentence as a
-/// command it knows ("play munbe vaa", "add this to gym") without the model,
-/// and only what it does not know goes on to the assistant.
+/// never leaves the phone. A sentence that starts with a call verb ("call
+/// Mum") is answered on the phone too: the contacts are matched there, the
+/// person is asked, and the dialer is opened, and neither the name nor the
+/// sentence is sent to the server or the assistant, whether or not anyone
+/// has that name. After that the server reads the sentence as a command it
+/// knows ("play munbe vaa", "add this to gym") without the model, and only
+/// what it does not know goes on to the assistant.
 class ChatController extends Notifier<ChatState> {
   int _nextMessageId = 1;
   int _localCommands = 0;
@@ -44,6 +53,17 @@ class ChatController extends Notifier<ChatState> {
   String? _lastText;
   bool _lastVoice = false;
 
+  // Arranges a call on the phone. A new one is made each time the chat is
+  // built, so a question about a call never outlives the account it was for.
+  late CallRunner _calls;
+
+  // Counts the times a call was dropped or the chat replaced, so a step that
+  // was still running cannot show its answer or open the dialer afterwards.
+  int _callEpoch = 0;
+  int _buildGen = 0;
+  bool _callBusy = false;
+  int _callNotes = 0;
+
   /// A wait this long or longer is a limit used up, not a pause.
   static const _limitWait = Duration(hours: 1);
 
@@ -57,9 +77,13 @@ class ChatController extends Notifier<ChatState> {
       if (off == null || _disposed) return;
       if (off != state.offline) state = state.copyWith(offline: off);
     });
+    _callBusy = false;
+    _buildGen++;
+    _calls = _newCallRunner();
     ref.onDispose(() {
       _disposed = true;
       _call?.cancel();
+      _resetCalls();
     });
     return const ChatState();
   }
@@ -93,8 +117,31 @@ class ChatController extends Notifier<ChatState> {
     final message = text.trim();
     if (message.isEmpty || state.busy) return const TurnResult.rejected();
 
+    // A question about a call is waiting. What is said next is a reply to it
+    // and is handled on the phone, whatever it is: a name in it must never
+    // reach the server. Only a clearly new request drops the question and
+    // goes on its way.
+    final waiting = _calls.prompt;
+    if (waiting != null) {
+      final replied = _replyToCall(waiting, message, voice);
+      if (replied != null) return replied;
+      _dropCall();
+    }
+
     final local = matchLocalCommand(message);
     if (local != null) return _runLocal(message, local, voice);
+
+    // The privacy-critical step: a call sentence is answered here, on the
+    // phone, before anything below can send it to the server. It also comes
+    // before the offline and limit checks, so it works with no network.
+    final call = readCallPhrase(message);
+    if (call != null) {
+      return _callTurn(
+        (id) => _calls.start(call, messageId: id),
+        said: message,
+        voice: voice,
+      );
+    }
 
     _lastText = message;
     _lastVoice = voice;
@@ -137,6 +184,14 @@ class ChatController extends Notifier<ChatState> {
   /// Stops the turn that is running. What was said so far stays.
   void cancel() {
     if (!state.busy) return;
+    if (_callBusy) {
+      // A call step (reading the contacts) is running: abandon it. It dials
+      // and shows nothing when it comes back.
+      _resetCalls();
+      _callBusy = false;
+      state = state.copyWith(busy: false);
+      return;
+    }
     _cancelRequested = true;
     _call?.cancel();
   }
@@ -145,11 +200,279 @@ class ChatController extends Notifier<ChatState> {
   /// player's own Undo goes too.
   void newChat() {
     cancel();
+    _resetCalls();
     _thread++;
     _undoers.clear();
     ref.read(actionExecutorProvider).forgetUndo();
     _lastText = null;
     state = ChatState(offline: state.offline, limit: state.limit);
+  }
+
+  // ---- calls ----
+
+  CallRunner _newCallRunner() => CallRunner(
+    contacts: ref.read(contactsPortProvider),
+    dialer: ref.read(dialerPortProvider),
+    pauseMusic: _pauseForCall,
+    resumeMusic: () => _player.resume(),
+    promptRefused: () => ref.read(contactsPromptRefusedProvider),
+    markRefused: () =>
+        ref.read(contactsPromptRefusedProvider.notifier).state = true,
+    readTimeout: ref.read(assistantTimingsProvider).contactsRead,
+  );
+
+  /// Pauses the music just before the dialer opens, if it is playing. The
+  /// music stays paused: the app cannot see the call end.
+  Future<bool> _pauseForCall() async {
+    final player = _player;
+    if (!player.snapshot().playing) return false;
+    await player.pause();
+    return true;
+  }
+
+  /// The person tapped Call on "Call Mum, mobile?" (or, in voice mode, said
+  /// yes). Pauses the music, opens the dialer with the number, and says so.
+  /// A second tap on the same question is turned away.
+  Future<TurnResult> confirmCall(int promptId) {
+    final p = _calls.prompt;
+    if (state.busy || p is! CallConfirm || p.id != promptId) {
+      return Future.value(const TurnResult.rejected());
+    }
+    return _callTurn((_) => _calls.confirm(promptId));
+  }
+
+  /// The person tapped Continue on "To call someone I need to look in your
+  /// contacts": asks Android for the permission and carries on with the same
+  /// call.
+  Future<TurnResult> continueCall(int promptId) {
+    final p = _calls.prompt;
+    if (state.busy || p is! CallExplain || p.id != promptId) {
+      return Future.value(const TurnResult.rejected());
+    }
+    return _callTurn((id) => _calls.continueCall(promptId, messageId: id));
+  }
+
+  /// The person chose card [index] of "Which John do you mean?" or "Which
+  /// number ...?". A tap on a card is the confirmation, so it opens the
+  /// dialer. With [thenConfirm] (a choice that was spoken) it asks "Call
+  /// ...?" first.
+  Future<TurnResult> chooseCall(
+    int promptId,
+    int index, {
+    bool thenConfirm = false,
+  }) {
+    final p = _calls.prompt;
+    if (state.busy ||
+        p is! CallChoose ||
+        p.id != promptId ||
+        index < 0 ||
+        index >= p.options.length) {
+      return Future.value(const TurnResult.rejected());
+    }
+    return _callTurn(
+      (id) => _calls.choose(
+        promptId,
+        index,
+        thenConfirm: thenConfirm,
+        messageId: id,
+      ),
+    );
+  }
+
+  /// The person tapped Cancel, or left. Nothing is paused or dialed.
+  TurnResult cancelCall() {
+    if (state.busy) return const TurnResult.rejected();
+    final out = _calls.cancel();
+    if (out == null) return const TurnResult.rejected();
+    return _showCall(out, _nextMessageId++);
+  }
+
+  /// The person tapped Open settings on "Contacts is off". False when that
+  /// question is not waiting. The question leaves the screen at once, as it
+  /// leaves the runner, so a call started while Settings open is not touched.
+  Future<bool> openCallSettings(int promptId) {
+    final p = _calls.prompt;
+    if (state.busy || p is! CallContactsOff || p.id != promptId) {
+      return Future.value(false);
+    }
+    final opened = _calls.openSettings(promptId);
+    state = state.copyWith(clearCallPrompt: true);
+    return opened;
+  }
+
+  /// Handles [message] as a reply to the question [waiting], on the phone, or
+  /// returns null when it is a clearly new request (an on-phone command, a
+  /// call sentence, or one that starts like a request to the assistant).
+  ///
+  /// A clear yes answers "Call ...?" and the explanation; a clear no ends any
+  /// question. "Who should I call?" takes the name. A choice takes a place or
+  /// words of a name or label. Anything else is not a clear answer: the
+  /// question is dropped with a plain line, and the words are not sent
+  /// anywhere.
+  Future<TurnResult>? _replyToCall(
+    CallPrompt waiting,
+    String message,
+    bool voice,
+  ) {
+    final answer = readCallAnswer(message);
+    if (answer == CallAnswer.no) {
+      return _callTurn(
+        (_) async => _calls.cancel(),
+        said: message,
+        voice: voice,
+      );
+    }
+    if (answer == CallAnswer.yes) {
+      if (waiting is CallConfirm) {
+        return _callTurn(
+          (_) => _calls.confirm(waiting.id),
+          said: message,
+          voice: voice,
+        );
+      }
+      if (waiting is CallExplain) {
+        return _callTurn(
+          (id) => _calls.continueCall(waiting.id, messageId: id),
+          said: message,
+          voice: voice,
+        );
+      }
+    } else if (matchLocalCommand(message) != null ||
+        readCallPhrase(message) != null ||
+        looksLikeNewRequest(message)) {
+      return null;
+    }
+
+    if (waiting is CallWho && answer != CallAnswer.yes) {
+      final request =
+          readCallPhrase('call $message') ?? CallRequest(name: message);
+      return _callTurn(
+        (id) => _calls.continueWho(waiting.id, request, messageId: id),
+        said: message,
+        voice: voice,
+      );
+    }
+    if (waiting is CallChoose) {
+      final at = readCallChoice(message, waiting.options);
+      if (at != null) {
+        // Chosen in words, so it is still asked.
+        return _callTurn(
+          (id) =>
+              _calls.choose(waiting.id, at, thenConfirm: true, messageId: id),
+          said: message,
+          voice: voice,
+        );
+      }
+    }
+    return _callTurn(
+      (_) async => _calls.cancel(unclear: true),
+      said: message,
+      voice: voice,
+    );
+  }
+
+  /// Runs one step of a call and shows how it came out. [said] is the
+  /// person's own words, added to the thread first. Nothing here sends
+  /// anything to the server.
+  Future<TurnResult> _callTurn(
+    Future<CallOutcome?> Function(int messageId) step, {
+    String? said,
+    bool voice = false,
+  }) async {
+    if (said != null) {
+      _addMessage(
+        ChatMessage(
+          id: _nextMessageId++,
+          role: ChatRole.user,
+          text: said,
+          voice: voice,
+        ),
+      );
+    }
+    final epoch = _callEpoch;
+    final gen = _buildGen;
+    final thread = _thread;
+    final replyId = _nextMessageId++;
+    _callBusy = true;
+    state = state.copyWith(busy: true, clearCallPrompt: true);
+    CallOutcome? out;
+    try {
+      out = await step(replyId);
+    } on Object {
+      // Never the error itself: it could hold a name or a number.
+      out = const CallOutcome(CallEnd.stopped, somethingWrongLine);
+    }
+    // Left, replaced or stopped while it ran: it shows nothing. The dialer
+    // may already have opened, though, when only Stop was pressed: that is
+    // still noted, and the Undo of the music still goes.
+    if (_disposed || epoch != _callEpoch) {
+      if (out != null &&
+          out.end == CallEnd.opened &&
+          !_disposed &&
+          gen == _buildGen &&
+          thread == _thread) {
+        return _showCall(out, replyId);
+      }
+      return const TurnResult(TurnEnd.canceled);
+    }
+    _callBusy = false;
+    if (out == null) {
+      state = state.copyWith(busy: false);
+      return const TurnResult.rejected();
+    }
+    return _showCall(out, replyId);
+  }
+
+  /// Puts what a call step came to in the thread. A question stays in
+  /// [ChatState.callPrompt], under message [replyId]. Opening the dialer
+  /// ends any Undo of the music, which would play it over the call.
+  TurnResult _showCall(CallOutcome out, int replyId) {
+    final opened = out.end == CallEnd.opened;
+    final executor = ref.read(actionExecutorProvider);
+    final dropUndo =
+        opened &&
+        state.undoableId != null &&
+        state.undoableId == executor.undoableId;
+    if (opened) executor.forgetUndo();
+    state = state.copyWith(
+      messages: [
+        ...state.messages,
+        ChatMessage(
+          id: replyId,
+          role: ChatRole.assistant,
+          text: opened ? '' : out.line,
+          actions: [
+            if (opened)
+              ActionNote(
+                actionId: 'call-${++_callNotes}',
+                label: openedLabel(out.name ?? ''),
+                ok: true,
+              ),
+          ],
+        ),
+      ],
+      busy: false,
+      callPrompt: out.prompt,
+      clearCallPrompt: out.prompt == null,
+      clearUndoable: dropUndo,
+    );
+    return TurnResult(switch (out.end) {
+      CallEnd.asks => TurnEnd.callAsk,
+      CallEnd.opened => TurnEnd.callOpened,
+      CallEnd.stopped => TurnEnd.callEnded,
+    }, reply: out.line);
+  }
+
+  /// Drops the question without a word, for a message that is not an answer.
+  void _dropCall() {
+    _resetCalls();
+    state = state.copyWith(clearCallPrompt: true);
+  }
+
+  /// Forgets any question and abandons any call step still running.
+  void _resetCalls() {
+    _calls.reset();
+    _callEpoch++;
   }
 
   // ---- history ----
@@ -173,6 +496,7 @@ class ChatController extends Notifier<ChatState> {
     }
     if (_disposed) return false;
     cancel();
+    _resetCalls();
     _thread++;
     _undoers.clear();
     ref.read(actionExecutorProvider).forgetUndo();
