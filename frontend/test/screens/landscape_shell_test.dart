@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tempo/main.dart';
@@ -30,9 +31,18 @@ void main() {
     required double width,
     required double height,
     double textScale = 1,
+    EdgeInsets insets = EdgeInsets.zero,
   }) async {
     SharedPreferences.setMockInitialValues({});
     setPhone(tester, width: width, height: height, textScale: textScale);
+    final dpr = tester.view.devicePixelRatio;
+    tester.view.padding = FakeViewPadding(
+      left: insets.left * dpr,
+      top: insets.top * dpr,
+      right: insets.right * dpr,
+      bottom: insets.bottom * dpr,
+    );
+    addTearDown(tester.view.resetPadding);
     await tester.pumpWidget(host(const HomeScreen(), handler: playing()));
     await settleScreen(tester);
   }
@@ -75,6 +85,86 @@ void main() {
     await tester.tap(find.byIcon(Icons.queue_music_outlined));
     await settleScreen(tester);
     expect(tester.takeException(), isNull);
+  }, respond: respond);
+
+  // A status bar, a camera cutout on the left and the gesture bar.
+  const cutout = EdgeInsets.fromLTRB(32, 24, 0, 16);
+
+  for (final scale in [1.0, 1.3]) {
+    clientTestWidgets('landscape, font x$scale: each tab label shows whole', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        width: 800,
+        height: 360,
+        textScale: scale,
+        insets: cutout,
+      );
+      for (final icon in [
+        Icons.library_music_outlined,
+        Icons.search_rounded,
+        Icons.auto_awesome_outlined,
+        Icons.queue_music_outlined,
+        Icons.settings_outlined,
+      ]) {
+        final tab = find.byIcon(icon);
+        if (tab.evaluate().isNotEmpty) {
+          await tester.tap(tab);
+          await settleScreen(tester);
+        }
+        final label = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.descendant(
+              of: find.byKey(const Key('nav-selected-pill')),
+              matching: find.byType(Text),
+            ),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(
+          label.didExceedMaxLines,
+          isFalse,
+          reason: label.text.toPlainText(),
+        );
+      }
+      expect(tester.takeException(), isNull);
+    }, respond: respond);
+  }
+
+  clientTestWidgets('landscape: Library stays clear of a camera cutout', (
+    tester,
+  ) async {
+    await open(tester, width: 800, height: 360, insets: cutout);
+    final hero = tester.getRect(find.byKey(const Key('library-hero')));
+    expect(hero.left, greaterThanOrEqualTo(cutout.left));
+  }, respond: respond);
+
+  clientTestWidgets('landscape: Settings cards are centred, capped, clear '
+      'of a camera cutout', (tester) async {
+    await open(tester, width: 915, height: 412, insets: cutout);
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await settleScreen(tester);
+    expect(tester.takeException(), isNull);
+    final card = tester.getRect(
+      find.byKey(const Key('settings-group-Playback')),
+    );
+    expect(card.width, lessThanOrEqualTo(600));
+    expect(card.left, greaterThanOrEqualTo(cutout.left));
+    // Centred in the space right of the cutout.
+    final middle = cutout.left + (915 - cutout.left) / 2;
+    expect((card.center.dx - middle).abs(), lessThan(1));
+  }, respond: respond);
+
+  clientTestWidgets('portrait: Settings cards span the phone', (tester) async {
+    await open(tester, width: 360, height: 800);
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await settleScreen(tester);
+    final card = tester.getRect(
+      find.byKey(const Key('settings-group-Playback')),
+    );
+    expect(card.left, 16);
+    expect(card.width, 328);
   }, respond: respond);
 
   clientTestWidgets('portrait: mini player stacked above the full-width tabs', (

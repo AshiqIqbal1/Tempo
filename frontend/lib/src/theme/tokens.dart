@@ -302,7 +302,7 @@ class TempoSizes {
 
   /// The nav bar's width in landscape, where it sits beside the mini player
   /// instead of under it so the short screen keeps its height for content.
-  final double navBarLandscapeWidth = 360;
+  final double navBarLandscapeWidth = 400;
 
   /// Largest width of the connect and sign-in forms on a wide screen.
   final double formMaxWidth = 480;

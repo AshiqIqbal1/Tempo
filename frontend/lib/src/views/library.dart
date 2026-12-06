@@ -120,26 +120,28 @@ class _LibraryState extends ConsumerState<Library> {
               color: context.accent.color,
               backgroundColor: c.surface2,
               onRefresh: _refresh,
-              child: CustomScrollView(
-                controller: _scroll,
-                slivers: [
-                  const SliverToBoxAdapter(child: _Heading()),
-                  SliverToBoxAdapter(
-                    child: _Hero(
-                      handler: handler,
-                      mixLength: _dailyMixLength,
-                      onStartMix: () =>
-                          playShuffledMix(context, ref, _dailyMixLength),
+              child: LandscapeSafeSides(
+                child: CustomScrollView(
+                  controller: _scroll,
+                  slivers: [
+                    const SliverToBoxAdapter(child: _Heading()),
+                    SliverToBoxAdapter(
+                      child: _Hero(
+                        handler: handler,
+                        mixLength: _dailyMixLength,
+                        onStartMix: () =>
+                            playShuffledMix(context, ref, _dailyMixLength),
+                      ),
                     ),
-                  ),
-                  const SliverToBoxAdapter(child: _RecentlyAdded()),
-                  const SliverToBoxAdapter(child: _ArtistsRow()),
-                  SliverToBoxAdapter(child: _BrowseShelf(tracks: tracks)),
-                  SliverToBoxAdapter(child: _Recommendations(tracks: tracks)),
-                  SliverToBoxAdapter(
-                    child: SizedBox(height: TempoTokens.space.xxl),
-                  ),
-                ],
+                    const SliverToBoxAdapter(child: _RecentlyAdded()),
+                    const SliverToBoxAdapter(child: _ArtistsRow()),
+                    SliverToBoxAdapter(child: _BrowseShelf(tracks: tracks)),
+                    SliverToBoxAdapter(child: _Recommendations(tracks: tracks)),
+                    SliverToBoxAdapter(
+                      child: SizedBox(height: TempoTokens.space.xxl),
+                    ),
+                  ],
+                ),
               ),
             ),
           );
