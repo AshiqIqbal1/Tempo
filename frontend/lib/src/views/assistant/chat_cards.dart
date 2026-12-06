@@ -1,17 +1,32 @@
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tempo/src/assistant/card_groups.dart';
 import 'package:tempo/src/assistant/chat_state.dart';
 import 'package:tempo/src/assistant/events.dart';
-import 'package:tempo/src/data/providers.dart';
+import 'package:tempo/src/audio/handler.dart';
+import 'package:tempo/src/services/service.dart';
 import 'package:tempo/src/theme/theme.dart';
-import 'package:tempo/src/widgets/cover.dart';
+import 'package:tempo/src/views/assistant/chat_card_parts.dart';
 import 'package:tempo/src/widgets/format.dart';
+
+export 'package:tempo/src/views/assistant/chat_draft_card.dart'
+    show DraftCardTile;
 
 typedef PlayCards = void Function(List<AssistantCard> cards, int index);
 
-/// The tracks under a reply: what the assistant started, or what it found.
-/// Tracks from one album show as an album card. A tap plays.
+// The board's own sizes for the cards under a reply.
+const double _albumWidth = 112;
+const double _albumCover = 96;
+const double _albumRadius = 18;
+const double _albumGap = 10;
+const double _rowCover = 48;
+const double _rowPlay = 44;
+const double _listRadius = 18;
+
+/// The songs a reply found: albums in a row, a card of songs, then Play all
+/// and Shuffle. Tracks from one album show as an album card. Every play
+/// button, and a tap anywhere on a row or an album, plays.
 class CardsBlockView extends StatelessWidget {
   const CardsBlockView({super.key, required this.block, required this.onPlay});
 
@@ -23,176 +38,170 @@ class CardsBlockView extends StatelessWidget {
     final c = context.colors;
     const t = TempoTokens.type;
     const sp = TempoTokens.space;
-    final groups = groupCards(block.items);
-    final label = block.kind == CardsKind.played ? 'Now playing' : 'Found';
-    final more = block.total > block.items.length;
+    final items = block.items;
+    if (items.isEmpty) return const SizedBox.shrink();
+    final groups = groupCards(items);
+    final albums = [
+      for (final g in groups)
+        if (g.isAlbum) g,
+    ];
+    final songs = [
+      for (final g in groups)
+        if (!g.isAlbum) g,
+    ];
+    final more = block.total > items.length;
     return Padding(
       padding: EdgeInsets.only(top: sp.xs),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: EdgeInsets.only(bottom: sp.xxs),
-            child: Semantics(
-              header: true,
-              child: Text(
-                label,
-                style: t.label.copyWith(color: c.textSecondary),
+          if (albums.isNotEmpty)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < albums.length; i++) ...[
+                    if (i > 0) const SizedBox(width: _albumGap),
+                    AlbumCardTile(
+                      key: Key('album-card-${albums[i].start}'),
+                      group: albums[i],
+                      onTap: () => onPlay(albums[i].items, 0),
+                    ),
+                  ],
+                ],
               ),
             ),
-          ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: c.surface2,
-              borderRadius: TempoTokens.radius.cardAll,
-            ),
-            child: ClipRRect(
-              borderRadius: TempoTokens.radius.cardAll,
+          if (songs.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(top: albums.isEmpty ? 0 : sp.xs),
               child: Material(
-                type: MaterialType.transparency,
+                color: c.surface2,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(_listRadius),
+                ),
+                clipBehavior: Clip.antiAlias,
                 child: Column(
                   children: [
-                    for (var i = 0; i < groups.length; i++) ...[
-                      if (i > 0)
-                        Divider(
-                          height: TempoTokens.size.hairlineWidth,
-                          thickness: TempoTokens.size.hairlineWidth,
-                          color: c.hairline,
-                        ),
-                      if (groups[i].isAlbum)
-                        AlbumCardTile(
-                          key: Key('album-card-${groups[i].start}'),
-                          group: groups[i],
-                          onTap: () => onPlay(groups[i].items, 0),
-                        )
-                      else
-                        TrackCardTile(
-                          key: Key('track-card-${groups[i].items.first.id}'),
-                          card: groups[i].items.first,
-                          onTap: () => onPlay(block.items, groups[i].start),
-                        ),
-                    ],
+                    for (final g in songs)
+                      TrackCardTile(
+                        key: Key('track-card-${g.items.first.id}'),
+                        card: g.items.first,
+                        onTap: () => onPlay(items, g.start),
+                      ),
                   ],
                 ),
               ),
             ),
-          ),
           if (more)
             Padding(
-              padding: EdgeInsets.only(top: sp.xxs, left: sp.xs),
+              padding: EdgeInsets.only(top: sp.xs, left: sp.xs),
               child: Text(
-                'Showing ${block.items.length} of ${block.total}',
-                style: t.caption.copyWith(color: c.textTertiary),
+                'Showing ${items.length} of ${block.total}',
+                style: t.caption.copyWith(color: c.textSecondary),
               ),
             ),
+          Padding(
+            padding: EdgeInsets.only(top: sp.xs),
+            child: Wrap(
+              spacing: sp.xs,
+              runSpacing: sp.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                CardPill(
+                  key: const Key('cards-play-all'),
+                  kind: PillKind.solid,
+                  icon: Icons.play_arrow_rounded,
+                  label: 'Play all',
+                  onTap: () => onPlay(items, 0),
+                ),
+                if (items.length > 1)
+                  CardPill(
+                    key: const Key('cards-shuffle'),
+                    icon: Icons.shuffle_rounded,
+                    label: 'Shuffle',
+                    onTap: () => onPlay([...items]..shuffle(), 0),
+                  ),
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-class _CardRow extends StatelessWidget {
-  const _CardRow({
-    required this.coverTrackId,
-    required this.lines,
-    required this.trailing,
-    required this.onTap,
-    required this.semanticLabel,
-  });
-
-  final int coverTrackId;
-  final List<Widget> lines;
-  final Widget trailing;
-  final VoidCallback onTap;
-  final String semanticLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    const sp = TempoTokens.space;
-    return Consumer(
-      builder: (context, ref, _) {
-        final urls = ref.watch(mediaUrlsProvider);
-        return Semantics(
-          button: true,
-          label: semanticLabel,
-          excludeSemantics: true,
-          onTap: onTap,
-          child: InkWell(
-            onTap: onTap,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: TempoTokens.size.listRow),
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: sp.sm,
-                  vertical: sp.xs,
-                ),
-                child: Row(
-                  children: [
-                    TempoCover(
-                      url: urls.thumbnail(coverTrackId).toString(),
-                      size: TempoTokens.size.rowCover - 8,
-                    ),
-                    SizedBox(width: sp.sm),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: lines,
-                      ),
-                    ),
-                    SizedBox(width: sp.xs),
-                    trailing,
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-/// One track: cover, title, artist and album, and the length.
+/// One song in a card of songs: cover, title, artist and album, and a round
+/// play button. The whole row plays it, and what follows it in the reply.
 class TrackCardTile extends StatelessWidget {
-  const TrackCardTile({super.key, required this.card, required this.onTap});
+  const TrackCardTile({
+    super.key,
+    required this.card,
+    required this.onTap,
+    this.coverSize = _rowCover,
+  });
 
   final AssistantCard card;
   final VoidCallback onTap;
+
+  /// The cover's side. The board draws 48 for songs and 44 for the closest
+  /// matches.
+  final double coverSize;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     const t = TempoTokens.type;
-    final seconds = card.seconds;
-    return _CardRow(
-      coverTrackId: card.id,
-      semanticLabel: 'Play ${card.title} by ${card.artist}',
+    const sp = TempoTokens.space;
+    return Semantics(
+      button: true,
+      label: 'Play ${card.title} by ${card.artist}',
+      excludeSemantics: true,
       onTap: onTap,
-      lines: [
-        Text(
-          card.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: t.titleSmall.copyWith(color: c.text),
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(6, 5, 10, 5),
+          child: Row(
+            children: [
+              CardCover(trackId: card.id, size: coverSize),
+              SizedBox(width: sp.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      card.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.titleSmall.copyWith(color: c.text, fontSize: 15),
+                    ),
+                    Text(
+                      '${card.artist} · ${card.album}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.bodySmall.copyWith(color: c.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(width: sp.sm),
+              RoundPlayButton(
+                key: Key('track-play-${card.id}'),
+                size: _rowPlay,
+                background: c.surface3,
+                iconColor: c.text,
+              ),
+            ],
+          ),
         ),
-        Text(
-          '${card.artist} · ${card.album}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: t.bodySmall.copyWith(color: c.textSecondary),
-        ),
-      ],
-      trailing: seconds == null
-          ? Icon(Icons.play_arrow_rounded, color: c.textSecondary)
-          : Text(
-              clockLabel(Duration(seconds: seconds)),
-              style: t.numeral.copyWith(color: c.textTertiary),
-            ),
+      ),
     );
   }
 }
 
-/// Tracks of one album gathered into one card that plays them all.
+/// Tracks of one album gathered into one card: a cover with a round play
+/// button on it, the album's name, and its year and song count.
 class AlbumCardTile extends StatelessWidget {
   const AlbumCardTile({super.key, required this.group, required this.onTap});
 
@@ -203,214 +212,68 @@ class AlbumCardTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     const t = TempoTokens.type;
-    return _CardRow(
-      coverTrackId: group.items.first.id,
-      semanticLabel:
+    final accent = context.accent;
+    final songs = countLabel(group.items.length, 'song');
+    final year = group.items
+        .map((card) => card.year)
+        .firstWhere((y) => y != null, orElse: () => null);
+    return Semantics(
+      button: true,
+      label:
           'Play the album ${group.album} by ${group.artist}, '
-          '${countLabel(group.items.length, 'song')}',
+          '$songs',
+      excludeSemantics: true,
       onTap: onTap,
-      lines: [
-        Text(
-          group.album,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: t.titleSmall.copyWith(color: c.text),
-        ),
-        Text(
-          group.artist,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: t.bodySmall.copyWith(color: c.textSecondary),
-        ),
-        Text(
-          countLabel(group.items.length, 'song'),
-          maxLines: 1,
-          style: t.caption.copyWith(color: c.textTertiary),
-        ),
-      ],
-      trailing: Icon(Icons.play_circle_outline_rounded, color: c.text),
-    );
-  }
-}
-
-/// A playlist the assistant drafted. Nothing is saved until Save is tapped.
-class DraftCardTile extends StatelessWidget {
-  const DraftCardTile({
-    super.key,
-    required this.draft,
-    required this.onSave,
-    required this.onDiscard,
-    required this.onPlay,
-  });
-
-  final DraftCard draft;
-  final VoidCallback onSave;
-  final VoidCallback onDiscard;
-  final VoidCallback onPlay;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    const t = TempoTokens.type;
-    const sp = TempoTokens.space;
-    final id = draft.draftId;
-    final accent = context.accent.color;
-    final description = draft.description;
-    final preview = draft.tracks.take(3).toList();
-
-    final Widget footer = switch (draft.status) {
-      DraftStatus.pending || DraftStatus.failed => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (draft.status == DraftStatus.failed)
-            Padding(
-              padding: EdgeInsets.only(bottom: sp.xs),
-              child: Text(
-                draft.error ?? "Couldn't save the playlist",
-                style: t.bodySmall.copyWith(color: c.danger),
-              ),
-            ),
-          Wrap(
-            spacing: sp.xs,
-            runSpacing: sp.xxs,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              FilledButton(
-                key: Key('draft-save-$id'),
-                onPressed: onSave,
-                child: Text(
-                  draft.status == DraftStatus.failed
-                      ? 'Try again'
-                      : 'Save playlist',
-                ),
-              ),
-              TextButton(
-                key: Key('draft-discard-$id'),
-                onPressed: onDiscard,
-                child: const Text('Discard'),
-              ),
-            ],
-          ),
-        ],
-      ),
-      DraftStatus.saving => Row(
-        children: [
-          SizedBox.square(
-            dimension: TempoTokens.size.iconSmall,
-            child: CircularProgressIndicator(
-              strokeWidth: TempoTokens.size.spinnerStroke,
-            ),
-          ),
-          SizedBox(width: sp.xs),
-          Flexible(
-            child: Text(
-              'Saving ${draft.added} of ${draft.count}',
-              style: t.bodySmall.copyWith(color: c.textSecondary),
-            ),
-          ),
-        ],
-      ),
-      DraftStatus.saved => Row(
-        children: [
-          Icon(Icons.check_circle_rounded, color: accent, size: 20),
-          SizedBox(width: sp.xs),
-          Flexible(
-            child: Text(
-              'Saved to Playlists',
-              style: t.bodySmall.copyWith(color: c.textSecondary),
-            ),
-          ),
-        ],
-      ),
-      DraftStatus.discarded => Text(
-        'Not saved',
-        style: t.bodySmall.copyWith(color: c.textTertiary),
-      ),
-    };
-
-    final canPlay =
-        draft.status == DraftStatus.pending ||
-        draft.status == DraftStatus.failed ||
-        draft.status == DraftStatus.saved;
-
-    return Padding(
-      padding: EdgeInsets.only(top: sp.xs),
-      child: DecoratedBox(
-        key: Key('draft-card-$id'),
-        decoration: BoxDecoration(
+      child: SizedBox(
+        width: _albumWidth,
+        child: Material(
           color: c.surface2,
-          borderRadius: TempoTokens.radius.cardAll,
-          border: Border.all(color: accent.withValues(alpha: 0.4)),
-        ),
-        child: Padding(
-          padding: EdgeInsets.all(sp.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(_albumRadius),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Text(
-                      'PLAYLIST DRAFT',
-                      style: t.label.copyWith(color: c.textSecondary),
-                    ),
+                  Stack(
+                    children: [
+                      CardCover(
+                        trackId: group.items.first.id,
+                        size: _albumCover,
+                        radius: TempoTokens.radius.thumb,
+                      ),
+                      Positioned(
+                        right: 6,
+                        bottom: 6,
+                        child: RoundPlayButton(
+                          key: Key('album-play-${group.start}'),
+                          background: accent.color,
+                          iconColor: accent.onColor,
+                          lifted: true,
+                        ),
+                      ),
+                    ],
                   ),
-                  if (canPlay)
-                    IconButton(
-                      key: Key('draft-play-$id'),
-                      tooltip: 'Play these songs',
-                      onPressed: onPlay,
-                      icon: const Icon(Icons.play_arrow_rounded),
-                    ),
-                ],
-              ),
-              Semantics(
-                header: true,
-                child: Text(
-                  draft.name,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.titleMedium.copyWith(color: c.text),
-                ),
-              ),
-              Text(
-                countLabel(draft.count, 'song'),
-                style: t.bodySmall.copyWith(color: c.textSecondary),
-              ),
-              if (description != null && description.trim().isNotEmpty)
-                Padding(
-                  padding: EdgeInsets.only(top: sp.xxs),
-                  child: Text(
-                    description,
-                    maxLines: 3,
+                  const SizedBox(height: 8),
+                  Text(
+                    group.album,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.titleSmall.copyWith(color: c.text, fontSize: 14),
+                  ),
+                  Text(
+                    year == null ? songs : '$year · $songs',
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: t.bodySmall.copyWith(color: c.textSecondary),
                   ),
-                ),
-              if (preview.isNotEmpty)
-                Padding(
-                  padding: EdgeInsets.only(top: sp.xs),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (final track in preview)
-                        Text(
-                          '${track.title} · ${track.artist}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.bodySmall.copyWith(color: c.textTertiary),
-                        ),
-                      if (draft.count > preview.length)
-                        Text(
-                          'and ${draft.count - preview.length} more',
-                          style: t.bodySmall.copyWith(color: c.textTertiary),
-                        ),
-                    ],
-                  ),
-                ),
-              SizedBox(height: sp.sm),
-              footer,
-            ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -418,8 +281,9 @@ class DraftCardTile extends StatelessWidget {
   }
 }
 
-/// What the assistant did to the player, one chip each. The latest can be
-/// undone.
+/// What the assistant did to the player, one chip each, for a reply that did
+/// not start any music (a start has its Undo inside [NowPlayingCard]). The
+/// latest can be undone.
 class ActionNotesView extends StatelessWidget {
   const ActionNotesView({
     super.key,
@@ -451,39 +315,44 @@ class ActionNotesView extends StatelessWidget {
                 color: c.surface2,
                 borderRadius: TempoTokens.radius.pillAll,
               ),
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: sp.sm,
-                  right: (note.actionId == undoableId && !note.undone)
-                      ? sp.xxs
-                      : sp.sm,
-                  top: sp.xxs,
-                  bottom: sp.xxs,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      note.ok
-                          ? Icons.check_rounded
-                          : Icons.error_outline_rounded,
-                      size: TempoTokens.size.iconSmall,
-                      color: note.ok ? context.accent.color : c.warn,
-                    ),
-                    SizedBox(width: sp.xxs),
-                    Flexible(
-                      child: Text(
-                        note.undone ? 'Undone' : note.label,
-                        style: t.chip.copyWith(color: c.textSecondary),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: cardTapSize),
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    left: sp.sm,
+                    right: (note.actionId == undoableId && !note.undone)
+                        ? sp.xxs
+                        : sp.sm,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        note.ok
+                            ? Icons.check_rounded
+                            : Icons.error_outline_rounded,
+                        size: TempoTokens.size.iconSmall,
+                        color: note.ok ? context.accent.color : c.warn,
                       ),
-                    ),
-                    if (note.actionId == undoableId && !note.undone)
-                      TextButton(
-                        key: const Key('assistant-undo'),
-                        onPressed: () => onUndo(note.actionId),
-                        child: const Text('Undo'),
+                      SizedBox(width: sp.xxs),
+                      Flexible(
+                        child: Text(
+                          note.undone ? 'Undone' : note.label,
+                          style: t.chip.copyWith(color: c.textSecondary),
+                        ),
                       ),
-                  ],
+                      if (note.actionId == undoableId && !note.undone)
+                        TextButton(
+                          key: const Key('assistant-undo'),
+                          onPressed: () => onUndo(note.actionId),
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(48, cardTapSize),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text('Undo'),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -493,10 +362,17 @@ class ActionNotesView extends StatelessWidget {
   }
 }
 
+/// The accent's weight in the Now playing card, mixed into surface 1.
+const double _nowPlayingTint = 0.38;
+
 /// The Now playing card: the song that started, with what was done to the
 /// queue and Undo inside it. [block] holds what started; [notes] are the
-/// reply's action notes, whose latest undoable one shows Undo.
-class NowPlayingCard extends StatelessWidget {
+/// reply's action notes, whose latest one with words is the card's footer.
+///
+/// The progress line and the pause button are live only while this card's
+/// song is the one playing; for an older card the round button plays its
+/// songs again.
+class NowPlayingCard extends ConsumerWidget {
   const NowPlayingCard({
     super.key,
     required this.block,
@@ -513,8 +389,292 @@ class NowPlayingCard extends StatelessWidget {
   final PlayCards onPlay;
 
   @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (block.items.isEmpty) return const SizedBox.shrink();
+    final c = context.colors;
+    const sp = TempoTokens.space;
+    final accent = context.accent;
+    final song = block.items.first;
+    final handler = ref.read(audioHandlerProvider);
+    final note = _latestWithWords(notes);
+    final tint = Color.alphaBlend(
+      accent.color.withValues(alpha: _nowPlayingTint),
+      c.surface1,
+    );
+    return Padding(
+      padding: EdgeInsets.only(top: sp.xs),
+      child: DecoratedBox(
+        key: const Key('now-playing-card'),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [tint, c.surface1],
+          ),
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Padding(
+          padding: EdgeInsets.all(sp.sm),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              StreamBuilder<MediaItem?>(
+                stream: handler.mediaItem,
+                initialData: handler.mediaItem.valueOrNull,
+                builder: (context, snap) {
+                  final live = snap.data?.id == song.id.toString();
+                  return _NowPlayingRow(
+                    song: song,
+                    handler: handler,
+                    live: live,
+                    onPlayAgain: () => onPlay(block.items, 0),
+                  );
+                },
+              ),
+              if (note != null)
+                _NowPlayingFooter(
+                  note: note,
+                  canUndo: note.actionId == undoableId && !note.undone,
+                  onUndo: () => onUndo(note.actionId),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  static ActionNote? _latestWithWords(List<ActionNote> notes) {
+    for (final note in notes.reversed) {
+      if (note.label.trim().isNotEmpty) return note;
+    }
+    return null;
+  }
+}
+
+class _NowPlayingRow extends StatelessWidget {
+  const _NowPlayingRow({
+    required this.song,
+    required this.handler,
+    required this.live,
+    required this.onPlayAgain,
+  });
+
+  final AssistantCard song;
+  final TempoAudioHandler handler;
+  final bool live;
+  final VoidCallback onPlayAgain;
+
+  @override
   Widget build(BuildContext context) {
-    // A stand-in: the card itself is built by the cards task.
-    return CardsBlockView(block: block, onPlay: onPlay);
+    final c = context.colors;
+    const t = TempoTokens.type;
+    const sp = TempoTokens.space;
+    return Row(
+      children: [
+        CardCover(trackId: song.id, size: 64, radius: 16),
+        SizedBox(width: sp.sm),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                song.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.titleSmall.copyWith(color: c.text),
+              ),
+              Text(
+                '${song.artist} · ${song.album}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.bodySmall.copyWith(color: c.onWashMuted),
+              ),
+              if (live)
+                Padding(
+                  padding: EdgeInsets.only(top: sp.xs),
+                  child: _NowPlayingProgress(handler: handler),
+                ),
+            ],
+          ),
+        ),
+        SizedBox(width: sp.sm),
+        if (live)
+          StreamBuilder<PlaybackState>(
+            stream: handler.playbackState,
+            initialData: handler.playbackState.valueOrNull,
+            builder: (context, snap) {
+              final playing = snap.data?.playing ?? false;
+              return _NowPlayingButton(
+                playing: playing,
+                label: playing ? 'Pause' : 'Play',
+                onTap: playing ? handler.pause : handler.play,
+              );
+            },
+          )
+        else
+          _NowPlayingButton(
+            playing: false,
+            label: 'Play ${song.title} again',
+            onTap: onPlayAgain,
+          ),
+      ],
+    );
+  }
+}
+
+/// The round pause or play button: a bare glyph in a 48 px target.
+class _NowPlayingButton extends StatelessWidget {
+  const _NowPlayingButton({
+    required this.playing,
+    required this.label,
+    required this.onTap,
+  });
+
+  final bool playing;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    const z = TempoTokens.size;
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: SizedBox.square(
+        key: const Key('np-play'),
+        dimension: z.minTouch,
+        child: Material(
+          type: MaterialType.transparency,
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Center(
+              child: Icon(
+                playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                size: z.iconMedium,
+                color: c.text,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A thin line that fills as the song plays, as the mini player's does.
+class _NowPlayingProgress extends StatelessWidget {
+  const _NowPlayingProgress({required this.handler});
+
+  final TempoAudioHandler handler;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return StreamBuilder<Duration>(
+      stream: handler.player.positionStream,
+      builder: (context, snap) {
+        final position = snap.data ?? Duration.zero;
+        final duration = handler.player.duration ?? Duration.zero;
+        final progress = duration.inMilliseconds > 0
+            ? (position.inMilliseconds / duration.inMilliseconds).clamp(
+                0.0,
+                1.0,
+              )
+            : 0.0;
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(2),
+          child: SizedBox(
+            key: const Key('np-progress'),
+            height: 4,
+            child: DecoratedBox(
+              decoration: BoxDecoration(color: c.white.withValues(alpha: 0.18)),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: FractionallySizedBox(
+                  widthFactor: progress,
+                  heightFactor: 1,
+                  child: DecoratedBox(
+                    key: const Key('np-progress-fill'),
+                    decoration: BoxDecoration(color: c.white),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Under the card's song, set apart by a hairline: a check, what was done,
+/// and Undo while it can still be undone.
+class _NowPlayingFooter extends StatelessWidget {
+  const _NowPlayingFooter({
+    required this.note,
+    required this.canUndo,
+    required this.onUndo,
+  });
+
+  final ActionNote note;
+  final bool canUndo;
+  final VoidCallback onUndo;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    const t = TempoTokens.type;
+    const sp = TempoTokens.space;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(
+              color: c.white.withValues(alpha: 0.12),
+              width: TempoTokens.size.hairlineWidth,
+            ),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Row(
+            key: const Key('np-footer'),
+            children: [
+              Icon(
+                note.ok ? Icons.check_rounded : Icons.error_outline_rounded,
+                size: TempoTokens.size.iconSmall,
+                color: note.ok ? c.text : c.warn,
+              ),
+              SizedBox(width: sp.xs),
+              Expanded(
+                child: Text(
+                  note.undone ? 'Undone' : note.label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.bodySmall.copyWith(color: c.onWash),
+                ),
+              ),
+              if (canUndo) ...[
+                SizedBox(width: sp.xs),
+                CardPill(
+                  key: const Key('assistant-undo'),
+                  icon: Icons.undo_rounded,
+                  label: 'Undo',
+                  background: c.scrim.withValues(alpha: 0.28),
+                  onTap: onUndo,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
