@@ -26,7 +26,6 @@ class _Rig {
     VoiceTimings timings = const VoiceTimings(
       silence: Duration(milliseconds: 80),
       afterMusic: Duration(milliseconds: 40),
-      afterCommand: Duration(milliseconds: 400),
       // No window: a loss of the audio is another app's, as in a test that
       // plays the focus by hand.
       recognizerGrab: Duration.zero,
@@ -132,12 +131,12 @@ void main() {
       rig.player.startWith([trackModel(1), trackModel(2)]);
       await rig.open();
       expect(rig.player.playing, isFalse);
-      expect(rig.state.notice, 'Music paused while listening');
+      expect(rig.state.musicPaused, isTrue);
     });
 
     test('leaves silence alone when nothing was playing', () async {
       await rig.open();
-      expect(rig.state.notice, isNull);
+      expect(rig.state.musicPaused, isFalse);
       expect(rig.player.calls, isEmpty);
     });
 
@@ -149,7 +148,8 @@ void main() {
         expect(rig.phase, OrbPhase.paused);
         expect(rig.state.orb.reason, PauseReason.micOff);
         expect(rig.input.listens, 0);
-        expect(rig.state.notice, contains('speech recognition'));
+        expect(rig.state.noRecognizer, isTrue);
+        expect(rig.state.opening, isFalse);
       },
     );
   });
@@ -292,7 +292,7 @@ void main() {
     });
 
     test(
-      'an unsure sentence waits as an editable line, nothing is sent',
+      'an unsure sentence waits for a spoken yes or no, nothing is sent',
       () async {
         await rig.open();
         rig.input.say('play jazz or maybe', confidence: 0.3);
@@ -301,30 +301,70 @@ void main() {
         expect(rig.backend.requests, isEmpty);
         expect(rig.phase, OrbPhase.paused);
         expect(rig.state.orb.reason, PauseReason.confirm);
+        expect(rig.input.listens, 2, reason: 'listens for the answer');
       },
     );
 
-    test('the person fixes it and sends the corrected words', () async {
+    test('yes sends the sentence as it was heard', () async {
       rig.backend.script = (_) => _reply('Ok.');
       await rig.open();
       rig.input.say('play jazz or maybe', confidence: 0.3);
       await rig.settle();
-      await rig.voice.confirmTranscript('play jazz');
+      rig.input.say('yes');
+      await rig.settle();
+      expect(rig.backend.requests.single.message, 'play jazz or maybe');
+      expect(rig.state.pending, isNull);
+    });
+
+    test('no throws it away and listens again', () async {
+      await rig.open();
+      rig.input.say('mumble', confidence: 0.2);
+      await rig.settle();
+      rig.input.say('no');
+      await rig.settle();
+      expect(rig.state.pending, isNull);
+      expect(rig.phase, OrbPhase.listening);
+      expect(rig.input.listens, 3);
+      expect(rig.backend.requests, isEmpty);
+    });
+
+    test('saying it again sends the new sentence', () async {
+      rig.backend.script = (_) => _reply('Ok.');
+      await rig.open();
+      rig.input.say('play jass', confidence: 0.2);
+      await rig.settle();
+      rig.input.say('play jazz', confidence: 0.9);
       await rig.settle();
       expect(rig.backend.requests.single.message, 'play jazz');
       expect(rig.state.pending, isNull);
     });
 
-    test('throwing it away listens again', () async {
+    test('a tap says it again', () async {
       await rig.open();
       rig.input.say('mumble', confidence: 0.2);
       await rig.settle();
-      await rig.voice.discardTranscript();
+      await rig.voice.onOrbTap();
       await rig.settle();
       expect(rig.state.pending, isNull);
       expect(rig.phase, OrbPhase.listening);
-      expect(rig.input.listens, 2);
       expect(rig.backend.requests, isEmpty);
+    });
+
+    test('no answer leaves the sentence waiting', () async {
+      final r = _Rig(
+        timings: const VoiceTimings(
+          silence: Duration(milliseconds: 60),
+          afterMusic: Duration(milliseconds: 40),
+          recognizerGrab: Duration.zero,
+        ),
+      );
+      addTearDown(r.dispose);
+      await r.open();
+      r.input.say('mumble', confidence: 0.2);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(r.state.pending, 'mumble');
+      expect(r.phase, OrbPhase.paused);
+      expect(r.backend.requests, isEmpty);
     });
 
     test('empty words are not sent', () async {
@@ -363,17 +403,28 @@ void main() {
       expect(rig.input.listens, listens + 1);
     });
 
-    test('nothing understood is retried once, then it pauses', () async {
-      await rig.open();
-      rig.input.heardNothing();
-      await rig.settle();
-      expect(rig.phase, OrbPhase.listening);
-      expect(rig.input.listens, 2);
-      rig.input.heardNothing();
-      await rig.settle();
-      expect(rig.phase, OrbPhase.paused);
-      expect(rig.input.listens, 2);
-    });
+    test(
+      'a recognizer that gives up does not restart the silence window',
+      () async {
+        final r = _Rig(
+          timings: const VoiceTimings(
+            silence: Duration(milliseconds: 700),
+            afterMusic: Duration(milliseconds: 40),
+            recognizerGrab: Duration.zero,
+          ),
+        );
+        addTearDown(r.dispose);
+        await r.open();
+        r.input.heardNothing();
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+        expect(r.input.listens, 2, reason: 'it listens again');
+        expect(r.phase, OrbPhase.listening);
+
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+        expect(r.phase, OrbPhase.paused, reason: 'one window from the start');
+        expect(r.state.orb.reason, PauseReason.silence);
+      },
+    );
 
     test('a result that arrives after the silence pause is ignored', () async {
       await rig.open();
@@ -463,7 +514,8 @@ void main() {
         expect(r.micPort.requests, 1);
         expect(r.phase, OrbPhase.paused);
         expect(r.state.orb.reason, PauseReason.micOff);
-        expect(r.state.notice, 'Microphone is off');
+        expect(r.state.noRecognizer, isFalse);
+        expect(r.state.opening, isFalse);
         expect(r.state.canOpenSettings, isTrue);
         expect(r.input.listens, 0);
       },
@@ -737,7 +789,6 @@ void main() {
         expect(call.canceled, isTrue);
         expect(rig.phase, OrbPhase.paused);
         expect(rig.state.orb.reason, PauseReason.audioTaken);
-        expect(rig.state.notice, 'Paused: another app is using the audio');
         final listens = rig.input.listens;
         await rig.settle(5);
         expect(rig.input.listens, listens, reason: 'never reopens by itself');
@@ -782,14 +833,13 @@ void main() {
       return r;
     }
 
-    test('opening voice mode keeps listening and shows no notice', () async {
+    test('opening voice mode keeps listening', () async {
       final r = phone();
       r.input.holdFocusWhileListening(r.audio);
       await r.open();
       await r.settle(2);
 
       expect(r.phase, OrbPhase.listening);
-      expect(r.state.notice, isNull);
       expect(r.input.cancels, 0, reason: 'the listen is not given up');
       expect(r.input.listening, isTrue);
     });
@@ -808,10 +858,8 @@ void main() {
         expect(r.client.spoken, ['Sure.', 'Here you go.']);
         expect(r.phase, OrbPhase.listening, reason: 'listens again');
         expect(r.input.listens, 2);
-        expect(r.state.notice, isNull);
         await Future<void>.delayed(const Duration(milliseconds: 300));
         expect(r.phase, OrbPhase.listening, reason: 'nothing pauses it later');
-        expect(r.state.notice, isNull);
       },
     );
 
@@ -825,7 +873,6 @@ void main() {
 
       expect(r.phase, OrbPhase.paused);
       expect(r.state.orb.reason, PauseReason.audioTaken);
-      expect(r.state.notice, 'Paused: another app is using the audio');
     });
 
     test('a loss that is not given back once the listen is over is '
@@ -841,7 +888,6 @@ void main() {
 
       expect(r.phase, OrbPhase.paused);
       expect(r.state.orb.reason, PauseReason.audioTaken);
-      expect(r.state.notice, 'Paused: another app is using the audio');
     });
 
     test('a loss that is given back once the listen is over is not', () async {
@@ -854,7 +900,6 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
 
       expect(r.state.orb.reason, isNot(PauseReason.audioTaken));
-      expect(r.state.notice, isNull);
     });
 
     test('another app that takes the audio for good pauses at once', () async {
@@ -865,7 +910,6 @@ void main() {
 
       expect(r.phase, OrbPhase.paused);
       expect(r.state.orb.reason, PauseReason.audioTaken);
-      expect(r.state.notice, 'Paused: another app is using the audio');
     });
   });
 
@@ -981,44 +1025,48 @@ void main() {
       expect(r.player.queue.map((t) => t.id), [7]);
     });
 
-    test('voice mode stays long enough to tap Undo, then closes', () async {
-      rig.backend.resolver = (_) => songResolution();
-      await rig.open();
-      rig.input.say('play munbe vaa');
-      await rig.settle();
+    test(
+      'voice mode says so, then closes and leaves Undo to the chat',
+      () async {
+        rig.backend.resolver = (_) => songResolution();
+        await rig.open();
+        rig.input.say('play munbe vaa');
+        await rig.settle();
 
-      expect(rig.state.undoId, 'voice-1');
-      expect(rig.state.closing, isFalse, reason: 'afterCommand has not passed');
-      expect(rig.input.listening, isFalse, reason: 'the mic stays shut');
+        expect(rig.state.willClose, isTrue);
+        expect(rig.state.upFirst?.id, 7);
+        expect(rig.input.listening, isFalse, reason: 'the mic stays shut');
+        expect(
+          rig.container.read(chatControllerProvider).undoableId,
+          'voice-1',
+          reason: 'the chat has the Undo',
+        );
 
-      await Future<void>.delayed(const Duration(milliseconds: 450));
-      expect(rig.state.closing, isTrue);
-    });
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(rig.state.closing, isTrue);
+      },
+    );
 
-    test('Undo puts the music back, and it listens again', () async {
-      rig.player.startWith([trackModel(1), trackModel(2)], at: 1);
-      rig.backend.resolver = (_) => songResolution();
-      await rig.open();
-      expect(rig.player.playing, isFalse, reason: 'paused to listen');
-      rig.input.say('play munbe vaa');
-      await rig.settle();
-      expect(rig.player.queue.map((t) => t.id), [7]);
-      final listens = rig.input.listens;
+    test('a tap while it waits to close keeps voice mode open', () async {
+      final r = _Rig(
+        timings: const VoiceTimings(
+          silence: Duration(seconds: 5),
+          afterMusic: Duration(milliseconds: 300),
+          recognizerGrab: Duration.zero,
+        ),
+      );
+      addTearDown(r.dispose);
+      r.backend.resolver = (_) => songResolution();
+      await r.open();
+      r.input.say('play munbe vaa');
+      await r.settle();
+      expect(r.state.willClose, isTrue);
 
-      await rig.voice.undo();
-      await rig.settle();
-
-      expect(rig.player.queue.map((t) => t.id), [1, 2]);
-      expect(rig.player.index, 1);
-      expect(rig.state.undoId, isNull);
-      expect(rig.state.closing, isFalse);
-      expect(rig.state.reply, 'Undone.');
-      expect(rig.phase, OrbPhase.listening);
-      expect(rig.input.listens, listens + 1);
-
-      // The music that was there comes back when voice mode closes.
-      await rig.voice.leave();
-      expect(rig.player.playing, isTrue);
+      await r.voice.onOrbTap();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(r.state.willClose, isFalse);
+      expect(r.state.closing, isFalse);
+      expect(r.phase, OrbPhase.listening);
     });
 
     test('a command that does not start music keeps listening', () async {
@@ -1036,11 +1084,7 @@ void main() {
       expect(rig.player.queue, isEmpty);
       expect(rig.phase, OrbPhase.listening);
       expect(rig.state.closing, isFalse);
-      expect(rig.state.undoId, 'voice-1');
-
-      await rig.voice.undo();
-      await rig.settle();
-      expect(rig.player.queue.map((t) => t.id), [1, 2]);
+      expect(rig.state.willClose, isFalse);
     });
 
     test('an answer is said once and has no Undo', () async {
@@ -1057,7 +1101,6 @@ void main() {
       await rig.settle();
 
       expect(rig.client.spoken, ['Paused on Munbe Vaa by Rahman.']);
-      expect(rig.state.undoId, isNull);
       expect(rig.phase, OrbPhase.listening);
     });
 
@@ -1075,29 +1118,9 @@ void main() {
         await rig.settle();
 
         expect(rig.player.queue, isEmpty);
-        expect(rig.state.undoId, isNull);
         expect(rig.phase, OrbPhase.listening);
       },
     );
-
-    test('a new sentence clears the Undo of the last', () async {
-      rig.player.startWith([trackModel(1), trackModel(2)]);
-      rig.backend.resolver = (_) => const VoiceResolution(
-        action: VoiceAction.clearQueue,
-        confident: true,
-        confidence: 100,
-      );
-      await rig.open();
-      rig.input.say('clear the queue');
-      await rig.settle();
-      expect(rig.state.undoId, isNotNull);
-
-      rig.backend.resolver = (_) => null;
-      rig.backend.script = (_) => _reply('Ok.');
-      rig.input.say('tell me something');
-      await rig.settle();
-      expect(rig.state.undoId, isNull);
-    });
 
     test('what is not a command goes to the assistant', () async {
       rig.backend.script = (_) => _reply('Here is something calm.');
@@ -1129,6 +1152,135 @@ void main() {
       expect(r.state.reply, message);
       expect(r.phase, OrbPhase.paused);
       expect(r.state.orb.reason, PauseReason.error);
+    });
+  });
+
+  group('what the page shows', () {
+    test('the steps of the assistant reach the page', () async {
+      await rig.open();
+      rig.input.say('something calm');
+      await rig.settle();
+      final call = rig.backend.last;
+      call.emit(
+        const StatusEvent(
+          step: 'tool',
+          tool: 'search_library',
+          text: 'Searching your library',
+        ),
+      );
+      await rig.settle();
+      expect(rig.phase, OrbPhase.thinking);
+      expect(rig.state.step, 'Searching your library');
+      expect(rig.state.tool, 'search_library');
+
+      await call.say('Here you go.');
+      call.emit(const DoneEvent(conversationId: 1, turns: 1));
+      await call.finish();
+      await rig.settle();
+      expect(rig.state.step, 'Searching your library', reason: 'kept to show');
+    });
+
+    test('the caption follows the voice, sentence by sentence', () async {
+      rig.client.autoFinish = false;
+      await rig.open();
+      rig.input.say('tell me about jazz');
+      await rig.settle();
+      final call = rig.backend.last;
+      await call.say('Jazz began in New Orleans. ');
+      await call.say('It grew from blues. ');
+      await rig.settle();
+      expect(
+        rig.state.reply,
+        'Jazz began in New Orleans. It grew from blues. ',
+      );
+      expect(rig.state.spoken, 'Jazz began in New Orleans.');
+
+      rig.client.finish();
+      await rig.settle();
+      expect(
+        rig.state.spoken,
+        'Jazz began in New Orleans. It grew from blues.',
+      );
+    });
+
+    test('the last turn gives way when the person speaks again', () async {
+      rig.backend.script = (_) => _reply('Ok. Playing.');
+      await rig.open();
+      rig.input.say('hello');
+      await rig.settle();
+      expect(rig.state.reply, 'Ok. Playing.');
+      expect(rig.phase, OrbPhase.listening);
+
+      rig.input.partial('and');
+      await rig.settle();
+      expect(rig.state.reply, isEmpty);
+      expect(rig.state.spoken, isEmpty);
+    });
+
+    test('a failed turn keeps its error for the page', () async {
+      rig.backend.script = (_) => [
+        const ErrorEvent(code: 'model_unavailable', message: 'Nope.'),
+      ];
+      await rig.open();
+      rig.input.say('hi');
+      await rig.settle();
+      expect(rig.state.failure?.code, 'model_unavailable');
+      expect(rig.state.orb.reason, PauseReason.error);
+    });
+
+    test('a song the assistant starts is the one up first', () async {
+      rig.client.autoFinish = false;
+      rig.backend.script = (_) => [
+        PlayAction('a1', tracks: [card(1)]),
+        const DeltaEvent('Playing it.'),
+        const DoneEvent(conversationId: 1, turns: 1),
+      ];
+      await rig.open();
+      rig.input.say('play something');
+      await rig.settle();
+      expect(rig.state.upFirst?.id, 1);
+    });
+  });
+
+  group('commands on the phone', () {
+    test('pause is said and shown, and the music stays paused after', () async {
+      rig.player.startWith([trackModel(1), trackModel(2)]);
+      await rig.open();
+      expect(rig.player.playing, isFalse, reason: 'paused to listen');
+
+      rig.input.say('pause');
+      await rig.settle();
+      expect(rig.state.reply, 'Paused.');
+      expect(rig.client.spoken, ['Paused.']);
+      expect(rig.phase, OrbPhase.listening);
+
+      await rig.voice.leave();
+      expect(rig.player.playing, isFalse, reason: 'it was asked to stop');
+    });
+
+    test('next is said, and the music comes back after', () async {
+      rig.player.startWith([trackModel(1), trackModel(2)]);
+      await rig.open();
+      rig.input.say('next');
+      await rig.settle();
+      expect(rig.state.reply, 'Next song.');
+      expect(rig.client.spoken, ['Next song.']);
+
+      await rig.voice.leave();
+      expect(rig.player.playing, isTrue);
+      expect(rig.player.index, 1);
+    });
+
+    test('pause, then next, brings the music back', () async {
+      rig.player.startWith([trackModel(1), trackModel(2)]);
+      await rig.open();
+      rig.input.say('pause');
+      await rig.settle();
+      rig.input.say('skip');
+      await rig.settle();
+
+      await rig.voice.leave();
+      expect(rig.player.playing, isTrue);
     });
   });
 }

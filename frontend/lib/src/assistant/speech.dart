@@ -57,6 +57,7 @@ class SpeechQueue {
   SpeechQueue(
     this._client, {
     this.onStarted,
+    this.onSentence,
     this.onIdle,
     this.onError,
     this.sentenceLimit = defaultSentenceLimit,
@@ -66,6 +67,9 @@ class SpeechQueue {
 
   /// The first sentence of a run began to be spoken.
   final void Function()? onStarted;
+
+  /// A sentence began to be spoken: its text as said, without markdown marks.
+  final void Function(String sentence)? onSentence;
 
   /// The last waiting sentence has been spoken. Not called when the speech
   /// was stopped.
@@ -128,6 +132,7 @@ class SpeechQueue {
     final text = _pending.removeFirst();
     final mine = ++_serial;
     _active = mine;
+    onSentence?.call(text);
     _guard?.cancel();
     _guard = Timer(sentenceLimit(text), () {
       onError?.call(TimeoutException('A sentence took too long to say.'));

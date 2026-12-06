@@ -13,7 +13,7 @@ enum OrbPhase {
 enum PauseReason {
   none,
 
-  /// Eight seconds of silence, or nothing understood twice.
+  /// Eight seconds of silence.
   silence,
 
   /// The microphone is not allowed or not there.
@@ -42,9 +42,6 @@ enum OrbEvent {
   /// A sentence was heard but the recognizer is unsure of it.
   needsConfirm,
 
-  /// The recognizer ended with nothing it could use.
-  nothingUnderstood,
-
   /// Nobody spoke for the silence time.
   silenceTimeout,
 
@@ -66,31 +63,22 @@ enum OrbEvent {
 
 @immutable
 class OrbState {
-  const OrbState(this.phase, {this.reason = PauseReason.none, this.empty = 0});
+  const OrbState(this.phase, {this.reason = PauseReason.none});
 
   final OrbPhase phase;
   final PauseReason reason;
 
-  /// How many listens in a row ended with nothing understood.
-  final int empty;
-
   static const initial = OrbState(OrbPhase.paused);
-
-  /// One retry of nothing understood, then the orb pauses.
-  static const maxEmptyListens = 1;
 
   @override
   bool operator ==(Object other) =>
-      other is OrbState &&
-      other.phase == phase &&
-      other.reason == reason &&
-      other.empty == empty;
+      other is OrbState && other.phase == phase && other.reason == reason;
 
   @override
-  int get hashCode => Object.hash(phase, reason, empty);
+  int get hashCode => Object.hash(phase, reason);
 
   @override
-  String toString() => 'OrbState($phase, $reason, empty: $empty)';
+  String toString() => 'OrbState($phase, $reason)';
 }
 
 const _listening = OrbState(OrbPhase.listening);
@@ -115,11 +103,6 @@ OrbState reduceOrb(OrbState s, OrbEvent e) {
       return s.phase == OrbPhase.listening
           ? const OrbState(OrbPhase.paused, reason: PauseReason.confirm)
           : s;
-    case OrbEvent.nothingUnderstood:
-      if (s.phase != OrbPhase.listening) return s;
-      return s.empty < OrbState.maxEmptyListens
-          ? OrbState(OrbPhase.listening, empty: s.empty + 1)
-          : const OrbState(OrbPhase.paused, reason: PauseReason.silence);
     case OrbEvent.silenceTimeout:
       return s.phase == OrbPhase.listening
           ? const OrbState(OrbPhase.paused, reason: PauseReason.silence)

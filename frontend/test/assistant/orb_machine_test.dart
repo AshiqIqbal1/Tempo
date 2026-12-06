@@ -55,24 +55,6 @@ void main() {
       expect(s.phase, OrbPhase.paused);
       expect(s.reason, PauseReason.silence);
     });
-
-    test('nothing understood is retried once, then the orb pauses', () {
-      var s = _run([OrbEvent.opened, OrbEvent.nothingUnderstood]);
-      expect(s.phase, OrbPhase.listening, reason: 'one retry');
-      s = reduceOrb(s, OrbEvent.nothingUnderstood);
-      expect(s.phase, OrbPhase.paused);
-      expect(s.reason, PauseReason.silence);
-    });
-
-    test('being understood gives the retry back', () {
-      var s = _run([OrbEvent.opened, OrbEvent.nothingUnderstood]);
-      s = _run([
-        OrbEvent.transcriptSent,
-        OrbEvent.replyFinished,
-        OrbEvent.nothingUnderstood,
-      ], s);
-      expect(s.phase, OrbPhase.listening);
-    });
   });
 
   group('tapping the orb', () {
@@ -176,7 +158,6 @@ void main() {
         OrbEvent.audioLost,
         OrbEvent.replyFinished,
         OrbEvent.speechStarted,
-        OrbEvent.nothingUnderstood,
       ]);
       expect(s.phase, OrbPhase.paused);
       expect(s.reason, PauseReason.audioTaken);

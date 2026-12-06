@@ -73,12 +73,16 @@ class ChatController extends Notifier<ChatState> {
   /// by A. R. Rahman.") and awaited before music starts, so it can be spoken
   /// first. It answers false when the person has talked over it, and nothing
   /// is started.
+  ///
+  /// [onStatus] hears the step the assistant is on ("Searching your library")
+  /// and the tool behind it, null while it is only thinking.
   Future<TurnResult> send(
     String text, {
     bool voice = false,
     void Function(String delta)? onDelta,
     void Function()? onBoundary,
     Future<bool> Function(String line)? onAnnounce,
+    void Function(String text, String? tool)? onStatus,
   }) async {
     final message = text.trim();
     if (message.isEmpty || state.busy) return const TurnResult.rejected();
@@ -106,7 +110,7 @@ class ChatController extends Notifier<ChatState> {
     final command = await _runCommand(message, onAnnounce);
     if (command != null) return command;
     if (state.limit != null) return _refuse(_limitError(state.limit!));
-    return _runTurn(message, voice, onDelta, onBoundary);
+    return _runTurn(message, voice, onDelta, onBoundary, onStatus);
   }
 
   /// Asks again with the words of the last message that failed.
@@ -281,6 +285,7 @@ class ChatController extends Notifier<ChatState> {
     bool voice,
     void Function(String)? onDelta,
     void Function()? onBoundary,
+    void Function(String text, String? tool)? onStatus,
   ) async {
     final executor = ref.read(actionExecutorProvider);
     final replyId = _nextMessageId++;
@@ -347,6 +352,7 @@ class ChatController extends Notifier<ChatState> {
         switch (event) {
           case StatusEvent():
             _edit(replyId, (m) => m.copyWith(step: event.text));
+            onStatus?.call(event.text, event.tool);
             onBoundary?.call();
           case DeltaEvent():
             replyStarted();
