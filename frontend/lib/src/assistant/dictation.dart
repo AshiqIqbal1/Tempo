@@ -15,6 +15,7 @@ class DictationState {
     this.canOpenSettings = false,
     this.level = 0,
     this.musicPaused = false,
+    this.heardNothing = false,
   });
 
   /// What has been heard so far, live while the person speaks.
@@ -35,6 +36,9 @@ class DictationState {
   /// they stop. False when it was not playing, or the person changed it.
   final bool musicPaused;
 
+  /// The listen ended and the recognizer heard no words.
+  final bool heardNothing;
+
   DictationState copyWith({
     String? text,
     bool? listening,
@@ -44,6 +48,7 @@ class DictationState {
     bool? canOpenSettings,
     double? level,
     bool? musicPaused,
+    bool? heardNothing,
   }) => DictationState(
     text: text ?? this.text,
     listening: listening ?? this.listening,
@@ -52,6 +57,7 @@ class DictationState {
     canOpenSettings: canOpenSettings ?? this.canOpenSettings,
     level: level ?? this.level,
     musicPaused: musicPaused ?? this.musicPaused,
+    heardNothing: heardNothing ?? this.heardNothing,
   );
 }
 
@@ -70,6 +76,7 @@ class Dictation extends AutoDisposeNotifier<DictationState> {
   late PlaybackPort _player;
   int _id = 0;
   bool _disposed = false;
+  Timer? _finishGuard;
 
   // Dictation paused the music, on this track, and has not given it back.
   bool _held = false;
@@ -80,6 +87,7 @@ class Dictation extends AutoDisposeNotifier<DictationState> {
   DictationState build() {
     _id = 0;
     _disposed = false;
+    _finishGuard = null;
     _held = false;
     _heldTrack = null;
     _pausing = null;
@@ -89,6 +97,7 @@ class Dictation extends AutoDisposeNotifier<DictationState> {
     ref.onDispose(() {
       _disposed = true;
       _id++;
+      _finishGuard?.cancel();
       unawaited(_input.cancel());
       unawaited(_giveBack());
     });
@@ -109,6 +118,37 @@ class Dictation extends AutoDisposeNotifier<DictationState> {
     }
     await _start();
   }
+
+  /// Starts listening, as the microphone button does when it is not listening.
+  /// Checks the permission and the recognizer first, and says why in
+  /// [DictationState.notice] when it cannot.
+  Future<void> begin() async {
+    if (state.listening) return;
+    await _start();
+  }
+
+  /// Ends a listen the way a lifted finger does: tells the recognizer to stop
+  /// and gives it a moment to deliver the last words, then takes what was
+  /// heard. A start still waiting (for the permission prompt, say) is dropped.
+  Future<void> finish() async {
+    if (!state.listening) {
+      clear();
+      return;
+    }
+    final id = _id;
+    _finishGuard?.cancel();
+    // A recognizer that never answers a stop must not leave the box waiting.
+    _finishGuard = Timer(_finishWait, () {
+      if (id != _id || _disposed) return;
+      _id++;
+      unawaited(_input.cancel());
+      _listeningEnded();
+    });
+    await _input.stop();
+  }
+
+  /// How long a stopped recognizer has to deliver its last words.
+  static const _finishWait = Duration(milliseconds: 3000);
 
   Future<void> _start() async {
     final id = ++_id;
@@ -179,6 +219,7 @@ class Dictation extends AutoDisposeNotifier<DictationState> {
             case SpeechEnd.nothingHeard:
               _listeningEnded(
                 notice: "I didn't catch that. Tap the mic to try again.",
+                heardNothing: true,
               );
             case SpeechEnd.failed:
               _listeningEnded(
@@ -196,6 +237,7 @@ class Dictation extends AutoDisposeNotifier<DictationState> {
   /// Forgets the words and any notice, and stops listening.
   void clear() {
     _id++;
+    _finishGuard?.cancel();
     unawaited(_input.cancel());
     _set(const DictationState());
     unawaited(_giveBack());
@@ -203,14 +245,20 @@ class Dictation extends AutoDisposeNotifier<DictationState> {
 
   /// Listening is over, however it ended: the state is [from] (or the one now)
   /// with listening off and the music no longer held, and the music goes on.
-  void _listeningEnded({DictationState? from, String? notice}) {
+  void _listeningEnded({
+    DictationState? from,
+    String? notice,
+    bool heardNothing = false,
+  }) {
     if (_disposed) return;
+    _finishGuard?.cancel();
     _set(
       (from ?? state).copyWith(
         listening: false,
         level: 0,
         notice: notice,
         musicPaused: false,
+        heardNothing: heardNothing,
       ),
     );
     unawaited(_giveBack());
