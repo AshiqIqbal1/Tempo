@@ -35,10 +35,15 @@ class SpeechTranscript {
   bool _closed = false;
 
   /// Everything said so far, the finished segments and the one going on.
-  String get text => [
+  String get text => segments.join(' ');
+
+  /// The stretches of speech [text] is made of, in order, as the recognizer
+  /// said them. A revised first word is a stretch of its own ("cool", "call
+  /// mum"), which is how a listener can tell it from the sentence.
+  List<String> get segments => [
     ..._done.map((s) => s.text),
     if (_current != null) _current!.text,
-  ].join(' ');
+  ];
 
   /// The lowest confidence the recognizer gave to any segment, ignoring the
   /// ones it gave none for. Zero when it gave none at all.

@@ -50,6 +50,7 @@ Say or type "call Mum" and the assistant starts a phone call to a person in the 
 What it understands:
 
 - English call words only: call, phone, ring, dial, "give Mum a call", "get hold of Mum", "make a call to Mum", with fillers such as "please" or "hey tempo" around them.
+- In voice mode, a call is read from the words the recognizer settled on. If it first hears a wrong word and then corrects itself ("cool", then "call Mum"), the call still counts and the wrong word is dropped.
 - People in your contacts only. It does not dial spoken or typed digits ("call 0412 345 678", "call nine one one").
 - An optional label: "call Mum on mobile", "call Dad at work", "call Mum's home number".
 - When several people or numbers could be meant, it shows cards and you pick one.
