@@ -77,3 +77,37 @@ func TestCodesCompareIgnoringFormatting(t *testing.T) {
 		t.Errorf("two empty codes must not match: an unset setup code would accept an empty guess")
 	}
 }
+
+// IsCode is how a caller tells a typed code that could be one of ours (20
+// Crockford characters, however it was written) from anything else, before it
+// is hashed.
+func TestIsCodeRecognisesTheShapeOfACode(t *testing.T) {
+	for _, ok := range []string{
+		"ABCDE-FGHJK-MNPQR-STVWX",
+		"abcde-fghjk-mnpqr-stvwx",
+		"ABCDEFGHJKMNPQRSTVWX",
+		" abcde fghjk mnpqr stvwx\n",
+		"0123456789-ABCDEFGHJK",   // digits and letters, any grouping
+		"OIL01-OIL01-OIL01-OIL01", // look-alikes are mapped, so they are valid
+	} {
+		if !IsCode(ok) {
+			t.Errorf("IsCode(%q) = false, want true", ok)
+		}
+	}
+	for _, bad := range []string{
+		"", "ABCDE-FGHJK-MNPQR", "ABCDE-FGHJK-MNPQR-STVWXY", // too short, too long
+		"ABCDE-FGHJK-MNPQR-STVWU", // U is not in the alphabet
+		"ABCDE-FGHJK-MNPQR-STVW!", // punctuation
+		"ABCDE-FGHJK-MNPQR-STVWé", // a letter outside ASCII
+		"１２３４５-FGHJK-MNPQR-STVWX", // full-width digits
+		"ABCDE-FGHJK-MNPQR-STV\x00X",
+	} {
+		if IsCode(bad) {
+			t.Errorf("IsCode(%q) = true, want false", bad)
+		}
+	}
+	code, _ := NewCode()
+	if !IsCode(code) {
+		t.Errorf("IsCode rejects a code NewCode made: %q", code)
+	}
+}

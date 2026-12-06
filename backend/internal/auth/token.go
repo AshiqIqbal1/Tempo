@@ -66,6 +66,26 @@ func normalizeCode(s string) string {
 	return sb.String()
 }
 
+// codeLength is the number of symbols in a code, without its dashes.
+const codeLength = 20
+
+// IsCode reports whether s, however it was typed (any case, with or without
+// dashes and spaces, with look-alike characters), has the shape of a code that
+// NewCode makes: 20 symbols of the Crockford alphabet. It says nothing about
+// whether the code is a real one.
+func IsCode(s string) bool {
+	n := normalizeCode(s)
+	if len(n) != codeLength {
+		return false
+	}
+	for i := 0; i < len(n); i++ {
+		if strings.IndexByte(codeAlphabet, n[i]) < 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // CodesEqual compares two codes in constant time, ignoring case and
 // separators. An empty code never matches, so an unset code cannot be
 // opened with an empty guess.

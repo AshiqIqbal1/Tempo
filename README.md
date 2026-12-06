@@ -113,6 +113,8 @@ The server reads these environment variables and refuses to start, with a messag
 | `TEMPO_ADMIN_USER` | (unset) | no | With `TEMPO_ADMIN_PASSWORD_FILE`, creates the first admin at startup instead of using the setup code. Set both or neither. |
 | `TEMPO_ADMIN_PASSWORD_FILE` | (unset) | yes, file only | Path of a file that holds that admin's password (at least 8 characters). It is read only while no admin exists, so you can delete it after the first start. There is no variable that holds the password itself. |
 | `TEMPO_TRUSTED_PROXIES` | (unset) | no | Comma-separated IP addresses or CIDR ranges of reverse proxies, for example `127.0.0.1` or `172.18.0.0/16`. Only a request that comes from one of these has its `X-Forwarded-For` header believed, so each real client gets its own sign-in limit. Leave unset when clients connect directly. See [HTTPS](#https). |
+| `TEMPO_MFA_KEY_FILE` | (unset) | yes, file form | Path of a file that holds the key that encrypts two-step verification secrets in the database: 32 random bytes written as 64 hexadecimal characters or as base64, for example from `openssl rand -base64 32`. Unset means the server keeps a key file of its own, `mfa.key`, in the data folder, made the first time an account sets up two-step verification. See [Two-step verification](#two-step-verification). |
+| `TEMPO_MFA_KEY` | (unset) | yes | The key itself, instead of a file. Set this or `TEMPO_MFA_KEY_FILE`, not both. Prefer the file: environment variables show up in `docker inspect`. |
 | `TEMPO_TRANSCODE_CACHE_DIR` | `transcode-cache` next to the database (`/data/transcode-cache` in Docker) | no | Where transcoded streams are kept. |
 | `TEMPO_TRANSCODE_CACHE_MAX` | `2G` | no | Size cap of that cache; least recently played entries are removed first. Accepts bytes or a number with `K`, `M`, `G` or `T`. |
 | `TEMPO_TRANSCODE_CONCURRENCY` | half the CPUs, at least 1 | no | ffmpeg processes allowed at once; extra requests wait up to 5 s, then get `503` with `Retry-After`. |
@@ -189,7 +191,36 @@ The person enters an invite code in the app by tapping **Have an invite code? Jo
 docker compose exec -T tempo tempo admin reset-password owner < new-password.txt
 ```
 
+If the account uses two-step verification and has lost its authenticator and its backup codes, see [Two-step verification](#two-step-verification).
+
 **Passwords** are stored as argon2id hashes. The database keeps only the SHA-256 of each session token, so a copy of it cannot be used to sign in. Passwords and tokens are never written to the log.
+
+### Two-step verification
+
+Two-step verification adds a six digit code from an authenticator app (TOTP, RFC 6238) to the password, per account, with ten single-use backup codes for the day the phone is lost. It is optional: an account that does not set it up signs in exactly as before.
+
+This release adds the groundwork on the server: the database tables, the encryption of authenticator secrets, the limits on guessing, and the recovery command below. No route or screen sets it up yet, so no account has it and nothing changes for anyone who signs in today.
+
+**The key.** An authenticator secret is stored encrypted (AES-256-GCM), and the key is not in the database. The server finds it like this:
+
+1. `TEMPO_MFA_KEY_FILE`, or `TEMPO_MFA_KEY`, if you set one. Make a key with `openssl rand -base64 32`. Keeping this file outside the data volume (a read-only bind mount, see [Configuration](#configuration)) is the stronger setup.
+2. Otherwise the key file `mfa.key` next to the database (`/data/mfa.key` in Docker). The server makes it, readable by its own user only (mode 0600), the first time an account sets up two-step verification, and logs one line that says so. A server where nobody sets it up never creates it.
+
+If you start with `mfa.key` and later set `TEMPO_MFA_KEY`, keep `mfa.key`: it is still needed to read the accounts that were set up before. New setups use the key you supplied.
+
+**What the key protects.** Someone who gets the database file alone, such as a copy of `tempo.db`, a `tempo.db.pre-v13.bak` or a pasted dump, cannot read the authenticator secrets in it. It does not protect against someone who copies the whole `/data` volume while `mfa.key` is on it, or who can read the server's memory. Back up `mfa.key` with the database, see [Backup and restore](#backup-and-restore).
+
+**Without the key the server does not start.** If any account has two-step verification on and the key that opens its secret is missing, or is a different key than the one used to set it up, the server exits at startup with a message that says so. Starting anyway would let that account in with its password alone. Restore the key, or, if it is lost for good, run the command below with `--all` once.
+
+**Guessing is limited.** Wrong codes are counted per account across every place a code is asked for, in the database, so a restart does not clear the count. Ten wrong codes in a row lock the account's codes for 15 minutes, and each further lock without a right code in between doubles that, up to 24 hours. A right code resets it. A code that was accepted once is never accepted again, and a backup code works once.
+
+**Lost the authenticator and the backup codes?** Run this on the server. It turns two-step verification off for that account, deletes its backup codes, ends all of its sessions, and does not touch the password. The account then signs in with its password alone and can set it up again:
+
+```bash
+docker compose exec tempo tempo admin reset-mfa USERNAME
+```
+
+`tempo admin reset-mfa --all` does the same for every account. It is the way out when the key is lost, and it works without the key. It ends the sessions of the accounts that had two-step verification set up, or half set up, and leaves everyone else signed in. Resetting a password with `tempo admin reset-password` never turns two-step verification off, so a password reset is not a way around it.
 
 ### HTTPS
 
@@ -223,6 +254,7 @@ What matters in `/data`:
 
 - `tempo.db`, with `tempo.db-wal` and `tempo.db-shm` next to it while the server runs. It holds the library index, accounts, playlists, play history, assistant conversations, waveform peaks and every cover (covers are stored in the database, once per distinct image).
 - `tempo.db.pre-v<N>.bak`, the copy a schema upgrade writes first. You can delete these once you have checked the library.
+- `mfa.key`, if it exists: the key that opens two-step verification secrets (see [Two-step verification](#two-step-verification)). It only exists when you did not supply a key of your own and an account has set up two-step verification. Back it up with the database; without it those accounts cannot be read. The backup command below lists `tempo.db` only, so add `mfa.key` to it when it exists.
 - `transcode-cache/`, which can be rebuilt. Leave it out of a backup.
 - `artist-photos/`, the artist photos (see [Artist photos](#artist-photos)). The database remembers which photo belongs to which artist, so keep the two together; if you leave the folder out, the server fetches the photos again.
 
@@ -435,8 +467,10 @@ backend/
 │   ├── auth/                  # password hashing, tokens, rate limiter
 │   ├── config/                # environment settings
 │   ├── db/                    # SQLite queries and migrations
+│   ├── mfa/                   # two-step verification: key, backup codes, startup check
 │   ├── models/                # data types
 │   ├── scanner/               # music indexer
+│   ├── totp/                  # one-time codes (RFC 6238)
 │   ├── transcode/             # Opus transcoding and its disk cache
 │   └── waveform/              # peak levels for the waveform
 └── Dockerfile
@@ -460,7 +494,7 @@ frontend/lib/src/
 - [docs/api.md](docs/api.md): the two route trees, errors, pagination, covers, artist photos, search, streaming quality, waveforms
 - [docs/assistant.md](docs/assistant.md): the assistant's limits, storage, safety and chat events
 - [docs/voice.md](docs/voice.md): voice commands that run on the server without the assistant, and how sure they are
-- [docs/operations.md](docs/operations.md): library scans, schema upgrades and the database
+- [docs/operations.md](docs/operations.md): library scans, schema upgrades, the database and two-step verification
 - [CONTRIBUTING.md](CONTRIBUTING.md): building and testing
 
 ## License

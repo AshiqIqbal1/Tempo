@@ -42,6 +42,7 @@ var migrations = []migration{
 	{10, "when each track was added, smart playlists and settings", migrateV10, nil},
 	{11, "artist photo records", migrateV11, nil},
 	{12, "accent colour of each cover", migrateV12, nil},
+	{13, "two-step verification: authenticator secrets, backup codes and sign-in challenges", migrateV13, nil},
 }
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
@@ -766,5 +767,61 @@ func migrateV12(ctx context.Context, tx *sql.Tx) error {
 	return execAll(ctx, tx,
 		`ALTER TABLE artwork ADD COLUMN accent TEXT`,
 		`CREATE INDEX idx_artwork_accent ON artwork(hash, accent)`,
+	)
+}
+
+// migrateV13 adds what two-step verification (TOTP) stores. It only adds
+// tables: a user without a row in user_mfa has it off, so no existing account
+// changes behaviour and nobody is asked to enrol.
+//
+// user_mfa has one row per account. secret_enc is the authenticator secret
+// sealed with AES-256-GCM (the key is not in the database) and key_id names the
+// key that sealed it, so a key can be replaced later. confirmed_at is NULL
+// while an enrolment is pending: the secret has been issued but no code has
+// proved it yet, and nothing is enforced until it is set. created_at is when the
+// secret was issued, which is what the 15 minute enrolment window counts from.
+// last_step is the newest TOTP step that was accepted, the replay guard.
+// failures, lock_level and locked_until are the one persisted failure counter
+// that every code check shares (see verifyMFACode), kept here rather than in
+// memory so that a restart does not clear a lock.
+//
+// mfa_backup_codes holds only the SHA-256 of each code (the codes carry 100
+// random bits, so a fast hash is enough, as for invites). A code is used up by
+// setting used_at, never deleted by use, so a status can count what remains.
+//
+// mfa_challenges are the short-lived tokens of a sign-in that has passed the
+// password and waits for a code. Only the SHA-256 of the token is stored.
+// attempts counts the wrong codes sent with it.
+//
+// All three follow the account: deleting it deletes them.
+func migrateV13(ctx context.Context, tx *sql.Tx) error {
+	return execAll(ctx, tx,
+		`CREATE TABLE user_mfa (
+			user_id      INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+			secret_enc   BLOB NOT NULL,
+			key_id       TEXT NOT NULL,
+			created_at   INTEGER NOT NULL,
+			confirmed_at INTEGER,
+			last_step    INTEGER NOT NULL DEFAULT 0,
+			failures     INTEGER NOT NULL DEFAULT 0,
+			lock_level   INTEGER NOT NULL DEFAULT 0,
+			locked_until INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE mfa_backup_codes (
+			id        INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			code_hash BLOB NOT NULL UNIQUE CHECK (length(code_hash) = 32),
+			used_at   INTEGER
+		)`,
+		`CREATE INDEX idx_mfa_backup_codes_user ON mfa_backup_codes(user_id)`,
+		`CREATE TABLE mfa_challenges (
+			token_hash BLOB PRIMARY KEY CHECK (length(token_hash) = 32),
+			user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			created_at INTEGER NOT NULL,
+			expires_at INTEGER NOT NULL,
+			attempts   INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE INDEX idx_mfa_challenges_user ON mfa_challenges(user_id)`,
+		`CREATE INDEX idx_mfa_challenges_expires ON mfa_challenges(expires_at)`,
 	)
 }
