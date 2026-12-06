@@ -79,6 +79,87 @@ void main() {
     });
   });
 
+  group('a question about a call', () {
+    const asking = OrbState(OrbPhase.paused, reason: PauseReason.call);
+
+    test('a call that needs an answer pauses the orb, which then waits', () {
+      expect(
+        _run([OrbEvent.opened, OrbEvent.transcriptSent, OrbEvent.callAsked]),
+        asking,
+      );
+    });
+
+    test('it also pauses the orb that is still saying the question', () {
+      expect(
+        _run([
+          OrbEvent.opened,
+          OrbEvent.transcriptSent,
+          OrbEvent.speechStarted,
+          OrbEvent.callAsked,
+        ]),
+        asking,
+      );
+    });
+
+    test('an orb that is listening is never paused by it', () {
+      expect(
+        _run([OrbEvent.opened, OrbEvent.callAsked]).phase,
+        OrbPhase.listening,
+      );
+    });
+
+    test('it does not cover why the orb was paused already', () {
+      for (final reason in [
+        PauseReason.micOff,
+        PauseReason.audioTaken,
+        PauseReason.confirm,
+        PauseReason.error,
+      ]) {
+        final s = OrbState(OrbPhase.paused, reason: reason);
+        expect(reduceOrb(s, OrbEvent.callAsked), s, reason: '$reason');
+      }
+    });
+
+    test('the answer is sent and the orb thinks', () {
+      expect(
+        reduceOrb(asking, OrbEvent.transcriptSent).phase,
+        OrbPhase.thinking,
+      );
+    });
+
+    test('a tap cancels it and the orb listens', () {
+      expect(reduceOrb(asking, OrbEvent.orbTapped).phase, OrbPhase.listening);
+    });
+
+    test('another app taking the audio pauses it for that reason', () {
+      expect(
+        reduceOrb(asking, OrbEvent.audioLost),
+        const OrbState(OrbPhase.paused, reason: PauseReason.audioTaken),
+      );
+    });
+
+    test('the microphone going off shows that', () {
+      expect(
+        reduceOrb(asking, OrbEvent.micDenied),
+        const OrbState(OrbPhase.paused, reason: PauseReason.micOff),
+      );
+    });
+
+    test(
+      'late events that mean nothing to a waiting question change nothing',
+      () {
+        for (final e in [
+          OrbEvent.speechStarted,
+          OrbEvent.replyFinished,
+          OrbEvent.failed,
+          OrbEvent.needsConfirm,
+        ]) {
+          expect(reduceOrb(asking, e), asking, reason: '$e');
+        }
+      },
+    );
+  });
+
   group('tapping the orb', () {
     test('wakes it from paused', () {
       final s = _run([OrbEvent.opened, OrbEvent.audioLost, OrbEvent.orbTapped]);

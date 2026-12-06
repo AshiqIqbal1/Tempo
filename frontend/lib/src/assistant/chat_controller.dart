@@ -233,12 +233,21 @@ class ChatController extends Notifier<ChatState> {
   /// The person tapped Call on "Call Mum, mobile?" (or, in voice mode, said
   /// yes). Pauses the music, opens the dialer with the number, and says so.
   /// A second tap on the same question is turned away.
-  Future<TurnResult> confirmCall(int promptId) {
+  ///
+  /// [beforeLaunch] is awaited after the music is paused and just before the
+  /// dialer opens. Voice mode uses it to let go of the microphone and the
+  /// audio, and to keep the music paused, before the phone app takes over.
+  Future<TurnResult> confirmCall(
+    int promptId, {
+    Future<void> Function()? beforeLaunch,
+  }) {
     final p = _calls.prompt;
     if (state.busy || p is! CallConfirm || p.id != promptId) {
       return Future.value(const TurnResult.rejected());
     }
-    return _callTurn((_) => _calls.confirm(promptId));
+    return _callTurn(
+      (_) => _calls.confirm(promptId, beforeLaunch: beforeLaunch),
+    );
   }
 
   /// The person tapped Continue on "To call someone I need to look in your

@@ -22,6 +22,11 @@ enum PauseReason {
   /// A heard sentence waits for the person to confirm or fix it.
   confirm,
 
+  /// A question about a call waits for a spoken answer ("Call Mum, mobile?").
+  /// It looks like [confirm], but its answer is read as a call answer and a
+  /// tap on the orb cancels the call.
+  call,
+
   /// The turn failed.
   error,
 }
@@ -38,6 +43,11 @@ enum OrbEvent {
 
   /// A sentence was heard but the recognizer is unsure of it.
   needsConfirm,
+
+  /// A call needs an answer and the question has been said: the orb waits for
+  /// it. Only a turn that is running can be paused for it, never a listening
+  /// orb, so silence still never pauses the orb.
+  callAsked,
 
   /// The first sentence of the reply began to be spoken.
   speechStarted,
@@ -91,11 +101,17 @@ OrbState reduceOrb(OrbState s, OrbEvent e) {
     case OrbEvent.transcriptSent:
       final ready =
           s.phase == OrbPhase.listening ||
-          (paused && s.reason == PauseReason.confirm);
+          (paused &&
+              (s.reason == PauseReason.confirm ||
+                  s.reason == PauseReason.call));
       return ready ? const OrbState(OrbPhase.thinking) : s;
     case OrbEvent.needsConfirm:
       return s.phase == OrbPhase.listening
           ? const OrbState(OrbPhase.paused, reason: PauseReason.confirm)
+          : s;
+    case OrbEvent.callAsked:
+      return busy
+          ? const OrbState(OrbPhase.paused, reason: PauseReason.call)
           : s;
     case OrbEvent.speechStarted:
       return s.phase == OrbPhase.thinking

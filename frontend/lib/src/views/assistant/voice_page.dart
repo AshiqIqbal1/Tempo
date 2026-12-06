@@ -192,6 +192,14 @@ class _VoicePageState extends ConsumerState<VoicePage>
   @override
   Widget build(BuildContext context) {
     final voice = ref.watch(voiceControllerProvider);
+    // A call was confirmed and the phone app is opening: voice mode has let go
+    // of the microphone and the audio, and the page closes at once.
+    ref.listen<bool>(voiceControllerProvider.select((v) => v.handedOff), (
+      _,
+      handedOff,
+    ) {
+      if (handedOff) _close();
+    });
     final settings = ref.watch(assistantSettingsProvider);
     final c = context.colors;
     final words = voiceWords(voice, captions: settings.captions);
@@ -224,8 +232,7 @@ class _VoicePageState extends ConsumerState<VoicePage>
                         words: words,
                         level: voice.level,
                         onOrbTap: () => unawaited(_voice.onOrbTap()),
-                        onOpenSettings: () =>
-                            unawaited(_voice.openMicSettings()),
+                        onOpenSettings: () => unawaited(_voice.openSettings()),
                       ),
                     ),
                     _Hint(words.hint),

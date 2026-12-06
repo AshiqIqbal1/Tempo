@@ -11,6 +11,9 @@ import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/assistant/speech.dart';
 import 'package:tempo/src/assistant/spoken_answer.dart';
 import 'package:tempo/src/assistant/voice_ports.dart';
+import 'package:tempo/src/calls/call_phrase.dart';
+import 'package:tempo/src/calls/call_prompt.dart';
+import 'package:tempo/src/calls/call_voice.dart';
 import 'package:tempo/src/models/track.dart';
 
 final speechInputProvider = Provider<SpeechInput>((ref) => SpeechToTextInput());
@@ -81,6 +84,22 @@ final voiceTimingsProvider = Provider<VoiceTimings>(
 /// "no" is not a question to repeat each time voice mode opens.
 final micPromptRefusedProvider = StateProvider<bool>((ref) => false);
 
+/// What kind of question about a call voice mode is asking.
+enum VoiceCallAsk { confirm, choose, explain, off, who }
+
+/// A question about a call, as voice mode shows and says it. It holds a name
+/// and a number on screen: it lives in memory only.
+class VoiceCall {
+  const VoiceCall({required this.ask, required this.words});
+
+  final VoiceCallAsk ask;
+  final CallWords words;
+
+  // Not the words: a stray print of this must not write a name down.
+  @override
+  String toString() => 'VoiceCall($ask)';
+}
+
 class VoiceState {
   const VoiceState({
     this.orb = OrbState.initial,
@@ -96,6 +115,8 @@ class VoiceState {
     this.level = 0,
     this.canOpenSettings = false,
     this.noRecognizer = false,
+    this.call,
+    this.handedOff = false,
   });
 
   final OrbState orb;
@@ -138,6 +159,14 @@ class VoiceState {
   /// The phone has no speech recognition to listen with.
   final bool noRecognizer;
 
+  /// The question about a call that waits for a spoken answer, or the line
+  /// that says Contacts is off.
+  final VoiceCall? call;
+
+  /// A call was confirmed and the phone app is opening. Voice mode has let go
+  /// of the microphone and the audio and the page closes.
+  final bool handedOff;
+
   VoiceState copyWith({
     OrbState? orb,
     bool? opening,
@@ -156,6 +185,9 @@ class VoiceState {
     double? level,
     bool? canOpenSettings,
     bool? noRecognizer,
+    VoiceCall? call,
+    bool clearCall = false,
+    bool? handedOff,
   }) => VoiceState(
     orb: orb ?? this.orb,
     opening: opening ?? this.opening,
@@ -170,6 +202,8 @@ class VoiceState {
     level: level ?? this.level,
     canOpenSettings: canOpenSettings ?? this.canOpenSettings,
     noRecognizer: noRecognizer ?? this.noRecognizer,
+    call: clearCall ? null : call ?? this.call,
+    handedOff: handedOff ?? this.handedOff,
   );
 }
 
@@ -202,6 +236,18 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   bool _audioOpen = false;
   bool _left = false;
   bool _disposed = false;
+
+  // A question about a call waits for a spoken answer. [_callWait] ends it
+  // when nobody answers, [_callGen] tells a timer or a listen that its
+  // question is over, and [_callMisses] counts the answers that were not
+  // clear.
+  Timer? _callWait;
+  int _callGen = 0;
+  int _callMisses = 0;
+
+  // A call was handed to the dialer: voice mode never gives the music back,
+  // and leaving does not stop the call turn that is opening the dialer.
+  bool _keepPaused = false;
   DateTime _listenStarted = DateTime.fromMillisecondsSinceEpoch(0);
 
   // Listens in a row that ended at once, for how long to wait before the next.
@@ -244,6 +290,10 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     _relisten?.cancel();
     _focusReturn?.cancel();
     _duckRelease?.cancel();
+    _callWait?.cancel();
+    _callGen = 0;
+    _callMisses = 0;
+    _keepPaused = false;
     _focusSub = null;
     _focusHeld = true;
     _grabbed = false;
@@ -301,6 +351,9 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   Future<void> start() async {
     if (_started || _left) return;
     _started = true;
+    // A question about a call that was asked in the chat was never heard here:
+    // a yes in voice mode must not answer it.
+    _dropHeldCall();
     await _applyVoice();
     var status = await _mic.status();
     if (status == MicStatus.denied && !ref.read(micPromptRefusedProvider)) {
@@ -415,13 +468,19 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     if (text.isEmpty) {
       unawaited(_unduck());
       _nothingUnderstood();
-    } else if (isUnsure(confidence)) {
+    } else if (isUnsure(confidence) && !_isCallText(text)) {
       unawaited(_unduck());
       _askConfirm(text);
     } else {
-      unawaited(_submit(text));
+      // A call sentence the recognizer was unsure of is asked once, by the
+      // call question, which says what was heard.
+      unawaited(_submit(text, unsure: isUnsure(confidence)));
     }
   }
+
+  /// A call is being arranged, or [text] begins one. Either way the words are
+  /// handled on the phone.
+  bool _isCallText(String text) => _callHeld || readCallPhrase(text) != null;
 
   void _onEnd() {
     _endListen();
@@ -534,16 +593,24 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
 
   // ---- a turn ----
 
-  Future<void> _submit(String text) async {
+  Future<void> _submit(String text, {bool unsure = false}) async {
     _confirm?.cancel();
     _relisten?.cancel();
+    _callWait?.cancel();
     _endListen();
     unawaited(_input.cancel());
+    // A question about a call waits: these words answer it, on the phone.
+    if (_callHeld) {
+      await _replyToCall(text);
+      return;
+    }
     final turn = ++_turnId;
     // The person has stopped speaking: the music comes back before the
     // command runs, so that a volume command works on the real volume.
     await _unduck();
     if (turn != _turnId) return;
+    // "Contacts is off" was a statement, and the next sentence moves on.
+    if (_chat.state.callPrompt is CallContactsOff) _dropHeldCall();
     _orb(OrbEvent.transcriptSent);
     _set(
       state.copyWith(
@@ -585,6 +652,10 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
       onBoundary: noteUpFirst,
     );
     if (turn != _turnId) return;
+    if (_isCallEnd(result.end)) {
+      await _afterCall(turn, result, unsure: unsure);
+      return;
+    }
     if (result.end == TurnEnd.command && result.reply.isNotEmpty) {
       // What a command found or did, shown under the orb.
       _set(state.copyWith(reply: result.reply));
@@ -649,6 +720,259 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     LocalCommand.previous => 'Previous song.',
     LocalCommand.shuffle => 'Shuffle is on.',
   };
+
+  // ---- a call that waits for an answer ----
+
+  bool _isCallEnd(TurnEnd end) =>
+      end == TurnEnd.callAsk ||
+      end == TurnEnd.callEnded ||
+      end == TurnEnd.callOpened;
+
+  /// A question about a call waits for an answer (not the line that says
+  /// Contacts is off, which is a statement).
+  bool get _callHeld {
+    if (_left || _disposed) return false;
+    final held = _chat.state.callPrompt;
+    return held != null && held is! CallContactsOff;
+  }
+
+  /// Drops any question about a call, with the chat's own line, and clears it
+  /// from the screen.
+  void _dropHeldCall() {
+    if (_chat.state.callPrompt != null) _chat.cancelCall();
+    _set(state.copyWith(clearCall: true));
+  }
+
+  VoiceCallAsk _askOf(CallPrompt prompt) => switch (prompt) {
+    CallConfirm() => VoiceCallAsk.confirm,
+    CallChoose() => VoiceCallAsk.choose,
+    CallExplain() => VoiceCallAsk.explain,
+    CallContactsOff() => VoiceCallAsk.off,
+    CallWho() => VoiceCallAsk.who,
+  };
+
+  /// What a step of a call came to. [unsure] says the recognizer was not sure
+  /// of the sentence that began the call.
+  Future<void> _afterCall(
+    int turn,
+    TurnResult result, {
+    bool unsure = false,
+  }) async {
+    switch (result.end) {
+      case TurnEnd.callAsk:
+        final prompt = _chat.state.callPrompt;
+        if (prompt != null) {
+          await _ask(turn, prompt, unsure);
+          return;
+        }
+        await _sayEnded(turn, result.reply);
+      case TurnEnd.callEnded:
+        await _sayEnded(turn, result.reply);
+      case TurnEnd.callOpened:
+        // The phone app is open. Voice mode let go before it opened; if it
+        // did not, it does now, and it keeps the music paused.
+        if (!_left) await _beforeLaunch();
+      default:
+        // Nothing came of it (a step that was stopped or turned away).
+        _orb(OrbEvent.replyFinished);
+        if (state.orb.phase == OrbPhase.listening) _listen();
+    }
+  }
+
+  /// Shows and says the question, then waits for the answer.
+  Future<void> _ask(int turn, CallPrompt prompt, bool unsure) async {
+    final words = callWords(prompt, unsure: unsure);
+    _callMisses = 0;
+    _set(
+      state.copyWith(
+        call: VoiceCall(ask: _askOf(prompt), words: words),
+        reply: '',
+        spoken: '',
+      ),
+    );
+    await _speakCall(words.say);
+    if (turn != _turnId) return;
+    if (prompt is CallContactsOff) {
+      // A statement with a button, not a question: the orb listens as usual.
+      _orb(OrbEvent.replyFinished);
+      if (state.orb.phase == OrbPhase.listening) _listen();
+      return;
+    }
+    _orb(OrbEvent.callAsked);
+    _awaitAnswer();
+  }
+
+  /// A step of a call ended with a sentence: it is shown, and said.
+  Future<void> _sayEnded(int turn, String line) async {
+    _set(state.copyWith(reply: line, spoken: '', clearCall: true));
+    await _speakCall(line);
+    if (turn != _turnId) return;
+    _orb(OrbEvent.replyFinished);
+    if (state.orb.phase == OrbPhase.listening) _listen();
+  }
+
+  Future<void> _speakCall(String line) async {
+    if (line.trim().isEmpty) return;
+    if (!ref.read(assistantSettingsProvider).spokenReplies) return;
+    await _say(line);
+  }
+
+  /// Listens for the answer to the question, for [VoiceTimings.confirmWait].
+  /// A recognizer that gives up is asked again until the time is up. No
+  /// answer cancels the call.
+  void _awaitAnswer() {
+    final gen = ++_callGen;
+    _callWait?.cancel();
+    _callWait = Timer(_timings.confirmWait, () => _callTimedOut(gen));
+    _listenForAnswer(gen);
+  }
+
+  void _listenForAnswer(int gen) {
+    if (_left || _disposed || gen != _callGen) return;
+    final id = ++_listenId;
+    _listenStarted = DateTime.now();
+    _grabUntil = _listenStarted.add(_timings.recognizerGrab);
+    _relisten?.cancel();
+    _set(state.copyWith(heard: '', level: 0));
+    // The recognizer may still be handing over the last sentence: a listen
+    // begun now would be ended with it, so it starts a moment later.
+    scheduleMicrotask(() {
+      if (id != _listenId || gen != _callGen || _left || _disposed) return;
+      unawaited(
+        _input.listen(
+          onHeard: (heard) {
+            if (id == _listenId && gen == _callGen && heard.isFinal) {
+              _onCallHeard(heard);
+            }
+          },
+          onEnd: (end) {
+            if (id != _listenId || gen != _callGen) return;
+            _endListen();
+            _relistenForAnswer(gen);
+          },
+          onLevel: (level) {
+            if (id == _listenId) _set(state.copyWith(level: level));
+          },
+        ),
+      );
+    });
+  }
+
+  void _relistenForAnswer(int gen) {
+    _relisten?.cancel();
+    _relisten = Timer(_timings.retry, () => _listenForAnswer(gen));
+  }
+
+  void _onCallHeard(SpeechHeard heard) {
+    _endListen();
+    unawaited(_input.cancel());
+    final text = heard.text.trim();
+    if (text.isEmpty) {
+      _relistenForAnswer(_callGen);
+      return;
+    }
+    _callWait?.cancel();
+    _callGen++;
+    unawaited(_replyToCall(text));
+  }
+
+  /// Nobody answered in time: the call is cancelled, quietly.
+  void _callTimedOut(int gen) {
+    if (gen != _callGen || _left || _disposed) return;
+    _cancelByTap();
+  }
+
+  /// Cancels the call that waits (a tap on the orb, or no answer): nothing is
+  /// paused or dialed, the chat's own line is shown and not said, and the orb
+  /// listens again.
+  void _cancelByTap() {
+    _callGen++;
+    _callWait?.cancel();
+    _relisten?.cancel();
+    _endListen();
+    unawaited(_input.cancel());
+    final line = _chat.state.callPrompt == null ? '' : _chat.cancelCall().reply;
+    _set(state.copyWith(clearCall: true, reply: line));
+    _orb(OrbEvent.orbTapped);
+    if (state.orb.phase == OrbPhase.listening) _listen();
+  }
+
+  /// What was said is the answer to the question about a call. It is read
+  /// here and never forwarded: a yes or a no, a card, or a name, and anything
+  /// else is asked once more and then drops the call.
+  Future<void> _replyToCall(String text) async {
+    final turn = ++_turnId;
+    await _unduck();
+    if (turn != _turnId) return;
+    final prompt = _chat.state.callPrompt;
+    if (prompt == null) {
+      _orb(OrbEvent.replyFinished);
+      if (state.orb.phase == OrbPhase.listening) _listen();
+      return;
+    }
+    _set(state.copyWith(heard: text));
+    final reply = readCallReply(text, prompt);
+    switch ((reply.kind, prompt)) {
+      case (CallReplyKind.yes, CallConfirm(:final id)):
+        await _runCall(
+          turn,
+          () => _chat.confirmCall(id, beforeLaunch: _beforeLaunch),
+        );
+      case (CallReplyKind.yes, CallExplain(:final id)):
+        await _runCall(turn, () => _chat.continueCall(id));
+      case (CallReplyKind.pick, _):
+        await _runCall(
+          turn,
+          () => _chat.chooseCall(prompt.id, reply.index, thenConfirm: true),
+        );
+      case (CallReplyKind.name, _):
+        // "Who should I call?": the name goes through the same door as a call
+        // sentence, which answers on the phone.
+        final phrase = readCallPhrase(text);
+        await _runCall(
+          turn,
+          () => _chat.send(phrase != null ? text : 'call $text', voice: true),
+        );
+      case (CallReplyKind.no, _):
+        await _runCall(turn, () async => _chat.cancelCall());
+      default:
+        await _askAgain(turn, prompt);
+    }
+  }
+
+  /// Runs a step of the call the person answered, and shows how it came out.
+  Future<void> _runCall(int turn, Future<TurnResult> Function() step) async {
+    _callMisses = 0;
+    _orb(OrbEvent.transcriptSent);
+    _set(
+      state.copyWith(clearCall: true, reply: '', spoken: '', clearStep: true),
+    );
+    final result = await step();
+    if (turn != _turnId) return;
+    await _afterCall(turn, result);
+  }
+
+  /// The answer was not clear: asks once more, then drops the call.
+  Future<void> _askAgain(int turn, CallPrompt prompt) async {
+    if (_callMisses >= 1) {
+      await _runCall(turn, () async => _chat.cancelCall());
+      return;
+    }
+    _callMisses++;
+    await _speakCall(retryLine(prompt));
+    if (turn != _turnId) return;
+    _awaitAnswer();
+  }
+
+  /// The person confirmed: voice mode lets go before the phone app opens.
+  /// Called by the chat just before the dialer is launched. The microphone and
+  /// the audio are released, the music stays as it is (the chat has paused
+  /// it) and is never given back, and the page closes.
+  Future<void> _beforeLaunch() async {
+    _keepPaused = true;
+    _set(state.copyWith(handedOff: true, clearCall: true));
+    await leave();
+  }
 
   // ---- the music steps back ----
 
@@ -717,6 +1041,8 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
             _focusHeld = true;
             _grabbed = false;
             _wake();
+          case PauseReason.call:
+            _cancelByTap();
           default:
             _wake();
         }
@@ -748,8 +1074,14 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     await _queue.stop();
     _chat.cancel();
     await _unduck();
-    _orb(OrbEvent.orbTapped);
     _set(state.copyWith(clearStep: true));
+    if (_callHeld) {
+      // A tap over the question goes straight to its answer.
+      _orb(OrbEvent.callAsked);
+      _awaitAnswer();
+      return;
+    }
+    _orb(OrbEvent.orbTapped);
     if (state.orb.phase == OrbPhase.listening) _listen();
   }
 
@@ -762,6 +1094,21 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   }
 
   Future<void> openMicSettings() => _mic.openSettings();
+
+  /// The button under the orb: Contacts' settings when that is what is off,
+  /// else the microphone's.
+  Future<void> openSettings() async {
+    final held = _chat.state.callPrompt;
+    if (held is CallContactsOff) {
+      await _chat.openCallSettings(held.id);
+      _set(state.copyWith(clearCall: true));
+      return;
+    }
+    await _mic.openSettings();
+  }
+
+  /// A call was handed to the dialer: voice mode never gives the music back.
+  bool get keepPaused => _keepPaused;
 
   // ---- interruptions and leaving ----
 
@@ -806,11 +1153,16 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     _focusReturn?.cancel();
     _grabbed = false;
     _turnId++;
+    _callGen++;
     _endListen();
     _confirm?.cancel();
     _relisten?.cancel();
+    _callWait?.cancel();
     await _queue.stop();
     _chat.cancel();
+    // Another app has the audio: a question about a call is not answered by
+    // whatever is heard next.
+    _dropHeldCall();
     await _input.cancel();
     await _unduck();
     _orb(OrbEvent.audioLost);
@@ -818,20 +1170,27 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
 
   /// Leaves voice mode: stops the voice, the request and the microphone, gives
   /// the audio back and the music its volume. The music itself is left as it
-  /// is. Safe to call more than once.
+  /// is: after a call was handed to the dialer it stays paused. Safe to call
+  /// more than once.
   Future<void> leave() async {
     if (_left) return;
     _left = true;
     _turnId++;
     _listenId++;
+    _callGen++;
     _confirm?.cancel();
     _relisten?.cancel();
     _focusReturn?.cancel();
+    _callWait?.cancel();
     // Not awaited: the answer to a cancel carries nothing the next steps need.
     unawaited(_focusSub?.cancel());
     _focusSub = null;
+    // A question about a call that still waits goes with the page, and
+    // nothing is dialed. After a hand-off the call is already going: the turn
+    // that opens the dialer is not stopped, or it would never open.
+    if (!_keepPaused && !_disposed) _dropHeldCall();
     await _queue.stop();
-    _chat.cancel();
+    if (!_keepPaused) _chat.cancel();
     await _input.cancel();
     await _unduck();
     if (_audioOpen) await _audio.end();

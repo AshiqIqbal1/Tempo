@@ -68,6 +68,7 @@ void main() {
           'call_prompt.dart',
           'call_runner.dart',
           'region_code.dart',
+          'call_voice.dart',
         }),
       );
       expect(strict.intersection(bridgeFiles), isEmpty);
@@ -93,6 +94,7 @@ void main() {
       'lib/src/assistant/chat_controller.dart',
       'lib/src/assistant/chat_state.dart',
       'lib/src/assistant/call_providers.dart',
+      'lib/src/assistant/voice_controller.dart',
     ]) {
       expect(bad.hasMatch(source(File(path))), isFalse, reason: path);
     }
