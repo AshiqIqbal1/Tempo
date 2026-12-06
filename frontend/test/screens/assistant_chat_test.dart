@@ -8,7 +8,6 @@ import 'package:tempo/src/assistant/voice_ports.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/assistant/chat_composer.dart'
     show askAgainLabel;
-import 'package:tempo/src/views/assistant/chat_messages.dart';
 import 'package:tempo/src/views/assistant/chat_page.dart';
 import 'package:tempo/src/views/assistant/voice_page.dart';
 import 'package:tempo/src/views/search.dart';
@@ -36,8 +35,6 @@ const _orbInTitle = Key('assistant-voice');
 const _stop = Key('assistant-stop');
 const _offlinePanel = Key('assistant-offline-banner');
 const _limitPanel = Key('assistant-limit-banner');
-const _cancelDictation = Key('assistant-dictate-cancel');
-const _doneDictation = Key('assistant-dictate-done');
 
 const _calm = 'Something calm for a long drive';
 
@@ -55,6 +52,14 @@ List<AssistantEvent> _reply(
 Future<void> _type(WidgetTester tester, String text) async {
   await tester.enterText(find.byKey(_input), text);
   await tester.pump();
+}
+
+/// Holds the microphone down until the recognizer listens. The finger stays
+/// down for the rest of the test.
+Future<void> _hold(WidgetTester tester) async {
+  await tester.startGesture(tester.getCenter(find.byKey(_mic)));
+  await tester.pump(const Duration(milliseconds: 400));
+  await settleUi(tester);
 }
 
 Future<void> _sendText(WidgetTester tester, String text) async {
@@ -173,8 +178,7 @@ void main() {
       tester,
     ) async {
       await open(tester);
-      await tester.tap(find.byKey(_mic));
-      await settleUi(tester);
+      await _hold(tester);
       expect(find.text('Listening'), findsNothing);
       expect(find.text('Assistant'), findsOneWidget);
     });
@@ -434,25 +438,6 @@ void main() {
       expect(find.text('What do you want to hear?'), findsOneWidget);
     });
 
-    testWidgets(
-      'a microphone notice takes away the card and the privacy line',
-      (tester) async {
-        ui.micPort
-          ..current = MicStatus.denied
-          ..answer = MicStatus.denied;
-        await open(tester, handler: _playing());
-        expect(find.byKey(const Key('assistant-ask-playing')), findsOneWidget);
-        await tester.tap(find.byKey(_mic));
-        await settleUi(tester);
-        expect(find.byKey(const Key('assistant-ask-playing')), findsNothing);
-        expect(
-          find.textContaining('never leaves it', findRichText: true),
-          findsNothing,
-        );
-        expect(find.byKey(const Key('assistant-example-0')), findsOneWidget);
-      },
-    );
-
     testWidgets('fits a small phone, scrolling instead of overflowing', (
       tester,
     ) async {
@@ -465,8 +450,7 @@ void main() {
       ui.micPort
         ..current = MicStatus.denied
         ..answer = MicStatus.denied;
-      await tester.tap(find.byKey(_mic));
-      await settleUi(tester);
+      await _hold(tester);
       expect(tester.takeException(), isNull);
     });
 
@@ -1046,193 +1030,6 @@ void main() {
     });
   });
 
-  group('talking into the box', () {
-    Future<void> listen(WidgetTester tester) async {
-      await tester.tap(find.byKey(_mic));
-      await settleUi(tester);
-    }
-
-    LiveWordsBubble bubble(WidgetTester tester) =>
-        tester.widget<LiveWordsBubble>(find.byType(LiveWordsBubble));
-
-    testWidgets('your words go big into the page and the box becomes a strip', (
-      tester,
-    ) async {
-      await open(tester);
-      await listen(tester);
-      expect(find.byKey(_input), findsNothing);
-      expect(find.byKey(_cancelDictation), findsOneWidget);
-      expect(find.byKey(_doneDictation), findsOneWidget);
-      expect(find.byType(LiveWordsBubble), findsOneWidget);
-      expect(bubble(tester).listening, isTrue);
-      ui.input.partial('play jas');
-      await tester.pump();
-      expect(bubble(tester).text, 'play jas');
-      expect(ui.backend.requests, isEmpty, reason: 'never sent by itself');
-    });
-
-    testWidgets('on the empty page only the title stays with the words', (
-      tester,
-    ) async {
-      await open(tester, handler: _playing());
-      await listen(tester);
-      ui.input.partial('play something calm');
-      await tester.pump();
-      expect(find.text('What do you want to hear?'), findsOneWidget);
-      expect(find.byType(LiveWordsBubble), findsOneWidget);
-      expect(find.byKey(const Key('assistant-ask-playing')), findsNothing);
-      expect(find.byKey(const Key('assistant-example-0')), findsNothing);
-      expect(
-        find.textContaining('never leaves it', findRichText: true),
-        findsNothing,
-      );
-    });
-
-    testWidgets('in a chat the words are at the bottom of the thread', (
-      tester,
-    ) async {
-      ui.backend.script = (_) => _reply('Ok.');
-      await open(tester);
-      await _sendText(tester, 'hello');
-      await listen(tester);
-      ui.input.partial('and then');
-      await tester.pump();
-      expect(find.text('hello'), findsOneWidget);
-      expect(find.text('Ok.'), findsOneWidget);
-      expect(bubble(tester).text, 'and then');
-      expect(
-        tester.getBottomLeft(find.byType(LiveWordsBubble)).dy,
-        greaterThan(tester.getBottomLeft(find.text('Ok.')).dy),
-      );
-    });
-
-    testWidgets('Done stops and puts the words in the box to fix and send', (
-      tester,
-    ) async {
-      ui.backend.script = (_) => _reply('Ok.');
-      await open(tester);
-      await listen(tester);
-      ui.input.partial('play jas');
-      await tester.pump();
-      ui.input.partial('play jass');
-      await tester.pump();
-      await tester.tap(find.byKey(_doneDictation));
-      await settleUi(tester);
-      expect(find.byKey(_cancelDictation), findsNothing);
-      expect(find.byType(LiveWordsBubble), findsNothing);
-      expect(_boxText(tester), 'play jass');
-      expect(ui.backend.requests, isEmpty, reason: 'never sent by itself');
-      await tester.enterText(find.byKey(_input), 'play jazz');
-      await tester.pump();
-      await tester.tap(find.byKey(_send));
-      await settleUi(tester);
-      expect(ui.backend.requests.single.message, 'play jazz');
-    });
-
-    testWidgets('words the phone finishes by itself land in the box too', (
-      tester,
-    ) async {
-      await open(tester);
-      await listen(tester);
-      ui.input.say('play jass', confidence: 0.2);
-      await settleUi(tester);
-      expect(find.byKey(_cancelDictation), findsNothing);
-      expect(_boxText(tester), 'play jass');
-      expect(ui.backend.requests, isEmpty);
-    });
-
-    testWidgets('Cancel drops the words and the microphone', (tester) async {
-      await open(tester);
-      await listen(tester);
-      ui.input.partial('play jas');
-      await tester.pump();
-      await tester.tap(find.byKey(_cancelDictation));
-      await settleUi(tester);
-      expect(ui.input.cancels, greaterThan(0));
-      expect(find.byType(LiveWordsBubble), findsNothing);
-      expect(find.byKey(_input), findsOneWidget);
-      expect(_boxText(tester), '');
-      expect(find.byKey(_mic), findsOneWidget);
-    });
-
-    testWidgets('never says Music paused, playing or not', (tester) async {
-      ui.player.startWith([card(1).toTrack(), card(2).toTrack()]);
-      final handler = _playing()..markPlaying(true);
-      await open(tester, handler: handler);
-      await listen(tester);
-      expect(find.byKey(_doneDictation), findsOneWidget);
-      expect(find.text('Music paused'), findsNothing);
-    });
-
-    testWidgets('the sound line follows the voice and rests when it is quiet', (
-      tester,
-    ) async {
-      await open(tester);
-      await listen(tester);
-      double tallest() => [
-        for (var i = 0; i < 18; i++)
-          tester.getSize(find.byKey(Key('assistant-wave-$i'))).height,
-      ].reduce((a, b) => a > b ? a : b);
-      final flat = tallest();
-      ui.input.level(0.9);
-      await settleUi(tester);
-      expect(tallest(), greaterThan(flat + 8));
-      ui.input.level(0);
-      await settleUi(tester);
-      expect(tallest(), flat);
-    });
-
-    testWidgets('the sound line stays flat when motion is off', (tester) async {
-      tester.platformDispatcher.accessibilityFeaturesTestValue =
-          const FakeAccessibilityFeatures(disableAnimations: true);
-      addTearDown(
-        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
-      );
-      await open(tester);
-      await listen(tester);
-      final before = tester.getSize(find.byKey(const Key('assistant-wave-7')));
-      ui.input.level(0.9);
-      await settleUi(tester);
-      expect(tester.getSize(find.byKey(const Key('assistant-wave-7'))), before);
-    });
-
-    testWidgets('a refused microphone says so, asks once, opens settings', (
-      tester,
-    ) async {
-      ui.micPort
-        ..current = MicStatus.denied
-        ..answer = MicStatus.denied;
-      await open(tester);
-      await tester.tap(find.byKey(_mic));
-      await settleUi(tester);
-      expect(find.text('Microphone is off.'), findsOneWidget);
-      expect(find.textContaining('You can still type'), findsNothing);
-      expect(find.byIcon(Icons.mic_off_rounded), findsOneWidget);
-      await tester.tap(find.byKey(_mic));
-      await settleUi(tester);
-      expect(ui.micPort.requests, 1);
-      await tester.tap(find.byKey(const Key('assistant-mic-settings')));
-      await settleUi(tester);
-      expect(ui.micPort.settingsOpened, 1);
-    });
-
-    testWidgets('another microphone notice is said as it came', (tester) async {
-      await open(tester);
-      await listen(tester);
-      ui.input.heardNothing();
-      await settleUi(tester);
-      expect(
-        find.text("I didn't catch that. Tap the mic to try again."),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const Key('assistant-mic-settings')),
-        findsNothing,
-        reason: 'settings cannot help here',
-      );
-    });
-  });
-
   group('layout', () {
     testWidgets('long titles at a large font fit a small phone', (
       tester,
@@ -1288,8 +1085,7 @@ void main() {
       expect(tester.takeException(), isNull);
       ui.network.add(false);
       await settleUi(tester);
-      await tester.tap(find.byKey(_mic));
-      await settleUi(tester);
+      await _hold(tester);
       ui.input.partial('play something calm for a long drive tonight please');
       await tester.pump();
       expect(tester.takeException(), isNull);

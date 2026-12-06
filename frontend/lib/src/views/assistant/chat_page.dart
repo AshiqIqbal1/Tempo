@@ -18,6 +18,8 @@ import 'package:tempo/src/views/assistant/chat_messages.dart';
 import 'package:tempo/src/views/assistant/chat_notices.dart';
 import 'package:tempo/src/views/assistant/voice_page.dart';
 import 'package:tempo/src/views/search.dart';
+import 'package:tempo/src/widgets/hold_to_talk.dart';
+import 'package:tempo/src/widgets/hold_to_talk_session.dart';
 import 'package:tempo/src/widgets/wash.dart';
 
 export 'package:tempo/src/views/assistant/reset_label.dart';
@@ -35,7 +37,7 @@ class ChatPage extends ConsumerStatefulWidget {
 }
 
 class _ChatPageState extends ConsumerState<ChatPage>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, HoldToTalkSession<ChatPage> {
   final _text = TextEditingController();
   final _focus = FocusNode();
   Timer? _limitTimer;
@@ -91,6 +93,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
   /// another app is open: nothing dials on the way back.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    holdLifecycle(state);
     if (state != AppLifecycleState.paused &&
         state != AppLifecycleState.hidden) {
       return;
@@ -103,10 +106,27 @@ class _ChatPageState extends ConsumerState<ChatPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    holdDispose();
     _limitTimer?.cancel();
     _text.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  @override
+  TextEditingController get holdText => _text;
+
+  @override
+  FocusNode get holdFocus => _focus;
+
+  /// Words said into the microphone go the way typed words do.
+  @override
+  void holdAccept(String words) {
+    _text.value = TextEditingValue(
+      text: words,
+      selection: TextSelection.collapsed(offset: words.length),
+    );
+    unawaited(_submit());
   }
 
   ChatController get _chat => ref.read(chatControllerProvider.notifier);
@@ -167,30 +187,13 @@ class _ChatPageState extends ConsumerState<ChatPage>
     _dictation.clear();
   }
 
-  /// The words the recognizer ends with go into the box, to read, fix and send.
-  void _takeDictation(DictationState? prev, DictationState next) {
-    if (next.listening || next.text.isEmpty) return;
-    final stopped = prev?.listening ?? false;
-    if (!stopped && next.text == prev?.text) return;
-    _text.value = TextEditingValue(
-      text: next.text,
-      selection: TextSelection.collapsed(offset: next.text.length),
-    );
-    // The words live in the box now. Dropping them from the recognizer keeps
-    // them from coming back over what the person edits, if the mic is used
-    // again and hears nothing.
-    scheduleMicrotask(() {
-      if (mounted) _dictation.clear();
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     final chat = ref.watch(chatControllerProvider);
     final dictation = ref.watch(dictationControllerProvider);
     final now = ref.watch(assistantNowProvider)();
     final status = ref.watch(assistantAvailabilityProvider).status;
-    ref.listen<DictationState>(dictationControllerProvider, _takeDictation);
+    holdListen();
     ref.listen<AsyncValue<bool>>(deviceOfflineProvider, (prev, next) {
       // The controller clears its own offline flag, so this is the moment to
       // ask the server again whether the day's answers are used up.
@@ -253,10 +256,6 @@ class _ChatPageState extends ConsumerState<ChatPage>
                         ? EmptyChat(
                             provider: status?.provider,
                             blocked: blocked,
-                            micNotice: dictation.notice != null,
-                            liveWords: dictation.listening
-                                ? dictation.text
-                                : null,
                             onAsk: (text) => unawaited(_submit(text)),
                             onCompose: _composeCall,
                           )
@@ -268,24 +267,8 @@ class _ChatPageState extends ConsumerState<ChatPage>
                               gutter,
                               sp.sm,
                             ),
-                            // The words being said sit under the last
-                            // message, which is the start of a reversed list.
-                            itemCount:
-                                chat.messages.length +
-                                (dictation.listening ? 1 : 0),
+                            itemCount: chat.messages.length,
                             itemBuilder: (context, i) {
-                              if (dictation.listening) {
-                                if (i == 0) {
-                                  return Padding(
-                                    padding: EdgeInsets.only(bottom: sp.sm),
-                                    child: LiveWordsBubble(
-                                      text: dictation.text,
-                                      listening: true,
-                                    ),
-                                  );
-                                }
-                                i--;
-                              }
                               final index = lastIndex - i;
                               final message = chat.messages[index];
                               return ChatMessageView(
@@ -323,32 +306,32 @@ class _ChatPageState extends ConsumerState<ChatPage>
                     limit: limit,
                     limitToldInThread: limitToldInThread,
                     suggestNewChat: chat.suggestNewChat,
-                    micNotice: dictation.notice,
-                    canOpenSettings: dictation.canOpenSettings,
                     onCommand: (text) => unawaited(_chat.send(text)),
                     onUseSearch: widget.onUseSearch,
                     onNewChat: _newChat,
-                    onOpenSettings: () => unawaited(_dictation.openSettings()),
                   ),
-                  if (dictation.listening)
-                    ListeningStrip(
-                      level: dictation.level,
-                      onCancel: _dictation.clear,
-                      onDone: () => unawaited(_dictation.toggle()),
-                    )
-                  else
-                    ChatComposer(
-                      controller: _text,
-                      focusNode: _focus,
-                      maxChars: status?.messageChars ?? 2000,
-                      busy: chat.busy,
-                      block: block,
-                      blockedHint: blockedHint,
-                      onSubmit: () => unawaited(_submit()),
-                      onStop: _chat.cancel,
-                      onMic: () => unawaited(_dictation.toggle()),
-                      onVoice: _openVoice,
-                    ),
+                  HoldNoteLine(
+                    note: holdLine,
+                    onSettings: holdOpenSettings,
+                    settingsKey: const Key('assistant-mic-settings'),
+                  ),
+                  ChatComposer(
+                    controller: _text,
+                    focusNode: _focus,
+                    maxChars: status?.messageChars ?? 2000,
+                    busy: chat.busy,
+                    block: block,
+                    blockedHint: blockedHint,
+                    onSubmit: () => unawaited(_submit()),
+                    onStop: _chat.cancel,
+                    micListening: holdActive,
+                    onMicDown: holdDown,
+                    onMicUp: holdUp,
+                    onMicCancel: holdCancel,
+                    onMicTap: holdTapHint,
+                    onMicToggle: holdToggle,
+                    onVoice: _openVoice,
+                  ),
                 ],
               ),
             ),

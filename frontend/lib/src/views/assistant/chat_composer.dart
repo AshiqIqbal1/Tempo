@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/assistant/chat_header.dart';
 import 'package:tempo/src/views/assistant/reset_label.dart';
+import 'package:tempo/src/widgets/hold_to_talk.dart';
 
 /// Why the box cannot take free text, if it cannot.
 enum ComposerBlock { none, offline, limit }
@@ -74,7 +75,12 @@ class ChatComposer extends StatelessWidget {
     required this.blockedHint,
     required this.onSubmit,
     required this.onStop,
-    required this.onMic,
+    required this.micListening,
+    required this.onMicDown,
+    required this.onMicUp,
+    required this.onMicCancel,
+    required this.onMicTap,
+    required this.onMicToggle,
     required this.onVoice,
   });
 
@@ -88,7 +94,17 @@ class ChatComposer extends StatelessWidget {
   final String blockedHint;
   final VoidCallback onSubmit;
   final VoidCallback onStop;
-  final VoidCallback onMic;
+
+  /// The microphone is on: the button shows it.
+  final bool micListening;
+
+  /// The microphone is held to talk: a finger down, up, taken away, a tap, and
+  /// a screen reader's start and stop.
+  final VoidCallback onMicDown;
+  final VoidCallback onMicUp;
+  final VoidCallback onMicCancel;
+  final VoidCallback onMicTap;
+  final VoidCallback onMicToggle;
   final VoidCallback onVoice;
 
   @override
@@ -167,13 +183,17 @@ class ChatComposer extends StatelessWidget {
                         onPressed: onStop,
                       )
                     else if (!blocked) ...[
-                      _RoundButton(
+                      HoldToTalkButton(
                         key: const Key('assistant-mic'),
-                        tooltip: 'Speak',
-                        icon: Icons.mic_rounded,
-                        background: c.surface3,
-                        foreground: c.textSecondary,
-                        onPressed: onMic,
+                        listening: micListening,
+                        onDown: onMicDown,
+                        onUp: onMicUp,
+                        onCancel: onMicCancel,
+                        onTap: onMicTap,
+                        onToggle: onMicToggle,
+                        diameter: _buttonSize,
+                        idleFill: c.surface3,
+                        idleIcon: c.textSecondary,
                       ),
                       if (hasText)
                         _RoundButton(
@@ -198,150 +218,6 @@ class ChatComposer extends StatelessWidget {
               },
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// What takes the place of the box while the microphone is on: Cancel, a
-/// sound line that follows the voice, and Done.
-class ListeningStrip extends StatelessWidget {
-  const ListeningStrip({
-    super.key,
-    required this.level,
-    required this.onCancel,
-    required this.onDone,
-  });
-
-  /// How loud the voice is, 0 to 1.
-  final double level;
-  final VoidCallback onCancel;
-  final VoidCallback onDone;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    const sp = TempoTokens.space;
-    final accent = context.accent;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(sp.sm, 0, sp.sm, sp.xs),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: _pillHeight),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: c.surface2,
-            borderRadius: TempoTokens.radius.heroAll,
-          ),
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(sp.xxs, sp.xxs, 6, sp.xxs),
-            child: Row(
-              spacing: sp.xs,
-              children: [
-                IconButton(
-                  key: const Key('assistant-dictate-cancel'),
-                  tooltip: 'Cancel',
-                  onPressed: onCancel,
-                  color: c.textSecondary,
-                  icon: const Icon(Icons.close_rounded),
-                ),
-                Expanded(child: _SoundLine(level: level)),
-                _RoundButton(
-                  key: const Key('assistant-dictate-done'),
-                  tooltip: 'Done',
-                  icon: Icons.check_rounded,
-                  background: accent.color,
-                  foreground: accent.onColor,
-                  onPressed: onDone,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// About eighteen thin bars in the accent. They rise with the voice and sit
-/// flat when it is quiet, or when motion is off.
-class _SoundLine extends StatefulWidget {
-  const _SoundLine({required this.level});
-
-  final double level;
-
-  @override
-  State<_SoundLine> createState() => _SoundLineState();
-}
-
-class _SoundLineState extends State<_SoundLine> {
-  // The shape of the bars at full volume, as the board draws them.
-  static const _shape = [
-    5.0, 9.0, 14.0, 20.0, 12.0, 8.0, 16.0, 22.0, 13.0, //
-    7.0, 11.0, 18.0, 9.0, 6.0, 14.0, 19.0, 10.0, 6.0,
-  ];
-  static const _flat = 4.0;
-  static const _barMaxWidth = 6.0;
-  static const _barMinWidth = 2.0;
-  static const _gap = 3.0;
-  static const _height = 28.0;
-
-  // The bars shift along as the voice changes, so the line moves like sound
-  // and does not just swell.
-  int _shift = 0;
-
-  @override
-  void didUpdateWidget(_SoundLine old) {
-    super.didUpdateWidget(old);
-    if (widget.level != old.level && widget.level > 0) _shift++;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = context.accent.color;
-    final level = context.motionEnabled ? widget.level.clamp(0.0, 1.0) : 0.0;
-    final glide = context.motion(const Duration(milliseconds: 120));
-    return ExcludeSemantics(
-      child: SizedBox(
-        height: _height,
-        child: LayoutBuilder(
-          builder: (context, box) {
-            // A big font leaves the line little room: draw only the bars
-            // that fit, each at least 2 wide with the gap between them.
-            final room = box.maxWidth.isFinite ? box.maxWidth : 1000.0;
-            final bars = ((room + _gap) / (_barMinWidth + _gap)).floor().clamp(
-              0,
-              _shape.length,
-            );
-            return Row(
-              spacing: _gap,
-              children: [
-                for (var i = 0; i < bars; i++)
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          maxWidth: _barMaxWidth,
-                        ),
-                        child: AnimatedContainer(
-                          key: Key('assistant-wave-$i'),
-                          duration: glide,
-                          height:
-                              _flat +
-                              (_shape[(i + _shift) % _shape.length] - _flat) *
-                                  level,
-                          decoration: BoxDecoration(
-                            color: accent,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            );
-          },
         ),
       ),
     );
