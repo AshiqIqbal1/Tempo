@@ -26,9 +26,6 @@ class AssistantOffView extends StatefulWidget {
 }
 
 class _AssistantOffViewState extends State<AssistantOffView> {
-  /// The extra line under the buttons is showing.
-  bool _whoOpen = false;
-
   // Gaps and sizes the board draws that the spacing tokens have no step for.
   static const double _gapTitle = 20;
   static const double _gapWords = 6;
@@ -38,16 +35,9 @@ class _AssistantOffViewState extends State<AssistantOffView> {
   static const double _searchIcon = 20;
 
   static const _title = 'The assistant is not set up on this server';
-  static const _adminWords =
-      'An admin can turn it on with a model key in the server settings. '
-      'Search, playlists and playback work as usual.';
+  static const _adminWords = 'An admin can turn it on in the server settings.';
   static const _memberWords =
-      'Ask the person who runs this server to turn it on. '
-      'Search, playlists and playback work as usual.';
-  static const _whoLine =
-      'The admin sets it up on the server itself: a provider and a model key '
-      'in the server settings (environment variables), then a restart. '
-      'Nothing about your music or your account changes.';
+      'Ask the person who runs this server to turn it on.';
 
   @override
   Widget build(BuildContext context) {
@@ -94,34 +84,7 @@ class _AssistantOffViewState extends State<AssistantOffView> {
                 icon: const Icon(Icons.search_rounded, size: _searchIcon),
                 label: const Text('Use search'),
               ),
-              Semantics(
-                expanded: _whoOpen,
-                child: TextButton(
-                  key: const Key('assistant-off-who'),
-                  onPressed: () => setState(() => _whoOpen = !_whoOpen),
-                  child: const Text('Who can turn it on?'),
-                ),
-              ),
             ],
-          ),
-          AnimatedSize(
-            duration: context.motion(const Duration(milliseconds: 200)),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: _whoOpen
-                ? Padding(
-                    padding: EdgeInsets.only(top: sp.sm),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: _wordsWidth),
-                      child: Text(
-                        _whoLine,
-                        key: const Key('assistant-off-who-line'),
-                        textAlign: TextAlign.center,
-                        style: t.bodySmall.copyWith(color: c.textSecondary),
-                      ),
-                    ),
-                  )
-                : const SizedBox.shrink(),
           ),
         ],
       ),

@@ -1,13 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tempo/src/assistant/chat_state.dart';
 import 'package:tempo/src/assistant/events.dart';
-import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/assistant/assistant_orb.dart';
 import 'package:tempo/src/views/assistant/chat_cards.dart';
 import 'package:tempo/src/views/assistant/chat_choice_cards.dart';
-import 'package:tempo/src/views/assistant/reset_label.dart';
 
 /// [style] in the given weight. The fonts are variable, so the `wght` axis is
 /// named as well as the weight, as the type tokens do.
@@ -275,8 +272,8 @@ class _CaretState extends State<_Caret> with SingleTickerProviderStateMixin {
 const double _replyGap = 22;
 
 /// One message of the thread. Yours is a soft orange bubble on the right. A
-/// reply has no box: the orb and "Tempo", then the parts in their fixed order:
-/// words, songs, music started with Undo, asking back, a draft, then what went
+/// reply has no box: the orb, then the parts in their fixed order:
+/// words, songs, music started, asking back, a draft, then what went
 /// wrong. While it works, the steps show with the orb.
 class ChatMessageView extends StatelessWidget {
   const ChatMessageView({
@@ -284,9 +281,7 @@ class ChatMessageView extends StatelessWidget {
     required this.message,
     required this.isLast,
     required this.busy,
-    required this.undoableId,
     required this.onPlay,
-    required this.onUndo,
     required this.onSave,
     required this.onDiscard,
     required this.onRetry,
@@ -300,9 +295,7 @@ class ChatMessageView extends StatelessWidget {
   final ChatMessage message;
   final bool isLast;
   final bool busy;
-  final String? undoableId;
   final PlayCards onPlay;
-  final void Function(String actionId) onUndo;
   final void Function(String draftId) onSave;
   final void Function(String draftId) onDiscard;
   final VoidCallback onRetry;
@@ -374,8 +367,7 @@ class ChatMessageView extends StatelessWidget {
         message.cards.isNotEmpty ||
         message.choices != null ||
         message.missing != null ||
-        message.drafts.isNotEmpty ||
-        message.actions.isNotEmpty;
+        message.drafts.isNotEmpty;
     // The steps show until the reply finishes (the controller clears them
     // then). With no steps yet it reads "Thinking", unless the words have
     // started.
@@ -398,11 +390,6 @@ class ChatMessageView extends StatelessWidget {
                 // The thinking orb is the one that moves while it works.
                 ExcludeSemantics(
                   child: AssistantOrb(size: 20, still: !isLast || showSteps),
-                ),
-                SizedBox(width: sp.xs),
-                Text(
-                  'Tempo',
-                  style: t.chip.copyWith(color: c.text.withValues(alpha: 0.8)),
                 ),
               ],
             ),
@@ -429,13 +416,7 @@ class ChatMessageView extends StatelessWidget {
             ),
           for (final block in message.cards)
             if (block.kind == CardsKind.played)
-              NowPlayingCard(
-                block: block,
-                notes: message.actions,
-                undoableId: undoableId,
-                onUndo: onUndo,
-                onPlay: onPlay,
-              )
+              NowPlayingCard(block: block, onPlay: onPlay)
             else
               CardsBlockView(block: block, onPlay: onPlay),
           if (message.choices case final choices?)
@@ -454,14 +435,6 @@ class ChatMessageView extends StatelessWidget {
               onDiscard: () => onDiscard(draft.draftId),
               onPlay: () => onPlay(draft.tracks, 0),
             ),
-          // The notes of a reply that started music sit inside its Now
-          // playing card; any other reply shows them as chips.
-          if (!message.cards.any((b) => b.kind == CardsKind.played))
-            ActionNotesView(
-              notes: message.actions,
-              undoableId: undoableId,
-              onUndo: onUndo,
-            ),
           if (error != null)
             Padding(
               padding: EdgeInsets.only(top: showMark || showSteps ? sp.xs : 0),
@@ -479,9 +452,9 @@ class ChatMessageView extends StatelessWidget {
   }
 }
 
-/// What the assistant is doing while it works, oldest first: a check and the
-/// words in grey for each step that is done, then the step it is on, with the
-/// thinking orb and a light moving across its words.
+/// What the assistant is doing while it works: only the step it is on, with
+/// the thinking orb and a light moving across its words. Steps that are done
+/// are not kept on screen.
 class _Steps extends StatelessWidget {
   const _Steps({required this.steps});
 
@@ -489,45 +462,14 @@ class _Steps extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.colors;
     const t = TempoTokens.type;
     const sp = TempoTokens.space;
-    final done = steps.length > 1
-        ? steps.sublist(0, steps.length - 1)
-        : <String>[];
     final current = steps.isEmpty ? 'Thinking' : steps.last;
     final style = _weight(t.bodySmall, 500);
     return Column(
       key: const Key('assistant-step'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final step in done) ...[
-          Row(
-            children: [
-              SizedBox(
-                width: _stepLead,
-                child: Align(
-                  heightFactor: 1,
-                  child: Icon(
-                    Icons.check_rounded,
-                    size: TempoTokens.size.iconSmall,
-                    color: c.textSecondary,
-                  ),
-                ),
-              ),
-              SizedBox(width: sp.xs),
-              Expanded(
-                child: Text(
-                  step,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: style.copyWith(color: c.textSecondary),
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: sp.xs),
-        ],
         Row(
           key: const Key('assistant-step-current'),
           children: [
@@ -683,21 +625,6 @@ class _ErrorCard extends StatelessWidget {
         limit;
     final bodyStyle = t.bodySmall.copyWith(color: c.textSecondary);
     const size = Size(48, 44);
-    final Widget body = limit
-        ? Consumer(
-            builder: (context, ref, _) {
-              final resetAt = error.resetAt;
-              const works = 'Music, search, Pause and Next still work.';
-              final now = ref.watch(assistantNowProvider)();
-              return Text(
-                resetAt == null
-                    ? works
-                    : '${resetSentence(context, now, resetAt)} $works',
-                style: bodyStyle,
-              );
-            },
-          )
-        : Text(error.message, style: bodyStyle);
 
     return DecoratedBox(
       key: const Key('assistant-error'),
@@ -727,8 +654,12 @@ class _ErrorCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(title, style: t.titleSmall.copyWith(color: c.text)),
-                  const SizedBox(height: 2),
-                  body,
+                  // The limit says no more than its title: the time is in
+                  // the box, and the buttons show what still works.
+                  if (!limit) ...[
+                    const SizedBox(height: 2),
+                    Text(error.message, style: bodyStyle),
+                  ],
                   if (canRetry || search)
                     Padding(
                       padding: EdgeInsets.only(top: sp.xs),

@@ -50,9 +50,7 @@ void main() {
       expect(find.byTooltip('History'), findsOneWidget);
     });
 
-    testWidgets('shows each chat, newest first, with when and how many', (
-      tester,
-    ) async {
+    testWidgets('shows each chat, newest first, with when', (tester) async {
       ui.backend.chatList = [
         summary(3, 'Songs like Kadal', ago: const Duration(minutes: 5)),
         summary(2, 'A playlist for Sunday', turns: 1),
@@ -62,9 +60,10 @@ void main() {
       await openList(tester);
       expect(find.text('Songs like Kadal'), findsOneWidget);
       expect(find.text('A playlist for Sunday'), findsOneWidget);
-      expect(find.text('5 min ago · 3 questions'), findsOneWidget);
-      expect(find.text('2 hours ago · 1 question'), findsOneWidget);
-      expect(find.text('3 days ago · 12 questions'), findsOneWidget);
+      expect(find.text('5 min ago'), findsOneWidget);
+      expect(find.text('2 hours ago'), findsOneWidget);
+      expect(find.text('3 days ago'), findsOneWidget);
+      expect(find.textContaining('question'), findsNothing);
       final y = [
         for (final id in [3, 2, 1]) tester.getTopLeft(find.byKey(_item(id))).dy,
       ];

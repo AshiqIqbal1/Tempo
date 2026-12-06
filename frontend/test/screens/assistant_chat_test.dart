@@ -121,40 +121,15 @@ void main() {
   );
 
   group('the top of the page', () {
-    testWidgets('has the orb, the title and who answers', (tester) async {
+    testWidgets('has the orb and the title, with no line under it', (
+      tester,
+    ) async {
       await open(tester);
       expect(find.byKey(_orbInTitle), findsOneWidget);
       expect(find.text('Assistant'), findsOneWidget);
-      expect(find.text('Gemini, via your server'), findsOneWidget);
+      expect(find.textContaining('via your server'), findsNothing);
       expect(find.byKey(const Key('assistant-history')), findsOneWidget);
       expect(find.byKey(const Key('assistant-new-chat')), findsNothing);
-    });
-
-    testWidgets('names a provider it does not know by its own word', (
-      tester,
-    ) async {
-      ui.backend.statusResult = const AssistantStatus(
-        enabled: true,
-        provider: 'mistral',
-        health: 'ok',
-        messagesLeftToday: 10,
-        messageChars: 2000,
-      );
-      await open(tester);
-      expect(find.text('Mistral, via your server'), findsOneWidget);
-    });
-
-    testWidgets('says only "via your server" when the provider is unknown', (
-      tester,
-    ) async {
-      ui.backend.statusResult = const AssistantStatus(
-        enabled: true,
-        health: 'ok',
-        messagesLeftToday: 10,
-        messageChars: 2000,
-      );
-      await open(tester);
-      expect(find.text('Via your server'), findsOneWidget);
     });
 
     testWidgets('the title orb opens voice mode', (tester) async {
@@ -194,12 +169,14 @@ void main() {
       semantics.dispose();
     });
 
-    testWidgets('the sub line says Listening while dictating', (tester) async {
+    testWidgets('the header says nothing extra while dictating', (
+      tester,
+    ) async {
       await open(tester);
       await tester.tap(find.byKey(_mic));
       await settleUi(tester);
-      expect(find.text('Listening'), findsOneWidget);
-      expect(find.text('Gemini, via your server'), findsNothing);
+      expect(find.text('Listening'), findsNothing);
+      expect(find.text('Assistant'), findsOneWidget);
     });
 
     testWidgets('asks the server once when it opens, and once more when the '
@@ -286,12 +263,12 @@ void main() {
       expect(find.text('Found some.'), findsOneWidget);
     });
 
-    testWidgets('while a reply is coming the box says so, with only Stop', (
+    testWidgets('while a reply is coming the box has only Stop', (
       tester,
     ) async {
       await open(tester);
       await _sendText(tester, 'tell me a story');
-      expect(find.text('Working on it'), findsOneWidget);
+      expect(find.text('Working on it'), findsNothing);
       expect(find.byKey(_stop), findsOneWidget);
       expect(find.byKey(_mic), findsNothing);
       expect(find.byKey(_orbInBox), findsNothing);
@@ -339,7 +316,7 @@ void main() {
     ) async {
       await open(tester);
       final field = tester.widget<TextField>(find.byKey(_input));
-      expect(field.decoration!.hintText, 'Ask for a song, album or playlist');
+      expect(field.decoration!.hintText, 'Ask for music');
       expect(
         field.decoration!.hintStyle!.color,
         TempoTokens.colors.textSecondary,
@@ -353,13 +330,9 @@ void main() {
     ) async {
       await open(tester);
       expect(find.text('What do you want to hear?'), findsOneWidget);
-      expect(
-        find.text(
-          'Ask for songs, albums or playlists. I can play them for you.',
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('TRY ASKING'), findsOneWidget);
+      expect(find.textContaining('I can play them for you'), findsNothing);
+      expect(find.text('TRY ASKING'), findsNothing);
+      expect(find.text('Try asking'), findsNothing);
       const rows = [
         _calm,
         'Queue the rest of this album',
@@ -403,7 +376,7 @@ void main() {
     testWidgets('with a song loaded, a card asks about it', (tester) async {
       ui.backend.script = (_) => _reply('It is a calm one.');
       await open(tester, handler: _playing());
-      expect(find.text('Playing now'), findsOneWidget);
+      expect(find.text('Playing now'), findsNothing);
       expect(find.text('Ask about Nenjukkule'), findsOneWidget);
       await tester.tap(find.byKey(const Key('assistant-ask-playing')));
       await settleUi(tester);
@@ -423,8 +396,8 @@ void main() {
       await open(tester);
       expect(
         _words(
-          "Your question goes to Google's Gemini through your server. "
-          'Your music and covers never leave it.',
+          "Questions go to Google's Gemini through your server. "
+          'Your music never leaves it.',
         ),
         findsOneWidget,
       );
@@ -443,8 +416,8 @@ void main() {
       await open(tester);
       expect(
         _words(
-          'Your question goes to Ollama through your server. '
-          'Your music and covers never leave it.',
+          'Questions go to Ollama through your server. '
+          'Your music never leaves it.',
         ),
         findsOneWidget,
       );
@@ -473,7 +446,7 @@ void main() {
         await settleUi(tester);
         expect(find.byKey(const Key('assistant-ask-playing')), findsNothing);
         expect(
-          find.textContaining('never leave it', findRichText: true),
+          find.textContaining('never leaves it', findRichText: true),
           findsNothing,
         );
         expect(find.byKey(const Key('assistant-example-0')), findsOneWidget);
@@ -665,7 +638,7 @@ void main() {
   });
 
   group('actions on the player', () {
-    testWidgets('a line says what was done and Undo puts it back', (
+    testWidgets('an action changes the player and leaves no note and no Undo', (
       tester,
     ) async {
       ui.player.startWith([
@@ -680,40 +653,32 @@ void main() {
       );
       await open(tester);
       await _sendText(tester, 'play some');
-      expect(find.text('Playing 2 tracks'), findsOneWidget);
+      expect(find.text('Playing it.'), findsOneWidget);
       expect(ui.player.queue.map((t) => t.id), [1, 2]);
-      await tester.tap(find.byKey(const Key('assistant-undo')));
-      await settleUi(tester);
-      expect(ui.player.queue.map((t) => t.id), [50]);
-      expect(find.text('Undone'), findsOneWidget);
+      expect(find.text('Playing 2 tracks'), findsNothing);
       expect(find.byKey(const Key('assistant-undo')), findsNothing);
+      expect(find.text('Undo'), findsNothing);
+      expect(find.text('Undone'), findsNothing);
     });
 
-    testWidgets('only the latest action can be undone', (tester) async {
-      var n = 0;
-      ui.backend.script = (_) {
-        n++;
-        return _reply(
-          'Ok $n.',
-          before: [ControlAction('c$n', ControlKind.next)],
-          turns: n,
-        );
-      };
-      ui.player.startWith([
-        card(1).toTrack(),
-        card(2).toTrack(),
-        card(3).toTrack(),
-      ]);
+    testWidgets('a reply of only actions draws no orb and no chip', (
+      tester,
+    ) async {
+      ui.backend.script = (_) => [
+        ControlAction('c1', ControlKind.next),
+        const DoneEvent(conversationId: 1, turns: 1),
+      ];
+      ui.player.startWith([card(1).toTrack(), card(2).toTrack()]);
       await open(tester);
       await _sendText(tester, 'next');
-      await _sendText(tester, 'next again');
-      expect(find.byKey(const Key('assistant-undo')), findsOneWidget);
+      expect(find.byKey(const Key('assistant-undo')), findsNothing);
+      expect(find.byIcon(Icons.check_rounded), findsNothing);
     });
   });
 
   group('a command the server reads', () {
     testWidgets(
-      'shows what was heard and what was picked, and Undo takes it back',
+      'shows what was heard and what was picked, with no note and no Undo',
       (tester) async {
         ui.player.startWith([card(50).toTrack()]);
         ui.backend.resolver = (_) => songResolution();
@@ -723,14 +688,10 @@ void main() {
         expect(ui.backend.requests, isEmpty, reason: 'no assistant');
         expect(find.text('play munbe vaa'), findsOneWidget);
         expect(find.text('Playing Munbe Vaa by A. R. Rahman.'), findsOneWidget);
-        expect(find.text('Playing Munbe Vaa'), findsOneWidget);
+        expect(find.text('Playing Munbe Vaa'), findsNothing);
         expect(ui.player.queue.map((t) => t.id), [7]);
-
-        await tester.tap(find.byKey(const Key('assistant-undo')));
-        await settleUi(tester);
-        expect(ui.player.queue.map((t) => t.id), [50]);
-        expect(find.text('Undone'), findsOneWidget);
         expect(find.byKey(const Key('assistant-undo')), findsNothing);
+        expect(find.text('Undo'), findsNothing);
       },
     );
 
@@ -744,10 +705,10 @@ void main() {
         find.text('I think you meant Munbe Vaa by A. R. Rahman. Playing it.'),
         findsOneWidget,
       );
-      expect(find.byKey(const Key('assistant-undo')), findsOneWidget);
+      expect(find.byKey(const Key('assistant-undo')), findsNothing);
     });
 
-    testWidgets('a like is Undone from the same button', (tester) async {
+    testWidgets('a like is made, with no Undo on screen', (tester) async {
       ui.player.startWith([card(5, title: 'Munbe Vaa').toTrack()]);
       ui.backend.resolver = (_) => const VoiceResolution(
         action: VoiceAction.like,
@@ -761,10 +722,8 @@ void main() {
 
       expect(find.text('Added Munbe Vaa to Liked Songs.'), findsOneWidget);
       expect(ui.playlistLog, ['POST /playlists/4/tracks']);
-      await tester.tap(find.byKey(const Key('assistant-undo')));
-      await settleUi(tester);
-      expect(ui.playlistLog.last, 'DELETE /playlists/4/tracks/5');
-      expect(find.text('Undone'), findsOneWidget);
+      expect(find.byKey(const Key('assistant-undo')), findsNothing);
+      expect(find.text('Undone'), findsNothing);
     });
 
     testWidgets('what is not a command still goes to the assistant', (
@@ -880,15 +839,10 @@ void main() {
       final panel = find.byKey(_offlinePanel);
       expect(panel, findsOneWidget);
       expect(
-        find.descendant(
-          of: panel,
-          matching: find.text(
-            "You're offline. The player still takes Pause, Next, Previous "
-            'and Shuffle.',
-          ),
-        ),
+        find.descendant(of: panel, matching: find.text("You're offline.")),
         findsOneWidget,
       );
+      expect(find.textContaining('still takes'), findsNothing);
       for (final word in ['Pause', 'Next', 'Previous', 'Shuffle']) {
         expect(
           find.descendant(of: panel, matching: find.text(word)),
@@ -903,7 +857,7 @@ void main() {
       expect(ui.backend.requests, isEmpty, reason: 'nothing leaves the phone');
     });
 
-    testWidgets('a chip runs on the phone, and the thread says what it did', (
+    testWidgets('a chip runs on the phone, and the thread adds no note', (
       tester,
     ) async {
       ui.player.startWith([card(1).toTrack(), card(2).toTrack()]);
@@ -918,7 +872,7 @@ void main() {
       );
       await settleUi(tester);
       expect(ui.player.calls, contains('pause'));
-      expect(find.text('Paused'), findsWidgets);
+      expect(find.text('Paused'), findsNothing, reason: 'no note of it');
       expect(ui.backend.requests, isEmpty);
     });
 
@@ -977,16 +931,8 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(
-        find.descendant(
-          of: panel,
-          matching: find.text(
-            '${resetSentence(context, ui.now, resetAt)} '
-            'Music, search, Pause and Next still work.',
-          ),
-        ),
-        findsOneWidget,
-      );
+      expect(find.textContaining("I'm back"), findsNothing);
+      expect(find.textContaining('still work'), findsNothing);
       expect(
         find.text(askAgainLabel(context, ui.now, resetAt)),
         findsOneWidget,
@@ -1018,7 +964,7 @@ void main() {
       ui.backend.statusResult = _usedUp();
       await open(tester);
       expect(find.text('Ask again later'), findsOneWidget);
-      expect(find.textContaining("I'm back later."), findsOneWidget);
+      expect(find.textContaining("I'm back"), findsNothing);
     });
 
     testWidgets('the panel and the shut box go by themselves when the time '
@@ -1061,12 +1007,11 @@ void main() {
       expect(
         find.descendant(
           of: hint,
-          matching: find.text(
-            'This chat is getting long. A new one gives better answers.',
-          ),
+          matching: find.text('This chat is getting long.'),
         ),
         findsOneWidget,
       );
+      expect(find.textContaining('gives better answers'), findsNothing);
       await tester.tap(hint);
       await settleUi(tester);
       expect(find.text('Ok.'), findsNothing);
@@ -1138,7 +1083,7 @@ void main() {
       expect(find.byKey(const Key('assistant-ask-playing')), findsNothing);
       expect(find.byKey(const Key('assistant-example-0')), findsNothing);
       expect(
-        find.textContaining('never leave it', findRichText: true),
+        find.textContaining('never leaves it', findRichText: true),
         findsNothing,
       );
     });
@@ -1210,19 +1155,12 @@ void main() {
       expect(find.byKey(_mic), findsOneWidget);
     });
 
-    testWidgets('says Music paused only while it is', (tester) async {
+    testWidgets('never says Music paused, playing or not', (tester) async {
       ui.player.startWith([card(1).toTrack(), card(2).toTrack()]);
       final handler = _playing()..markPlaying(true);
       await open(tester, handler: handler);
       await listen(tester);
-      expect(find.text('Music paused'), findsOneWidget);
-    });
-
-    testWidgets('says nothing about music when none was playing', (
-      tester,
-    ) async {
-      await open(tester);
-      await listen(tester);
+      expect(find.byKey(_doneDictation), findsOneWidget);
       expect(find.text('Music paused'), findsNothing);
     });
 
@@ -1267,10 +1205,8 @@ void main() {
       await open(tester);
       await tester.tap(find.byKey(_mic));
       await settleUi(tester);
-      expect(
-        find.text('Microphone is off. You can still type.'),
-        findsOneWidget,
-      );
+      expect(find.text('Microphone is off.'), findsOneWidget);
+      expect(find.textContaining('You can still type'), findsNothing);
       expect(find.byIcon(Icons.mic_off_rounded), findsOneWidget);
       await tester.tap(find.byKey(_mic));
       await settleUi(tester);

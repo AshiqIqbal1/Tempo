@@ -239,7 +239,7 @@ class MissingBlockView extends StatelessWidget {
                         ),
                         Text(
                           "${block.query.trim().isEmpty ? 'That' : block.query} "
-                          "isn't in your music. I only play what you own.",
+                          "isn't in your music.",
                           style: t.bodySmall.copyWith(color: c.textSecondary),
                         ),
                       ],

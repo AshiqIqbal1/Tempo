@@ -70,8 +70,6 @@ class VoiceModeButton extends StatelessWidget {
 class ChatHeader extends StatelessWidget {
   const ChatHeader({
     super.key,
-    required this.providerName,
-    required this.listening,
     required this.orbMood,
     required this.level,
     required this.showNewChat,
@@ -80,11 +78,6 @@ class ChatHeader extends StatelessWidget {
     required this.onNewChat,
   });
 
-  /// Who answers, as [assistantProviderName] gives it.
-  final String? providerName;
-
-  /// The microphone is on: the line under the title says so.
-  final bool listening;
   final AssistantOrbMood orbMood;
 
   /// How loud the voice is, 0 to 1, while listening.
@@ -99,11 +92,6 @@ class ChatHeader extends StatelessWidget {
     final c = context.colors;
     const t = TempoTokens.type;
     const sp = TempoTokens.space;
-    final line = listening
-        ? 'Listening'
-        : providerName == null
-        ? 'Via your server'
-        : '$providerName, via your server';
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 60),
       child: Padding(
@@ -140,12 +128,6 @@ class ChatHeader extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: t.titleMedium.copyWith(color: c.text),
                     ),
-                  ),
-                  Text(
-                    line,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.caption.copyWith(color: c.onWashMuted),
                   ),
                 ],
               ),

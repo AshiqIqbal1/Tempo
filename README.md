@@ -36,7 +36,7 @@ If your phone and server aren't on the same network (or your WiFi has AP isolati
 - Add to playlist via long-press, swipe a playlist track to remove it
 - Landscape support
 - Ask tab (the assistant) in the middle of the tab bar, with chat, History and a voice mode; when the server has the assistant switched off the tab stays and explains how to turn it on
-- Voice commands that run without the AI, such as "play munbe vaa" or "add this to gym", with a one-tap Undo
+- Voice commands that run without the AI, such as "play munbe vaa" or "add this to gym"
 - Several accounts on one server, with invite codes
 - The library updates itself when you add music, and admins can rescan from Settings
 - Settings > Appearance: accent colour source, pure black background, and whether the colour glides between songs

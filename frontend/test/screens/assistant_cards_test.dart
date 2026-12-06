@@ -147,7 +147,7 @@ void main() {
       expect(plays.calls[2].index, 3);
     });
 
-    testWidgets('an album card says its year and how many songs', (
+    testWidgets('an album card says how many songs, and no year', (
       tester,
     ) async {
       final items = [
@@ -163,11 +163,13 @@ void main() {
         CardsBlockView(block: _results(items), onPlay: plays.call),
       );
       expect(find.text('With year'), findsOneWidget);
-      expect(find.text('1959 · 2 songs'), findsOneWidget);
+      expect(find.text('2 songs'), findsOneWidget);
       expect(find.text('3 songs'), findsOneWidget);
+      expect(find.textContaining('1959'), findsNothing);
+      expect(find.textContaining('·'), findsNothing);
     });
 
-    testWidgets('a song row says artist and album', (tester) async {
+    testWidgets('a song row says the artist only', (tester) async {
       await _show(
         tester,
         ui,
@@ -177,7 +179,9 @@ void main() {
         ),
       );
       expect(find.text('Song 1'), findsOneWidget);
-      expect(find.text('Ana · Rain'), findsOneWidget);
+      expect(find.text('Ana'), findsOneWidget);
+      expect(find.text('Rain'), findsNothing);
+      expect(find.textContaining('·'), findsNothing);
       expect(
         tester.getSemantics(find.byKey(const Key('track-card-1'))).label,
         'Play Song 1 by Ana',
@@ -274,8 +278,8 @@ void main() {
           onPlay: plays.call,
         ),
       );
-      expect(_colourOf(tester, 'Ana · Rain'), colors.textSecondary);
-      expect(_colourOf(tester, '1999 · 2 songs'), colors.textSecondary);
+      expect(_colourOf(tester, 'Ana'), colors.textSecondary);
+      expect(_colourOf(tester, '2 songs'), colors.textSecondary);
     });
 
     testWidgets('a played block shows the same way as a found one', (
@@ -340,27 +344,11 @@ void main() {
   });
 
   group('music started', () {
-    const undoLabel = 'Replaced your queue with 12 songs';
-
-    ActionNote note({
-      String id = 'a1',
-      String label = undoLabel,
-      bool ok = true,
-      bool undone = false,
-    }) => ActionNote(actionId: id, label: label, ok: ok, undone: undone);
-
-    Widget card({
-      List<ActionNote>? notes,
-      String? undoable = 'a1',
-      List<String>? undos,
-    }) => NowPlayingCard(
+    Widget card() => NowPlayingCard(
       block: _played([
         _song(1, title: 'Munbe Vaa', artist: 'Rahman', album: 'Silunu'),
         _song(2, album: 'Silunu'),
       ]),
-      notes: notes ?? [note()],
-      undoableId: undoable,
-      onUndo: (id) => undos?.add(id),
       onPlay: plays.call,
     );
 
@@ -375,52 +363,16 @@ void main() {
       );
     });
 
-    testWidgets('says what was done, and Undo takes it back', (tester) async {
-      final undos = <String>[];
-      await _show(tester, ui, card(undos: undos));
-      expect(find.text(undoLabel), findsOneWidget);
-      expect(find.byKey(const Key('assistant-undo')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('assistant-undo')));
-      expect(undos, ['a1']);
-    });
-
-    testWidgets('Undo is only on the note that can be undone', (tester) async {
-      await _show(tester, ui, card(undoable: 'a2'));
-      expect(find.text(undoLabel), findsOneWidget);
-      expect(find.byKey(const Key('assistant-undo')), findsNothing);
-    });
-
-    testWidgets('after Undo the card says Undone instead of the words', (
+    testWidgets('has no footer, no note of what was done and no Undo', (
       tester,
     ) async {
-      await _show(tester, ui, card(notes: [note(undone: true)]));
-      expect(find.text('Undone'), findsOneWidget);
-      expect(find.text(undoLabel), findsNothing);
-      expect(find.byKey(const Key('assistant-undo')), findsNothing);
-    });
-
-    testWidgets('the latest note with words is the one shown', (tester) async {
-      await _show(
-        tester,
-        ui,
-        card(
-          notes: [
-            note(id: 'a1', label: 'Playing Munbe Vaa'),
-            note(id: 'a2', label: undoLabel),
-            note(id: 'a3', label: ''),
-          ],
-          undoable: 'a2',
-        ),
-      );
-      expect(find.text(undoLabel), findsOneWidget);
-      expect(find.text('Playing Munbe Vaa'), findsNothing);
-      expect(find.byKey(const Key('assistant-undo')), findsOneWidget);
-    });
-
-    testWidgets('with no notes there is no footer', (tester) async {
-      await _show(tester, ui, card(notes: const []));
+      await _show(tester, ui, card());
       expect(find.byKey(const Key('np-footer')), findsNothing);
       expect(find.byKey(const Key('assistant-undo')), findsNothing);
+      expect(find.text('Undo'), findsNothing);
+      expect(find.text('Undone'), findsNothing);
+      expect(find.textContaining('queued'), findsNothing);
+      expect(find.textContaining('Started'), findsNothing);
     });
 
     testWidgets('a card for a song that is playing shows live progress', (
@@ -501,35 +453,14 @@ void main() {
     ) async {
       await _show(tester, ui, card());
       _expectTappable(tester, 'np-play');
-      _expectTappable(tester, 'assistant-undo');
-      expect(_colourOf(tester, undoLabel), isNot(colors.textTertiary));
       expect(_colourOf(tester, 'Rahman · Silunu'), isNot(colors.textTertiary));
     });
 
-    testWidgets('the footer fits a 360 px phone at a large text size', (
+    testWidgets('the card fits a 360 px phone at a large text size', (
       tester,
     ) async {
       await _show(tester, ui, card(), textScale: 1.5);
       expect(tester.takeException(), isNull);
-    });
-
-    testWidgets('a reply with no played cards still gets the chip with Undo', (
-      tester,
-    ) async {
-      final undos = <String>[];
-      await _show(
-        tester,
-        ui,
-        ActionNotesView(
-          notes: [note(label: 'Skipped to the next song')],
-          undoableId: 'a1',
-          onUndo: undos.add,
-        ),
-      );
-      expect(find.text('Skipped to the next song'), findsOneWidget);
-      _expectTappable(tester, 'assistant-undo');
-      await tester.tap(find.byKey(const Key('assistant-undo')));
-      expect(undos, ['a1']);
     });
   });
 
@@ -639,6 +570,17 @@ void main() {
       expect(plays.calls.every((c) => c.index == 0), isTrue);
     });
 
+    testWidgets('each candidate keeps its reason under the title', (
+      tester,
+    ) async {
+      await showChoices(tester, [
+        choice(1, 'One', 'You played this last week'),
+        choice(2, 'One', 'Next in your queue'),
+      ]);
+      expect(find.text('You played this last week'), findsOneWidget);
+      expect(find.text('Next in your queue'), findsOneWidget);
+    });
+
     testWidgets('an album candidate says Album and plays its songs', (
       tester,
     ) async {
@@ -730,15 +672,13 @@ void main() {
       );
     }
 
-    testWidgets('says what is missing and that only owned songs play', (
-      tester,
-    ) async {
+    testWidgets('says what is missing in one short line', (tester) async {
       await showMissing(tester, missing());
       expect(find.byKey(const Key('missing-card')), findsOneWidget);
       expect(find.text('Not in your library'), findsOneWidget);
-      const line =
-          "Kun Faya Kun isn't in your music. I only play what you own.";
+      const line = "Kun Faya Kun isn't in your music.";
       expect(find.text(line), findsOneWidget);
+      expect(find.textContaining('I only play what you own'), findsNothing);
       expect(_colourOf(tester, line), colors.textSecondary);
       expect(find.byIcon(Icons.search_off_rounded), findsOneWidget);
     });
@@ -906,15 +846,10 @@ void main() {
       expect(find.text('3 songs · 10 min'), findsOneWidget);
     });
 
-    testWidgets('the description sits under the name in readable grey', (
-      tester,
-    ) async {
+    testWidgets('the description is not drawn under the name', (tester) async {
       await showDraft(tester, draft(description: 'Your most played songs.'));
-      expect(find.text('Your most played songs.'), findsOneWidget);
-      expect(
-        _colourOf(tester, 'Your most played songs.'),
-        colors.textSecondary,
-      );
+      expect(find.text('Most played Rahman'), findsOneWidget);
+      expect(find.text('Your most played songs.'), findsNothing);
     });
 
     testWidgets('Play preview plays the draft', (tester) async {
@@ -942,8 +877,7 @@ void main() {
       expect(find.byKey(const Key('draft-list-d1')), findsOneWidget);
       expect(find.text('Song 1'), findsOneWidget);
       expect(find.text('Artist'), findsWidgets);
-      expect(find.text('4:05'), findsWidgets);
-      expect(_colourOf(tester, '4:05'), colors.textSecondary);
+      expect(find.text('4:05'), findsNothing, reason: 'no length per song');
       expect(find.text('Hide'), findsOneWidget);
       expect(find.text('Show all 25'), findsNothing);
       expect(
@@ -999,6 +933,15 @@ void main() {
       expect(covers, hasLength(4));
       expect({for (final c in covers) c.trackId}, {1, 2});
     });
+
+    testWidgets(
+      'a failed save with no reason says Couldn\'t save the playlist',
+      (tester) async {
+        await showDraft(tester, draft(status: DraftStatus.failed));
+        expect(find.text("Couldn't save the playlist"), findsOneWidget);
+        expect(_colourOf(tester, "Couldn't save the playlist"), colors.danger);
+      },
+    );
 
     testWidgets('a failed save says why and offers Try again', (tester) async {
       await showDraft(
