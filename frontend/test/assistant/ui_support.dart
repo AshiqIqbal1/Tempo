@@ -96,8 +96,15 @@ class AssistantUi {
     playlistRepositoryProvider.overrideWithValue(playlists),
   ];
 
-  Widget app(Widget home, {FakeHandler? handler}) =>
-      host(home, handler: handler, overrides: overrides);
+  Widget app(
+    Widget home, {
+    FakeHandler? handler,
+    List<Override> extraOverrides = const [],
+  }) => host(
+    home,
+    handler: handler,
+    overrides: [...overrides, ...extraOverrides],
+  );
 
   void dispose() => network.close();
 }

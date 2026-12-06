@@ -8,20 +8,25 @@ import 'package:tempo/src/views/assistant/chat_header.dart';
 import 'package:tempo/src/views/assistant/chat_messages.dart';
 import 'package:tempo/src/widgets/cover.dart';
 
-/// The four things to try. They name nobody's music, so they read right in any
+/// The things to try. They name nobody's music, so they read right in any
 /// library.
 const _examples = [
   (_Example('Something calm for a long drive', Icons.directions_car_rounded)),
   (_Example('Queue the rest of this album', Icons.queue_music_outlined)),
   (_Example('Make a playlist from my most played', Icons.playlist_add_rounded)),
   (_Example("What's playing?", Icons.graphic_eq_rounded)),
+  (_Example('Call someone in my contacts', Icons.call_rounded, call: true)),
 ];
 
 class _Example {
-  const _Example(this.text, this.icon);
+  const _Example(this.text, this.icon, {this.call = false});
 
   final String text;
   final IconData icon;
+
+  /// The row starts a call sentence in the box instead of asking at once, so
+  /// a name is never part of the suggestion.
+  final bool call;
 }
 
 // Sizes the board draws that no token has.
@@ -44,6 +49,7 @@ class EmptyChat extends ConsumerWidget {
     required this.micNotice,
     required this.liveWords,
     required this.onAsk,
+    required this.onCompose,
   });
 
   /// The server's word for who answers (`gemini`), if it has said.
@@ -60,6 +66,9 @@ class EmptyChat extends ConsumerWidget {
   final String? liveWords;
 
   final void Function(String text) onAsk;
+
+  /// Puts the start of a call sentence in the box and sends nothing.
+  final VoidCallback onCompose;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -80,6 +89,7 @@ class EmptyChat extends ConsumerWidget {
                   : _Resting(
                       provider: provider,
                       onAsk: onAsk,
+                      onCompose: onCompose,
                       askAbout: song != null && !blocked && !micNotice
                           ? _AskAbout(
                               title: song.title,
@@ -128,6 +138,7 @@ class _Resting extends StatelessWidget {
   const _Resting({
     required this.provider,
     required this.onAsk,
+    required this.onCompose,
     required this.askAbout,
     required this.showExamples,
     required this.showPrivacy,
@@ -135,6 +146,7 @@ class _Resting extends StatelessWidget {
 
   final String? provider;
   final void Function(String text) onAsk;
+  final VoidCallback onCompose;
   final _AskAbout? askAbout;
   final bool showExamples;
   final bool showPrivacy;
@@ -152,7 +164,7 @@ class _Resting extends StatelessWidget {
           const _Title(),
           if (askAbout case final ask?)
             _AskAboutCard(ask: ask, onTap: () => onAsk(ask.question)),
-          if (showExamples) _Examples(onAsk: onAsk),
+          if (showExamples) _Examples(onAsk: onAsk, onCompose: onCompose),
           if (showPrivacy) _PrivacyLine(provider: provider),
         ],
       ),
@@ -265,9 +277,10 @@ class _AskAboutCard extends StatelessWidget {
 
 /// "Try asking" and four rows, each with an icon in the accent and an arrow.
 class _Examples extends StatelessWidget {
-  const _Examples({required this.onAsk});
+  const _Examples({required this.onAsk, required this.onCompose});
 
   final void Function(String text) onAsk;
+  final VoidCallback onCompose;
 
   @override
   Widget build(BuildContext context) {
@@ -286,7 +299,8 @@ class _Examples extends StatelessWidget {
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               key: Key('assistant-example-$i'),
-              onTap: () => onAsk(_examples[i].text),
+              onTap: () =>
+                  _examples[i].call ? onCompose() : onAsk(_examples[i].text),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 48),
                 child: Padding(

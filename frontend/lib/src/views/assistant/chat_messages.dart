@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:tempo/src/assistant/chat_state.dart';
 import 'package:tempo/src/assistant/events.dart';
+import 'package:tempo/src/calls/call_prompt.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/assistant/assistant_orb.dart';
+import 'package:tempo/src/views/assistant/chat_call_cards.dart';
 import 'package:tempo/src/views/assistant/chat_cards.dart';
 import 'package:tempo/src/views/assistant/chat_choice_cards.dart';
 
@@ -290,6 +292,8 @@ class ChatMessageView extends StatelessWidget {
     required this.onSongsLike,
     required this.onUseSearch,
     required this.onCommand,
+    this.callPrompt,
+    this.callActions,
   });
 
   final ChatMessage message;
@@ -312,6 +316,11 @@ class ChatMessageView extends StatelessWidget {
 
   /// Runs a local command by its words ("Pause").
   final void Function(String text) onCommand;
+
+  /// The question about a call that waits under this message, if one does,
+  /// and what its cards do.
+  final CallPrompt? callPrompt;
+  final CallActions? callActions;
 
   @override
   Widget build(BuildContext context) {
@@ -363,11 +372,17 @@ class ChatMessageView extends StatelessWidget {
         ? null
         : message.error;
     final hasWords = message.text.isNotEmpty;
+    final callNotes = [
+      for (final a in message.actions)
+        if (a.ok && a.actionId.startsWith('call-')) a,
+    ];
     final hasParts =
         message.cards.isNotEmpty ||
         message.choices != null ||
         message.missing != null ||
-        message.drafts.isNotEmpty;
+        message.drafts.isNotEmpty ||
+        callNotes.isNotEmpty ||
+        (callPrompt != null && callActions != null);
     // The steps show until the reply finishes (the controller clears them
     // then). With no steps yet it reads "Thinking", unless the words have
     // started.
@@ -435,6 +450,9 @@ class ChatMessageView extends StatelessWidget {
               onDiscard: () => onDiscard(draft.draftId),
               onPlay: () => onPlay(draft.tracks, 0),
             ),
+          for (final note in callNotes) CallOpenedNote(label: note.label),
+          if (callPrompt case final prompt? when callActions != null)
+            CallPromptView(prompt: prompt, actions: callActions!),
           if (error != null)
             Padding(
               padding: EdgeInsets.only(top: showMark || showSteps ? sp.xs : 0),
