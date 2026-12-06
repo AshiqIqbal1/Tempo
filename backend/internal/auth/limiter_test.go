@@ -244,3 +244,22 @@ func TestLimiterFullOfLiveKeysStillAdmitsANewClient(t *testing.T) {
 		t.Error("a key that used up its attempts was let through after a new key was admitted")
 	}
 }
+
+func TestLimiterFloodOfNewKeysDoesNotLiftALockout(t *testing.T) {
+	clock := newFakeClock()
+	l := NewLimiter(3, time.Minute, clock.Now)
+	l.maxKeys = 100
+	for range 3 {
+		l.Allow("victim")
+	}
+	clock.Advance(time.Second)
+	for i := range 500 {
+		l.Allow(fmt.Sprintf("flood-%d", i))
+	}
+	if wait := l.Allow("victim"); wait == 0 {
+		t.Fatal("a flood of new keys lifted the victim's lockout")
+	}
+	if n := l.size(); n > 100 {
+		t.Errorf("limiter tracks %d keys, want at most 100", n)
+	}
+}

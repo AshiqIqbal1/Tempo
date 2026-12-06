@@ -234,6 +234,13 @@ void main() {
       expect(best(match('sari', [person('Ibu Sari')])), 'Ibu Sari');
     });
 
+    test('a plain family word still finds a longer saved name', () {
+      expect(best(match('mother', [person('Mom Cell')])), 'Mom Cell');
+      expect(best(match('daddy', [person('Dad Work')])), 'Dad Work');
+      expect(best(match('mum', [person('Mum Mobile')])), 'Mum Mobile');
+      expect(best(match('nana', [person('Grandma Rose')])), 'Grandma Rose');
+    });
+
     test('two mothers are offered as choices', () {
       final book = [person('Mum'), person('Mom'), person('Dad')];
       final m = match('ibu', book);

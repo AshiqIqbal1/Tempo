@@ -161,11 +161,16 @@ void main() {
       }
     });
 
-    test('Call phone is declared once', () {
+    test('Call phone is declared once and never asked at launch', () {
       expect(
         permissions().where((p) => p == 'android.permission.CALL_PHONE'),
         hasLength(1),
       );
+      final main = File(
+        'android/app/src/main/kotlin/io/github/ashiqiqbal1/tempo/MainActivity.kt',
+      ).readAsStringSync();
+      expect(main, isNot(contains('requestPermissions')));
+      expect(main, isNot(contains('CALL_PHONE')));
     });
 
     test('the full permission list is exactly the expected one', () {
@@ -285,6 +290,112 @@ void main() {
       // sent out, never received, so no intent filter claims it.
       for (final d in activity().findAllElements('data')) {
         expect(attr(d, 'scheme'), isNot('otpauth'));
+      }
+    });
+  });
+
+  group('the screen of a secret', () {
+    test('the secure screen channel is registered by the activity', () {
+      final main = File(
+        'android/app/src/main/kotlin/io/github/ashiqiqbal1/tempo/MainActivity.kt',
+      ).readAsStringSync();
+      expect(main, contains('SecureScreenChannel'));
+      final channel = File(
+        'android/app/src/main/kotlin/io/github/ashiqiqbal1/tempo/SecureScreenChannel.kt',
+      ).readAsStringSync();
+      expect(channel, contains('FLAG_SECURE'));
+      expect(channel, contains('"tempo/secure_screen"'));
+      expect(
+        File('lib/src/auth/mfa_ports.dart').readAsStringSync(),
+        contains("MethodChannel('tempo/secure_screen')"),
+        reason: 'the Dart and native channel names must agree',
+      );
+    });
+
+    test('the native side keeps nothing and logs nothing', () {
+      final channel = File(
+        'android/app/src/main/kotlin/io/github/ashiqiqbal1/tempo/SecureScreenChannel.kt',
+      ).readAsStringSync();
+      expect(channel, isNot(contains('Log.')));
+      expect(channel, isNot(contains('println')));
+    });
+  });
+
+  group('two-step verification source', () {
+    final files = [
+      'lib/src/auth/mfa_repository.dart',
+      'lib/src/auth/mfa_ports.dart',
+      'lib/src/views/two_step.dart',
+    ];
+
+    test('the files exist', () {
+      for (final f in files) {
+        expect(File(f).existsSync(), isTrue, reason: f);
+      }
+    });
+
+    test('never log, never persist, never ask before launching', () {
+      final banned = <String, RegExp>{
+        'print': RegExp(r'\bprint\s*\('),
+        'debugPrint': RegExp(r'\bdebugPrint\s*\('),
+        'developer.log': RegExp(r'developer\s*\.\s*log\b'),
+        'dart:developer': RegExp(r'dart:developer'),
+        'shared_preferences': RegExp(r'shared_preferences'),
+        'secure storage': RegExp(r'flutter_secure_storage'),
+        'dart:io': RegExp(r'''import\s+['"]dart:io'''),
+        'canLaunchUrl': RegExp(r'canLaunchUrl|canLaunchUrlString'),
+        'the session store': RegExp(r'session_store|sessionStoreProvider'),
+      };
+      for (final f in files) {
+        final text = File(f).readAsStringSync();
+        banned.forEach((what, re) {
+          expect(re.hasMatch(text), isFalse, reason: '$f must not use $what');
+        });
+      }
+    });
+
+    test('no QR code package in v1', () {
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      expect(pubspec, isNot(contains('qr_flutter')));
+      expect(pubspec, contains('url_launcher:'));
+    });
+  });
+
+  group('the calls source folder', () {
+    final sources = Directory('lib/src/calls')
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.dart'))
+        .toList();
+
+    test('exists and has Dart files', () {
+      expect(sources, isNotEmpty);
+    });
+
+    test('has no logging and no path to the server or to storage', () {
+      final banned = <String, RegExp>{
+        'print': RegExp(r'\bprint\s*\('),
+        'debugPrint': RegExp(r'\bdebugPrint\s*\('),
+        'developer.log': RegExp(r'developer\s*\.\s*log\b'),
+        'dart:developer': RegExp(r'''dart:developer'''),
+        'the API client': RegExp(r'''import\s+['"][^'"]*/api/'''),
+        'the assistant backend': RegExp(
+          r'''import\s+['"][^'"]*assistant/(backend|providers|storage)''',
+        ),
+        'shared_preferences': RegExp(r'shared_preferences'),
+        'secure storage': RegExp(r'flutter_secure_storage'),
+        'http': RegExp(r'''import\s+['"]package:(http|dio)/'''),
+        'dart:io': RegExp(r'''import\s+['"]dart:io'''),
+      };
+      for (final f in sources) {
+        final text = f.readAsStringSync();
+        banned.forEach((what, re) {
+          expect(
+            re.hasMatch(text),
+            isFalse,
+            reason: '${f.path} must not use $what',
+          );
+        });
       }
     });
   });

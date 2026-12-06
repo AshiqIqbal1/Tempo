@@ -259,3 +259,14 @@ func (db *DB) AlbumTracks(trackID int64, limit int) ([]models.LibraryTrack, erro
 	}
 	return collect(rows, scanLibraryTrack)
 }
+
+// AlbumSize returns how many tracks the album of track trackID holds and the
+// latest year among them, counting the same tracks AlbumTracks lists.
+func (db *DB) AlbumSize(trackID int64) (count, year int, err error) {
+	err = db.read.QueryRow(`
+		SELECT COUNT(*), COALESCE(MAX(t.year), 0)
+		FROM tracks t
+		JOIN tracks x ON x.id = ? AND x.album = t.album AND x.artist = t.artist
+		WHERE t.missing_since IS NULL`, trackID).Scan(&count, &year)
+	return
+}

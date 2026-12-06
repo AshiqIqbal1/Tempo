@@ -26,8 +26,9 @@ type Limiter struct {
 
 // NewLimiter returns a Limiter that allows limit attempts per key in window.
 // It remembers at most 10,000 keys. When that many are inside their window, a
-// new key takes the place of the one whose last attempt is the oldest, so a
-// flood of new keys can never refuse a client that has made no attempt.
+// new key takes the place of the one under its limit whose last attempt is the
+// oldest, so a flood of new keys can neither refuse a client that has made no
+// attempt nor lift a lockout.
 func NewLimiter(limit int, window time.Duration, now func() time.Time) *Limiter {
 	return &Limiter{limit: limit, window: window, now: now, maxKeys: 10000, attempts: map[string][]time.Time{}}
 }
@@ -74,28 +75,38 @@ func dropOlderThan(ts []time.Time, cutoff time.Time) []time.Time {
 }
 
 // makeRoom drops keys whose attempts have all left the window and, when that
-// leaves no room for a new key, the key whose last attempt is the oldest.
+// leaves no room for a new key, the key whose last attempt is the oldest among
+// those under their limit, so a flood of new keys cannot lift a lockout. Only
+// when every key is locked out does the oldest locked key go.
 func (l *Limiter) makeRoom(now time.Time) {
 	if len(l.attempts) < l.maxKeys {
 		return
 	}
 	cutoff := now.Add(-l.window)
-	var (
-		oldest   string
-		oldestAt time.Time
-		found    bool
-	)
+	var open, locked string
+	var openAt, lockedAt time.Time
 	for k, ts := range l.attempts {
-		if len(dropOlderThan(ts, cutoff)) == 0 {
+		live := dropOlderThan(ts, cutoff)
+		if len(live) == 0 {
 			delete(l.attempts, k)
 			continue
 		}
-		if last := ts[len(ts)-1]; !found || last.Before(oldestAt) {
-			oldest, oldestAt, found = k, last, true
+		last := live[len(live)-1]
+		if len(live) < l.limit {
+			if open == "" || last.Before(openAt) {
+				open, openAt = k, last
+			}
+		} else if locked == "" || last.Before(lockedAt) {
+			locked, lockedAt = k, last
 		}
 	}
-	if len(l.attempts) >= l.maxKeys {
-		delete(l.attempts, oldest)
+	if len(l.attempts) < l.maxKeys {
+		return
+	}
+	if open != "" {
+		delete(l.attempts, open)
+	} else {
+		delete(l.attempts, locked)
 	}
 }
 
