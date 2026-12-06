@@ -4,6 +4,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tempo/src/assistant/consent.dart';
+import 'package:tempo/src/assistant/dictation.dart';
 import 'package:tempo/src/assistant/handoff.dart';
 import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/data/providers.dart';
@@ -11,8 +12,8 @@ import 'package:tempo/src/data/recent_searches.dart';
 import 'package:tempo/src/models/track.dart';
 import 'package:tempo/src/services/service.dart';
 import 'package:tempo/src/theme/theme.dart';
-import 'package:tempo/src/views/assistant/voice_page.dart';
 import 'package:tempo/src/widgets/ask_card.dart';
+import 'package:tempo/src/widgets/hold_to_talk.dart';
 import 'package:tempo/src/widgets/recent_searches.dart';
 import 'package:tempo/src/widgets/section_header.dart';
 import 'package:tempo/src/widgets/state_view.dart';
@@ -48,10 +49,54 @@ class SearchView extends ConsumerStatefulWidget {
   ConsumerState<SearchView> createState() => _SearchViewState();
 }
 
-class _SearchViewState extends ConsumerState<SearchView> {
+/// Where the microphone is, from a finger coming down to the words landing in
+/// the box.
+enum _Mic {
+  idle,
+
+  /// Held long enough to be a hold; the permission and the recognizer are
+  /// being checked.
+  starting,
+  listening,
+
+  /// Let go; the recognizer has a moment to deliver its last words.
+  finishing,
+}
+
+/// What the line under the box says.
+class _Note {
+  const _Note(this.text, this.icon, {this.settings = false});
+
+  final String text;
+  final IconData icon;
+
+  /// Offers Open settings.
+  final bool settings;
+}
+
+class _SearchViewState extends ConsumerState<SearchView>
+    with WidgetsBindingObserver {
+  /// A press shorter than this is a tap, which only gives the hint.
+  static const _holdAfter = Duration(milliseconds: 250);
+  static const _noteFor = Duration(seconds: 3);
+
   final _controller = TextEditingController();
   final _focus = FocusNode();
   Timer? _debounce;
+
+  _Mic _mic = _Mic.idle;
+  Timer? _armTimer;
+  Timer? _noteTimer;
+  _Note? _note;
+
+  /// A finger is on the microphone.
+  bool _pressed = false;
+
+  /// A screen reader started this listen, so only it stops it.
+  bool _latched = false;
+
+  /// What the box said before the microphone changed it.
+  String _before = '';
 
   /// The query sent to the server, set once typing pauses. Results are
   /// shown only while it equals the text in the field.
@@ -60,6 +105,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final start = widget.initialQuery?.trim() ?? '';
     if (start.isNotEmpty) {
       _controller.text = start;
@@ -69,10 +115,21 @@ class _SearchViewState extends ConsumerState<SearchView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     _focus.dispose();
     _debounce?.cancel();
+    _armTimer?.cancel();
+    _noteTimer?.cancel();
     super.dispose();
+  }
+
+  /// The app leaving the front loses the finger and the microphone.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) return;
+    _pressed = false;
+    _discard();
   }
 
   void _onQueryChanged(String text) {
@@ -118,16 +175,217 @@ class _SearchViewState extends ConsumerState<SearchView> {
     ref.read(audioHandlerProvider).loadQueue(results, index);
   }
 
-  /// The microphone runs a voice command. Until the person has agreed to what
-  /// the assistant sends, it opens the Assistant tab, which asks first.
-  void _voice() {
-    _focus.unfocus();
-    final consent = ref.read(assistantConsentProvider).phase;
-    if (consent == ConsentPhase.accepted) {
-      Navigator.of(context, rootNavigator: true).push(voicePageRoute(context));
+  Dictation get _dictation => ref.read(dictationControllerProvider.notifier);
+
+  // ---- hold to talk ----
+
+  void _micDown() {
+    if (!mounted || _latched) return;
+    _pressed = true;
+    _noteTimer?.cancel();
+    setState(() => _note = null);
+    // A second hold right after the first: the first words are taken as they
+    // stand, and the recognizer is free again.
+    if (_mic == _Mic.finishing) _settleNow();
+    _armTimer?.cancel();
+    _armTimer = Timer(_holdAfter, () {
+      _armTimer = null;
+      if (mounted && _pressed) _begin();
+    });
+  }
+
+  void _micUp() {
+    if (!mounted || _latched) return;
+    _pressed = false;
+    final tap = _armTimer?.isActive ?? false;
+    _armTimer?.cancel();
+    _armTimer = null;
+    if (tap) {
+      _say(const _Note('Hold to talk', Icons.mic_none_rounded));
     } else {
-      widget.onAsk?.call();
+      _release();
     }
+  }
+
+  /// The system took the touch: stop and throw away what was heard.
+  void _micCancel() {
+    if (!mounted || _latched) return;
+    _pressed = false;
+    _discard();
+  }
+
+  /// A screen reader's way to start and stop, with no finger to hold.
+  void _toggle() {
+    switch (_mic) {
+      case _Mic.idle:
+        _armTimer?.cancel();
+        _armTimer = null;
+        _begin(latch: true);
+      case _Mic.starting:
+        _discard();
+      case _Mic.listening:
+        _latched = false;
+        _release();
+      case _Mic.finishing:
+        break;
+    }
+  }
+
+  void _tapHint() {
+    if (_mic == _Mic.idle) {
+      _say(const _Note('Hold to talk', Icons.mic_none_rounded));
+    }
+  }
+
+  /// Starts listening. Until the person has agreed to what the assistant
+  /// sends, it opens the Assistant tab, which asks first.
+  void _begin({bool latch = false}) {
+    if (_mic != _Mic.idle) return;
+    final consent = ref.read(assistantConsentProvider).phase;
+    if (consent != ConsentPhase.accepted) {
+      widget.onAsk?.call();
+      return;
+    }
+    _dictation.clear();
+    _latched = latch;
+    _before = _controller.text;
+    _focus.unfocus();
+    setState(() {
+      _mic = _Mic.starting;
+      _note = null;
+    });
+    unawaited(_dictation.begin());
+  }
+
+  /// The finger lifted: stop listening and take the words the recognizer ends
+  /// with.
+  void _release() {
+    switch (_mic) {
+      case _Mic.idle || _Mic.finishing:
+        return;
+      case _Mic.starting:
+        // Let go before the microphone was on: nothing was heard.
+        _discard();
+        _say(const _Note('Hold to talk', Icons.mic_none_rounded));
+      case _Mic.listening:
+        setState(() => _mic = _Mic.finishing);
+        unawaited(_dictation.finish());
+    }
+  }
+
+  /// Takes what is heard so far as the words, and frees the recognizer.
+  void _settleNow() {
+    final words = ref.read(dictationControllerProvider).text.trim();
+    _mic = _Mic.idle;
+    _latched = false;
+    _dictation.clear();
+    if (words.isEmpty) {
+      _restore();
+    } else {
+      _searchFor(words);
+    }
+  }
+
+  /// Stops listening and puts the box back as it was.
+  void _discard() {
+    _armTimer?.cancel();
+    _armTimer = null;
+    if (_mic == _Mic.idle) return;
+    _mic = _Mic.idle;
+    _latched = false;
+    _dictation.clear();
+    _restore();
+    if (mounted) setState(() {});
+  }
+
+  void _restore() {
+    if (_controller.text == _before) return;
+    _controller.value = TextEditingValue(
+      text: _before,
+      selection: TextSelection.collapsed(offset: _before.length),
+    );
+    _onQueryChanged(_before);
+  }
+
+  /// The recognizer's words, as they come in while the finger is down.
+  void _onDictation(DictationState? prev, DictationState next) {
+    if (_mic == _Mic.idle) return;
+    if (next.listening) {
+      if (_mic == _Mic.starting) {
+        if (!_pressed && !_latched) {
+          // The touch went while the microphone was starting up, such as to
+          // the phone's permission prompt.
+          _discard();
+          return;
+        }
+        setState(() => _mic = _Mic.listening);
+      }
+      final words = next.text;
+      if (words.isNotEmpty && words != _controller.text) {
+        _controller.value = TextEditingValue(
+          text: words,
+          selection: TextSelection.collapsed(offset: words.length),
+        );
+        setState(() {});
+      }
+      return;
+    }
+    if (prev?.listening ?? false) {
+      _ended(next);
+    } else if (_mic == _Mic.starting && next.notice != null) {
+      _failed(next);
+    }
+  }
+
+  /// Listening is over. The words are searched for at once; with none, or
+  /// with a failure, the box is as it was and the line says why.
+  void _ended(DictationState result) {
+    final words = result.text.trim();
+    _mic = _Mic.idle;
+    _latched = false;
+    scheduleMicrotask(() {
+      if (mounted) _dictation.clear();
+    });
+    if (result.notice != null && !result.heardNothing) {
+      _failed(result);
+    } else if (result.heardNothing || words.isEmpty) {
+      _restore();
+      _say(
+        const _Note(
+          "I didn't hear anything. Hold to talk and try again.",
+          Icons.mic_off_rounded,
+        ),
+      );
+    } else {
+      _searchFor(words);
+    }
+  }
+
+  /// The microphone could not listen, or stopped: the box is as it was.
+  void _failed(DictationState result) {
+    _mic = _Mic.idle;
+    _latched = false;
+    _restore();
+    final off = result.notice == 'Microphone is off';
+    _say(
+      _Note(
+        off ? 'Microphone is off.' : result.notice!,
+        Icons.mic_off_rounded,
+        settings: off && result.canOpenSettings,
+      ),
+      keep: off && result.canOpenSettings,
+    );
+  }
+
+  /// Shows [note] under the box. One with a way to settings stays until the
+  /// next press; the others go by themselves.
+  void _say(_Note note, {bool keep = false}) {
+    _noteTimer?.cancel();
+    setState(() => _note = note);
+    if (keep) return;
+    _noteTimer = Timer(_noteFor, () {
+      if (mounted) setState(() => _note = null);
+    });
   }
 
   /// Hands the words that found nothing to the assistant and opens it.
@@ -142,6 +400,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     const z = TempoTokens.size;
     const sp = TempoTokens.space;
     final c = context.colors;
+    ref.listen<DictationState>(dictationControllerProvider, _onDictation);
 
     return Scaffold(
       resizeToAvoidBottomInset: false,
@@ -167,6 +426,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                 padding: EdgeInsets.symmetric(horizontal: z.gutter),
                 child: _field(context),
               ),
+              _noteLine(context),
               SizedBox(height: sp.sm),
               Expanded(child: _body(context)),
             ],
@@ -218,13 +478,14 @@ class _SearchViewState extends ConsumerState<SearchView> {
                         },
                       ),
                     if (voice)
-                      IconButton(
-                        tooltip: 'Voice command',
-                        icon: Icon(
-                          Icons.mic_rounded,
-                          color: c.onInverseSurface,
-                        ),
-                        onPressed: _voice,
+                      HoldToTalkButton(
+                        listening:
+                            _mic == _Mic.starting || _mic == _Mic.listening,
+                        onDown: _micDown,
+                        onUp: _micUp,
+                        onCancel: _micCancel,
+                        onTap: _tapHint,
+                        onToggle: _toggle,
                       ),
                   ],
                 )
@@ -244,8 +505,33 @@ class _SearchViewState extends ConsumerState<SearchView> {
     );
   }
 
+  /// "Listening..." while the microphone is on, or the last thing it had to
+  /// say. It opens and closes smoothly so the page does not jump.
+  Widget _noteLine(BuildContext context) {
+    final note = _mic == _Mic.listening
+        ? const _Note('Listening...', Icons.mic_rounded)
+        : _mic == _Mic.idle
+        ? _note
+        : null;
+    return AnimatedSize(
+      duration: context.motion(const Duration(milliseconds: 150)),
+      alignment: Alignment.topCenter,
+      child: note == null
+          ? const SizedBox(width: double.infinity)
+          : HoldNote(
+              text: note.text,
+              icon: note.icon,
+              onSettings: note.settings
+                  ? () => unawaited(_dictation.openSettings())
+                  : null,
+            ),
+    );
+  }
+
   Widget _body(BuildContext context) {
-    final text = _controller.text.trim();
+    // While the microphone is writing in the box, the page keeps showing what
+    // it showed: the words are only searched for once they are final.
+    final text = _mic == _Mic.idle ? _controller.text.trim() : _query;
     if (text.isEmpty) return _beforeTyping(context);
 
     final search = searchResultsProvider((
