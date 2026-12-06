@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tempo/src/assistant/call_mic.dart';
 import 'package:tempo/src/assistant/chat_controller.dart';
 import 'package:tempo/src/assistant/chat_state.dart';
 import 'package:tempo/src/assistant/device_voice.dart';
@@ -16,7 +17,19 @@ import 'package:tempo/src/calls/call_prompt.dart';
 import 'package:tempo/src/calls/call_voice.dart';
 import 'package:tempo/src/models/track.dart';
 
-final speechInputProvider = Provider<SpeechInput>((ref) => SpeechToTextInput());
+/// The one speech recognizer layer: voice mode, the Search microphone and the
+/// Ask chat microphone all listen through it. On Android it listens through the
+/// video call microphone while the Settings switch is on (call_mic.dart), read
+/// at every listen. The log line it prints says which mode a listen used and
+/// carries no words.
+final speechInputProvider = Provider<SpeechInput>(
+  (ref) => SpeechToTextInput(
+    null,
+    appCallMicMode(
+      enabled: () => ref.read(assistantSettingsProvider).videoCallMic,
+    ),
+  ),
+);
 
 final speechClientProvider = Provider<SpeechClient>(
   (ref) => DeviceSpeechClient(),

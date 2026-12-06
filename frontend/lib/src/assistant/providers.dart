@@ -119,6 +119,10 @@ class AssistantSettingsNotifier extends Notifier<AssistantSettings> {
   Future<void> setPlaceCallsDirectly(bool on) =>
       _set(state.copyWith(placeCallsDirectly: on));
 
+  /// Listens through the phone's video call microphone (see call_mic.dart).
+  Future<void> setVideoCallMic(bool on) =>
+      _set(state.copyWith(videoCallMic: on));
+
   /// Chooses a phone voice, or the phone's default with a null [name].
   Future<void> setVoice(String? name, String? locale) => _set(
     name == null
