@@ -255,7 +255,7 @@ The cache is controlled by `TEMPO_TRANSCODE_CACHE_DIR`, `TEMPO_TRANSCODE_CACHE_M
 
 ## Voice commands
 
-`POST /api/v1/voice/resolve` takes `{"text":"play munbe vaa"}`, what a phone's speech recognizer heard, and `"voice":true` when it was heard in voice mode (the only place a title with no play word is played), and answers with the action to carry out, what it chose, a confidence from 0 to 100 and the runner-up's score, or `{"match":false,...}` when it is not a command it owns or nothing in the library is close. It changes nothing and needs no assistant. The actions, the scores and the log line are described in [Voice commands](voice.md).
+`POST /api/v1/voice/resolve` takes `{"text":"play munbe vaa"}`, what a phone's speech recognizer heard, and `"voice":true` when it was heard in voice mode (the only place a title with no play word is played), and answers with the action to carry out, what it chose, a confidence from 0 to 100 and the runner-up's score, or `{"match":false,...}` when it is not a command it owns or nothing in the library is close. When two or three songs are as near as each other, the action is `choose_song` and `tracks` holds the songs to ask about, which the app plays only once one is picked. It changes nothing and needs no assistant. The actions, the scores and the log line are described in [Voice commands](voice.md).
 
 ## Library scans
 

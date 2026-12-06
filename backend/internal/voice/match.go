@@ -18,6 +18,8 @@ import (
 //	        else scores 100.
 //	99      the same song with a note after it, "Get Lucky (Radio Edit)".
 //	95      the same sound spelled differently ("moonbay vaa" for "Munbe Vaa").
+//	88      the same sound but for letters that spellings swap: d and t, b and p,
+//	        g and k, "tr" and t ("nedu" for "Nethu").
 //	up to 99  within a few typos: 100 less the share of letters that differ.
 //	62 to 98  part of a longer name. The more of the name was said, the higher.
 //	below MinScore  not a match.
@@ -31,8 +33,10 @@ type text struct {
 	words  []string // plain with each abbreviation spelled out (see spokenForms)
 	squash string   // the words joined with nothing between them
 	wkeys  []string // wordKey of each word
+	lkeys  []string // looseKey of each wordKey
 	key    string   // phoneticKey of the words: the wkeys joined
 	soft   string   // the same, with softWordKey of each word
+	loose  string   // the same, with looseKey of each word
 	// asWritten is the same text with its abbreviations left as they are, or nil
 	// when it has none. A comparison also tries it, so that spelling a word out
 	// can add a match and never take one away ("mrbrightside", or "r brightside"
@@ -120,13 +124,14 @@ func newText(s string) *text {
 // textOf prepares the words of a text, given as they were written and as they
 // are read.
 func textOf(plain, words []string) *text {
-	t := &text{plain: plain, words: words, squash: strings.Join(words, ""), wkeys: make([]string, len(words))}
+	t := &text{plain: plain, words: words, squash: strings.Join(words, ""), wkeys: make([]string, len(words)), lkeys: make([]string, len(words))}
 	soft := make([]string, len(words))
 	for i, w := range words {
 		t.wkeys[i] = wordKey(w)
+		t.lkeys[i] = looseKey(t.wkeys[i])
 		soft[i] = softWordKey(w)
 	}
-	t.key, t.soft = strings.Join(t.wkeys, ""), strings.Join(soft, "")
+	t.key, t.soft, t.loose = strings.Join(t.wkeys, ""), strings.Join(soft, ""), strings.Join(t.lkeys, "")
 	return t
 }
 
@@ -216,6 +221,7 @@ func similarity(q *text, f *forms) int {
 // Scores of the kinds of near match; see the table at the top of this file.
 const (
 	scorePhonetic      = 95 // the same sound
+	scoreLoose         = 88 // the same sound but for letters that spellings swap (d and t, b and p, g and k)
 	scoreStartsWith    = 80 // the name starts with what was said, plus the share said
 	scoreInside        = 72 // what was said is inside the name, plus the share said
 	scoreAnyOrder      = 62 // the same words in another order, plus the share said
@@ -253,6 +259,9 @@ func readScore(q, n *text) int {
 	}
 	if q.soft == n.soft && len(q.soft) >= 3 {
 		best = max(best, scorePhonetic) // the same sound but for an h that is not said
+	}
+	if q.loose == n.loose && len(q.loose) >= minLooseKey {
+		best = max(best, scoreLoose)
 	}
 	best = max(best, wordsScore(q, n))
 	return min(best, 99)
@@ -347,7 +356,7 @@ func wordsScore(q, n *text) int {
 			if used[j] {
 				continue
 			}
-			if s := wordSimilarity(qw, q.wkeys[i], nw, n.wkeys[j]); s > bestSim {
+			if s := wordSimilarity(qw, q.wkeys[i], q.lkeys[i], nw, n.wkeys[j], n.lkeys[j]); s > bestSim {
 				bestSim, bestAt = s, j
 			}
 		}
@@ -384,8 +393,13 @@ func equalWords(a, b []string) bool {
 	return true
 }
 
-// wordSimilarity scores two single words, 0 to 100, given their phonetic keys.
-func wordSimilarity(a, ka, b, kb string) int {
+// minLooseKey is the shortest loose key that counts as the same sound: a short
+// word has too many neighbours once its stops are folded together.
+const minLooseKey = 4
+
+// wordSimilarity scores two single words, 0 to 100, given their phonetic keys
+// and their loose keys.
+func wordSimilarity(a, ka, la, b, kb, lb string) int {
 	if a == b {
 		return 100
 	}
@@ -394,6 +408,9 @@ func wordSimilarity(a, ka, b, kb string) int {
 		best = max(best, scorePhonetic)
 	} else if s := editScore(ka, kb); s > 0 {
 		best = max(best, s*scorePhonetic/100)
+	}
+	if la == lb && len(la) >= minLooseKey {
+		best = max(best, scoreLoose)
 	}
 	return best
 }

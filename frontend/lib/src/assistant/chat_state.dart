@@ -328,6 +328,10 @@ enum TurnEnd {
   /// the app did it.
   command,
 
+  /// Two or three songs are as near as each other and the person is asked
+  /// which. [TurnResult.reply] is the question, to show and say.
+  songAsk,
+
   /// A call is being arranged on the phone and a question waits for the
   /// person (`ChatState.callPrompt`). [TurnResult.reply] is the question, to
   /// show and say. Nothing was sent to the server.

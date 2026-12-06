@@ -485,7 +485,9 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     if (text.isEmpty) {
       unawaited(_unduck());
       _nothingUnderstood();
-    } else if (isUnsure(confidence) && !_isCallText(text)) {
+    } else if (isUnsure(confidence) &&
+        !_isCallText(text) &&
+        !_chat.asksWhichSong) {
       unawaited(_unduck());
       _askConfirm(text);
     } else {
@@ -695,6 +697,15 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     }
     if (result.end == TurnEnd.local && local != null) {
       _set(state.copyWith(reply: _localLine(local)));
+    }
+    if (result.end == TurnEnd.songAsk) {
+      // "Did you mean A or B?" is shown and said, and the orb listens for the
+      // answer: the title, or the first or the second.
+      _set(state.copyWith(reply: result.reply));
+      if (speak) {
+        await _say(result.reply);
+        if (turn != _turnId) return;
+      }
     }
 
     if (result.end == TurnEnd.failed) {

@@ -1614,4 +1614,90 @@ void main() {
       expect(rig.state.upFirst?.id, 1);
     });
   });
+
+  group('asking which song', () {
+    test(
+      'a close call is asked aloud and the orb listens for the answer',
+      () async {
+        rig.backend.resolver = (_) => chooseResolution();
+        await rig.open();
+        rig.input.say('play netru');
+        await rig.settle();
+
+        expect(rig.client.spoken, [
+          'Did you mean Netru Aval Irundhaal or Netru Illatha Maatram?',
+        ]);
+        expect(
+          rig.state.reply,
+          'Did you mean Netru Aval Irundhaal or Netru Illatha Maatram?',
+        );
+        expect(rig.player.queue, isEmpty);
+        expect(rig.phase, OrbPhase.listening);
+        expect(rig.input.listening, isTrue);
+        expect(rig.backend.requests, isEmpty);
+      },
+    );
+
+    test('with spoken replies off it is shown and not said', () async {
+      final r = _Rig(settings: const AssistantSettings(spokenReplies: false));
+      addTearDown(r.dispose);
+      r.backend.resolver = (_) => chooseResolution();
+      await r.open();
+      r.input.say('play netru');
+      await r.settle();
+
+      expect(r.client.spoken, isEmpty);
+      expect(r.state.reply, startsWith('Did you mean'));
+      expect(r.phase, OrbPhase.listening);
+    });
+
+    test('the second one, said aloud, plays that song', () async {
+      rig.backend.resolver = (_) => chooseResolution();
+      await rig.open();
+      rig.input.say('play netru');
+      await rig.settle();
+      rig.input.say('the second one');
+      await rig.settle();
+
+      expect(rig.player.queue.map((t) => t.id), [8]);
+      expect(rig.player.playing, isTrue);
+      expect(rig.backend.resolved, [
+        'play netru',
+      ], reason: 'the answer is read on the phone');
+      expect(rig.client.spoken.last, 'Playing Netru Illatha Maatram');
+      expect(rig.phase, OrbPhase.listening);
+    });
+
+    test(
+      'an answer the recognizer is unsure of is still taken as the answer',
+      () async {
+        rig.backend.resolver = (_) => chooseResolution();
+        await rig.open();
+        rig.input.say('play netru');
+        await rig.settle();
+        rig.input.say('first', confidence: 0.2);
+        await rig.settle();
+
+        expect(
+          rig.state.pending,
+          isNull,
+          reason: 'no "Did I hear that right?" for an answer',
+        );
+        expect(rig.player.queue.map((t) => t.id), [7]);
+      },
+    );
+
+    test('none of these plays nothing and listens on', () async {
+      rig.backend.resolver = (_) => chooseResolution();
+      await rig.open();
+      rig.input.say('play netru');
+      await rig.settle();
+      rig.input.say('none of these');
+      await rig.settle();
+
+      expect(rig.player.queue, isEmpty);
+      expect(rig.state.reply, 'Okay.');
+      expect(rig.phase, OrbPhase.listening);
+    });
+  });
 }

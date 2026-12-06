@@ -85,6 +85,31 @@ VoiceResolution songResolution({
   total: 1,
 );
 
+/// What the server's command reader answers when two or three songs are as
+/// near as each other: the songs to ask about, best first.
+VoiceResolution chooseResolution({
+  List<AssistantCard>? songs,
+  PlayMode mode = PlayMode.replace,
+  bool shuffle = false,
+}) {
+  final tracks =
+      songs ??
+      [
+        card(7, title: 'Netru Aval Irundhaal'),
+        card(8, title: 'Netru Illatha Maatram'),
+      ];
+  return VoiceResolution(
+    action: VoiceAction.chooseSong,
+    confident: false,
+    confidence: 85,
+    runnerUp: 84,
+    mode: mode,
+    shuffle: shuffle,
+    tracks: tracks,
+    total: tracks.length,
+  );
+}
+
 /// One chat call the test drives by hand.
 class FakeChat {
   FakeChat(this.request) {
