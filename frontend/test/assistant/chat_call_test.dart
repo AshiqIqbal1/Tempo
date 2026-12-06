@@ -646,13 +646,21 @@ void main() {
       rig.expectSilent();
     });
 
-    test('a clear new request drops it and goes on', () async {
-      rig.backend.script = (_) => _reply('Playing.');
-      await rig.chat.send('call');
-      await rig.chat.send('play something');
-      expect(rig.prompt, isNull);
-      expect(rig.backend.resolved, ['play something']);
-    });
+    for (final said in [
+      "hey, it's my mum",
+      'play something',
+      'what is this song',
+    ]) {
+      test('"$said" stays on the phone and is never sent', () async {
+        rig.backend.script = (_) => _reply('Playing.');
+        await rig.chat.send('call');
+        final result = await rig.chat.send(said);
+        expect(rig.backend.resolved, isEmpty);
+        expect(result.end, anyOf(TurnEnd.callAsk, TurnEnd.callEnded));
+        expect(rig.last.role, ChatRole.assistant);
+        rig.expectSilent();
+      });
+    }
 
     test('a call sentence after it starts a new call', () async {
       await rig.chat.send('call');
