@@ -158,17 +158,38 @@ enum CallEnd {
   /// A question waits for the person: see [CallOutcome.prompt].
   asks,
 
-  /// The dialer was opened.
+  /// The dialer was opened, or the call was placed: see [CallOutcome.how].
   opened,
 
   /// It ended with a sentence: no one to call, an error, or a cancel.
   stopped,
 }
 
+/// How a call that went ahead was handed to the phone.
+enum CallHow {
+  /// The dialer was opened with the number filled in. The person presses call.
+  dialer,
+
+  /// The call was placed at once, because the person turned on "Place calls
+  /// without opening the phone app".
+  direct,
+
+  /// A direct call was wanted but could not be placed (the Phone permission
+  /// was taken back, or the phone refused), so the dialer was opened and the
+  /// note says so.
+  fellBack,
+}
+
 /// What a step of a call came to: the sentence to show and say, and the
 /// question that waits, if one does.
 class CallOutcome {
-  const CallOutcome(this.end, this.line, {this.prompt, this.name});
+  const CallOutcome(
+    this.end,
+    this.line, {
+    this.prompt,
+    this.name,
+    this.how = CallHow.dialer,
+  });
 
   final CallEnd end;
 
@@ -178,8 +199,20 @@ class CallOutcome {
   /// The question that waits, for [CallEnd.asks].
   final CallPrompt? prompt;
 
-  /// Who the dialer was opened for, for [CallEnd.opened].
+  /// Who the dialer was opened for or the call was placed to, for
+  /// [CallEnd.opened].
   final String? name;
+
+  /// How the call was handed to the phone, for [CallEnd.opened].
+  final CallHow how;
+
+  /// The note under the thread for [CallEnd.opened]: "Calling Mum", "Opened
+  /// the phone app for Mum", or why the dialer was opened instead.
+  String get note => switch (how) {
+    CallHow.dialer => openedLabel(name ?? ''),
+    CallHow.direct => callingLabel(name ?? ''),
+    CallHow.fellBack => fellBackLabel(name ?? ''),
+  };
 
   @override
   String toString() => 'CallOutcome($end)';
@@ -220,6 +253,21 @@ String openedLabel(String name) => 'Opened the phone app for $name';
 
 /// [openedLabel] as a sentence.
 String openedLine(String name) => '${openedLabel(name)}.';
+
+/// The note under the thread once the call was placed, without the full stop.
+String callingLabel(String name) => 'Calling $name';
+
+/// [callingLabel] as a sentence.
+String callingLine(String name) => '${callingLabel(name)}.';
+
+/// The note when a direct call could not be placed and the dialer was opened
+/// instead, without the full stop.
+String fellBackLabel(String name) =>
+    "Couldn't place the call directly, opened the phone app for $name";
+
+/// [fellBackLabel] as a sentence, in the first person.
+String fellBackLine(String name) =>
+    "I couldn't place the call directly, so I opened the phone app for $name.";
 
 String cancelLine(String name) => "Okay, I won't call $name.";
 const cancelExplainLine = "Okay, I won't look in your contacts.";

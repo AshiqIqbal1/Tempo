@@ -114,6 +114,11 @@ class AssistantSettingsNotifier extends Notifier<AssistantSettings> {
 
   Future<void> setCaptions(bool on) => _set(state.copyWith(captions: on));
 
+  /// Places a confirmed call directly, with no phone app. The caller has
+  /// already asked for the Phone permission before turning this on.
+  Future<void> setPlaceCallsDirectly(bool on) =>
+      _set(state.copyWith(placeCallsDirectly: on));
+
   /// Chooses a phone voice, or the phone's default with a null [name].
   Future<void> setVoice(String? name, String? locale) => _set(
     name == null

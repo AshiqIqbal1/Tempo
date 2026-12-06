@@ -228,6 +228,87 @@ void main() {
     });
   });
 
+  group('DeviceDialer, placing a call directly', () {
+    test('callDirect sends only the number to the native side', () async {
+      answer((_) async => true);
+      await const DeviceDialer().callDirect('+61400000000');
+      expect(seen.single.method, 'callDirect');
+      expect(seen.single.arguments, {'number': '+61400000000'});
+    });
+
+    test('callDirect refuses anything but digits and a leading plus', () async {
+      answer((_) async => true);
+      for (final bad in ['', '+', '*123#', '123#', '0400,1', '0400;1', 'abc']) {
+        await expectLater(
+          const DeviceDialer().callDirect(bad),
+          throwsA(isA<DialerUnavailable>()),
+          reason: 'refused: $bad',
+        );
+      }
+      expect(seen, isEmpty);
+    });
+
+    test('callDirect never sends an emergency number', () async {
+      answer((_) async => true);
+      for (final n in ['000', '112', '911', '+112', '999']) {
+        await expectLater(
+          const DeviceDialer().callDirect(n),
+          throwsA(isA<DialerUnavailable>()),
+          reason: n,
+        );
+      }
+      expect(seen, isEmpty, reason: 'nothing reached the native side');
+    });
+
+    test('a native refusal is DialerUnavailable with no detail', () async {
+      answer((_) async {
+        throw PlatformException(code: 'denied', message: '+61400000000');
+      });
+      try {
+        await const DeviceDialer().callDirect('+61400000000');
+        fail('should throw');
+      } on DialerUnavailable catch (e) {
+        expect('$e', isNot(contains('400')));
+      }
+    });
+
+    test(
+      'a false reply or a missing native side is DialerUnavailable',
+      () async {
+        answer((_) async => false);
+        await expectLater(
+          const DeviceDialer().callDirect('0400000000'),
+          throwsA(isA<DialerUnavailable>()),
+        );
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+        await expectLater(
+          const DeviceDialer().callDirect('0400000000'),
+          throwsA(isA<DialerUnavailable>()),
+        );
+      },
+    );
+
+    test(
+      'the permission is the phone call permission, asked on request',
+      () async {
+        final p = _FixedCallPermission(false)..after = true;
+        final dialer = DeviceDialer(callPermission: p);
+        expect(await dialer.canCallDirectly(), isFalse);
+        expect(p.requests, 0, reason: 'looking never asks');
+        expect(await dialer.requestCallPermission(), isTrue);
+        expect(p.requests, 1);
+        expect(await dialer.canCallDirectly(), isTrue);
+      },
+    );
+
+    test('a permission source that fails is a no', () async {
+      final dialer = DeviceDialer(callPermission: _BrokenCallPermission());
+      expect(await dialer.canCallDirectly(), isFalse);
+      expect(await dialer.requestCallPermission(), isFalse);
+    });
+  });
+
   group('the fakes', () {
     test('FakeContacts follows the permission like FakeMic', () async {
       final c = FakeContacts(ContactsStatus.denied);
@@ -267,4 +348,28 @@ class _FixedPermission implements ContactsPermission {
 
   @override
   Future<void> openSettings() async => settings++;
+}
+
+class _FixedCallPermission implements PhoneCallPermission {
+  _FixedCallPermission(this.now);
+  bool now;
+  bool? after;
+  int requests = 0;
+
+  @override
+  Future<bool> granted() async => now;
+
+  @override
+  Future<bool> request() async {
+    requests++;
+    return now = after ?? now;
+  }
+}
+
+class _BrokenCallPermission implements PhoneCallPermission {
+  @override
+  Future<bool> granted() async => throw StateError('no');
+
+  @override
+  Future<bool> request() async => throw StateError('no');
 }

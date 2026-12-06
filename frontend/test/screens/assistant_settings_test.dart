@@ -887,4 +887,155 @@ void main() {
       handle.dispose();
     });
   });
+  group('the direct calls switch', () {
+    const row = 'settings-row-direct-calls';
+    const switchKey = 'settings-switch-direct-calls';
+
+    Future<FakeDialer> openWith(
+      WidgetTester tester, {
+      bool allowed = false,
+      bool answer = true,
+      AssistantSettings? settings,
+    }) async {
+      final dialer = FakeDialer()
+        ..callAllowed = allowed
+        ..permissionAnswer = answer;
+      if (settings != null) await ui.storage.writeSettings(settings);
+      setPhone(tester);
+      await tester.pumpWidget(
+        ui.app(
+          const AssistantSettingsPage(),
+          extraOverrides: [
+            contactsPortProvider.overrideWithValue(
+              FakeContacts(ContactsStatus.granted),
+            ),
+            dialerPortProvider.overrideWithValue(dialer),
+          ],
+        ),
+      );
+      await settleUi(tester);
+      return dialer;
+    }
+
+    Switch direct(WidgetTester tester) =>
+        tester.widget<Switch>(_key(switchKey));
+
+    testWidgets('sits under Contacts, off, with the plain name', (
+      tester,
+    ) async {
+      await openWith(tester);
+      expect(_key(row), findsOneWidget);
+      expect(
+        find.descendant(
+          of: _key(row),
+          matching: find.text('Place calls without opening the phone app'),
+        ),
+        findsOneWidget,
+      );
+      expect(direct(tester).value, isFalse);
+      expect(
+        tester.getTopLeft(_key(row)).dy,
+        greaterThan(tester.getTopLeft(_key('settings-row-contacts')).dy),
+      );
+    });
+
+    testWidgets('never asks for the permission by itself', (tester) async {
+      final dialer = await openWith(tester);
+      expect(dialer.permissionRequests, 0);
+      expect(ui.storage.readSettings().placeCallsDirectly, isFalse);
+    });
+
+    testWidgets('turning it on asks Android, and on a yes it stays on', (
+      tester,
+    ) async {
+      final dialer = await openWith(tester);
+      await tester.ensureVisible(_key(switchKey));
+      await tester.tap(_key(switchKey));
+      await settleUi(tester);
+      expect(dialer.permissionRequests, 1);
+      expect(direct(tester).value, isTrue);
+      expect(ui.storage.readSettings().placeCallsDirectly, isTrue);
+    });
+
+    testWidgets('a refusal leaves it off and says calls open the phone app', (
+      tester,
+    ) async {
+      final dialer = await openWith(tester, answer: false);
+      await tester.ensureVisible(_key(switchKey));
+      await tester.tap(_key(switchKey));
+      await settleUi(tester);
+      expect(dialer.permissionRequests, 1);
+      expect(direct(tester).value, isFalse);
+      expect(ui.storage.readSettings().placeCallsDirectly, isFalse);
+      expect(
+        find.descendant(
+          of: _key(row),
+          matching: find.textContaining('phone app'),
+        ),
+        findsWidgets,
+      );
+    });
+
+    testWidgets('tapping the card turns it on like the switch', (tester) async {
+      final dialer = await openWith(tester);
+      await tester.ensureVisible(_key(row));
+      await tester.tap(_key(row));
+      await settleUi(tester);
+      expect(dialer.permissionRequests, 1);
+      expect(direct(tester).value, isTrue);
+    });
+
+    testWidgets('turning it off does not ask and is saved', (tester) async {
+      final dialer = await openWith(
+        tester,
+        allowed: true,
+        settings: const AssistantSettings(placeCallsDirectly: true),
+      );
+      expect(direct(tester).value, isTrue);
+      await tester.ensureVisible(_key(switchKey));
+      await tester.tap(_key(switchKey));
+      await settleUi(tester);
+      expect(dialer.permissionRequests, 0);
+      expect(direct(tester).value, isFalse);
+      expect(ui.storage.readSettings().placeCallsDirectly, isFalse);
+    });
+
+    testWidgets('on with the permission taken back says the phone app opens', (
+      tester,
+    ) async {
+      await openWith(
+        tester,
+        allowed: false,
+        settings: const AssistantSettings(placeCallsDirectly: true),
+      );
+      expect(
+        find.descendant(
+          of: _key(row),
+          matching: find.textContaining('Phone permission is off'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('turning another switch leaves this one alone', (tester) async {
+      await openWith(tester);
+      await tester.tap(_key('settings-switch-captions'));
+      await tester.pump();
+      expect(ui.storage.readSettings().placeCallsDirectly, isFalse);
+    });
+
+    testWidgets('reads as one labelled switch to a screen reader', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await openWith(tester);
+      final node = tester.getSemantics(_key(row));
+      expect(node.label, contains('Place calls without opening the phone app'));
+      expect(
+        node.getSemanticsData().flagsCollection.isToggled,
+        Tristate.isFalse,
+      );
+      handle.dispose();
+    });
+  });
 }

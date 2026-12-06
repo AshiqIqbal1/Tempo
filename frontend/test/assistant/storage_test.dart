@@ -18,6 +18,16 @@ void main() {
       expect(s.voiceName, isNull);
     });
 
+    test('place calls directly is off unless the person turned it on', () {
+      expect(const AssistantSettings().placeCallsDirectly, isFalse);
+      final on = const AssistantSettings().copyWith(placeCallsDirectly: true);
+      expect(on.placeCallsDirectly, isTrue);
+      expect(on, isNot(const AssistantSettings()));
+      expect(on.hashCode, isNot(const AssistantSettings().hashCode));
+      expect(on.copyWith(spokenReplies: false).placeCallsDirectly, isTrue);
+      expect(on.copyWith(placeCallsDirectly: false), const AssistantSettings());
+    });
+
     test('copy and compare the choices', () {
       const on = AssistantSettings();
       final off = on.copyWith(spokenReplies: false);
@@ -38,11 +48,30 @@ void main() {
       expect(s.voiceName, isNull);
     });
 
+    test('direct calls start off and round trip', () async {
+      final prefs = await _storage();
+      expect(prefs.readSettings().placeCallsDirectly, isFalse);
+      await prefs.writeSettings(
+        const AssistantSettings(placeCallsDirectly: true),
+      );
+      expect(prefs.readSettings().placeCallsDirectly, isTrue);
+      final raw = await SharedPreferences.getInstance();
+      expect(raw.getBool(AssistantKeys.placeCallsDirectly), isTrue);
+      await prefs.writeSettings(const AssistantSettings());
+      expect(prefs.readSettings().placeCallsDirectly, isFalse);
+    });
+
+    test('something that is not a bool is read as off', () async {
+      final prefs = await _storage({AssistantKeys.placeCallsDirectly: 'yes'});
+      expect(prefs.readSettings().placeCallsDirectly, isFalse);
+    });
+
     test('round trips every choice together', () async {
       final prefs = await _storage();
       const saved = AssistantSettings(
         spokenReplies: false,
         captions: false,
+        placeCallsDirectly: true,
         voiceName: 'en-us-x-iom-local',
         voiceLocale: 'en-US',
       );

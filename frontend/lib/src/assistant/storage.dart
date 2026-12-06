@@ -9,6 +9,7 @@ class AssistantSettings {
     this.captions = true,
     this.voiceName,
     this.voiceLocale,
+    this.placeCallsDirectly = false,
   });
 
   /// Voice mode speaks the reply.
@@ -21,17 +22,24 @@ class AssistantSettings {
   final String? voiceName;
   final String? voiceLocale;
 
+  /// A call to a contact is placed at once, with no phone app, once the
+  /// person says yes. Off unless they turn it on, which asks for the Phone
+  /// permission. This is only a switch: no name or number is kept with it.
+  final bool placeCallsDirectly;
+
   AssistantSettings copyWith({
     bool? spokenReplies,
     bool? captions,
     String? voiceName,
     String? voiceLocale,
+    bool? placeCallsDirectly,
     bool clearVoice = false,
   }) => AssistantSettings(
     spokenReplies: spokenReplies ?? this.spokenReplies,
     captions: captions ?? this.captions,
     voiceName: clearVoice ? null : voiceName ?? this.voiceName,
     voiceLocale: clearVoice ? null : voiceLocale ?? this.voiceLocale,
+    placeCallsDirectly: placeCallsDirectly ?? this.placeCallsDirectly,
   );
 
   @override
@@ -40,11 +48,17 @@ class AssistantSettings {
       other.spokenReplies == spokenReplies &&
       other.captions == captions &&
       other.voiceName == voiceName &&
-      other.voiceLocale == voiceLocale;
+      other.voiceLocale == voiceLocale &&
+      other.placeCallsDirectly == placeCallsDirectly;
 
   @override
-  int get hashCode =>
-      Object.hash(spokenReplies, captions, voiceName, voiceLocale);
+  int get hashCode => Object.hash(
+    spokenReplies,
+    captions,
+    voiceName,
+    voiceLocale,
+    placeCallsDirectly,
+  );
 }
 
 /// What the assistant keeps on the phone: whether the tab showed last time,
@@ -69,6 +83,7 @@ abstract final class AssistantKeys {
   static const captions = 'assistant.captions';
   static const voiceName = 'assistant.voice_name';
   static const voiceLocale = 'assistant.voice_locale';
+  static const placeCallsDirectly = 'assistant.place_calls_directly';
 }
 
 class PrefsAssistantStorage implements AssistantStorage {
@@ -103,11 +118,13 @@ class PrefsAssistantStorage implements AssistantStorage {
     final captions = _prefs.get(AssistantKeys.captions);
     final name = _prefs.get(AssistantKeys.voiceName);
     final locale = _prefs.get(AssistantKeys.voiceLocale);
+    final direct = _prefs.get(AssistantKeys.placeCallsDirectly);
     return AssistantSettings(
       spokenReplies: spoken is bool ? spoken : d.spokenReplies,
       captions: captions is bool ? captions : d.captions,
       voiceName: name is String && name.isNotEmpty ? name : null,
       voiceLocale: locale is String && locale.isNotEmpty ? locale : null,
+      placeCallsDirectly: direct is bool ? direct : d.placeCallsDirectly,
     );
   }
 
@@ -116,6 +133,7 @@ class PrefsAssistantStorage implements AssistantStorage {
     await Future.wait([
       _prefs.setBool(AssistantKeys.spokenReplies, s.spokenReplies),
       _prefs.setBool(AssistantKeys.captions, s.captions),
+      _prefs.setBool(AssistantKeys.placeCallsDirectly, s.placeCallsDirectly),
       s.voiceName == null
           ? _prefs.remove(AssistantKeys.voiceName)
           : _prefs.setString(AssistantKeys.voiceName, s.voiceName!),

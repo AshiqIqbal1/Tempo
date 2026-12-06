@@ -1,18 +1,24 @@
 package io.github.ashiqiqbal1.tempo
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.ContactsContract
+import android.telephony.PhoneNumberUtils
 import android.telephony.TelephonyManager
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.Locale
 
 /**
  * The only native code that sees the phone's contacts. All matching and
- * confirming logic lives in Dart; this only reads, dials and answers two
- * questions. It never logs, stores or sends anything.
+ * confirming logic lives in Dart; this only reads, dials (or, when the person
+ * turned it on in Settings, places the call) and answers two questions. It
+ * never logs, stores or sends anything.
  *
  * Keep the channel name in step with `device_calls.dart`.
  */
@@ -23,6 +29,7 @@ class CallsChannel(private val context: Context) {
                 "canPlaceCalls" -> result.success(canPlaceCalls())
                 "homeRegion" -> result.success(homeRegion())
                 "dial" -> result.success(dial(call.argument<String>("number")))
+                "callDirect" -> result.success(callDirect(call.argument<String>("number")))
                 "readContacts" -> readContacts(result)
                 else -> result.notImplemented()
             }
@@ -53,6 +60,41 @@ class CallsChannel(private val context: Context) {
         } catch (e: Exception) {
             false
         }
+    }
+
+    /**
+     * ACTION_CALL places the call at once. Dart only gets here after the
+     * person said yes and turned the Settings switch on. This still refuses
+     * without the Phone permission (the person may have taken it back) and for
+     * any emergency number, which only ever goes to the dialer. False means
+     * nothing was started and Dart opens the dialer instead.
+     */
+    private fun callDirect(number: String?): Boolean {
+        if (number == null || !DIALABLE.matches(number)) return false
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        if (isEmergency(number)) return false
+        return try {
+            val intent = Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** The phone's own emergency numbers, on top of the short number rule in Dart. */
+    @Suppress("DEPRECATION")
+    private fun isEmergency(number: String): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            if (tm?.isEmergencyNumber(number) == true) return true
+        }
+        return PhoneNumberUtils.isEmergencyNumber(number)
     }
 
     private fun readContacts(result: MethodChannel.Result) {
