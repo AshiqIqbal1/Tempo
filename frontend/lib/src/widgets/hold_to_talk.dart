@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/hold_to_talk_session.dart';
 
 /// The microphone of the Search box: hold it to talk, let go to search.
 ///
@@ -19,6 +20,9 @@ class HoldToTalkButton extends StatefulWidget {
     required this.onCancel,
     required this.onTap,
     required this.onToggle,
+    this.diameter = 40,
+    this.idleFill,
+    this.idleIcon,
   });
 
   /// The microphone is on: the button shows it.
@@ -39,13 +43,20 @@ class HoldToTalkButton extends StatefulWidget {
   /// A screen reader long pressed the button, or tapped it while one is on.
   final VoidCallback onToggle;
 
+  /// The size of the round button, at least a touch target around it.
+  final double diameter;
+
+  /// The fill while not listening. Clear when null.
+  final Color? idleFill;
+
+  /// The icon while not listening. The inverse surface's text when null.
+  final Color? idleIcon;
+
   @override
   State<HoldToTalkButton> createState() => _HoldToTalkButtonState();
 }
 
 class _HoldToTalkButtonState extends State<HoldToTalkButton> {
-  static const _diameter = 40.0;
-
   static void _nothing() {}
 
   /// The finger that is down, so a second one does not start another hold.
@@ -101,15 +112,19 @@ class _HoldToTalkButtonState extends State<HoldToTalkButton> {
                 child: Center(
                   child: AnimatedContainer(
                     duration: context.motion(const Duration(milliseconds: 150)),
-                    width: _diameter,
-                    height: _diameter,
+                    width: widget.diameter,
+                    height: widget.diameter,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: listening ? accent.color : Colors.transparent,
+                      color: listening
+                          ? accent.color
+                          : widget.idleFill ?? Colors.transparent,
                     ),
                     child: Icon(
                       Icons.mic_rounded,
-                      color: listening ? accent.onColor : c.onInverseSurface,
+                      color: listening
+                          ? accent.onColor
+                          : widget.idleIcon ?? c.onInverseSurface,
                     ),
                   ),
                 ),
@@ -130,6 +145,7 @@ class HoldNote extends StatelessWidget {
     required this.text,
     required this.icon,
     this.onSettings,
+    this.settingsKey = const Key('search-mic-settings'),
   });
 
   final String text;
@@ -137,6 +153,9 @@ class HoldNote extends StatelessWidget {
 
   /// Shows an Open settings button.
   final VoidCallback? onSettings;
+
+  /// The key of the Open settings button.
+  final Key settingsKey;
 
   @override
   Widget build(BuildContext context) {
@@ -168,13 +187,45 @@ class HoldNote extends StatelessWidget {
             ),
             if (settings != null)
               TextButton(
-                key: const Key('search-mic-settings'),
+                key: settingsKey,
                 onPressed: settings,
                 child: const Text('Open settings'),
               ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// [HoldNote] for [note], or nothing. It opens and closes smoothly so the page
+/// does not jump.
+class HoldNoteLine extends StatelessWidget {
+  const HoldNoteLine({
+    super.key,
+    required this.note,
+    required this.onSettings,
+    this.settingsKey = const Key('search-mic-settings'),
+  });
+
+  final HoldMessage? note;
+  final VoidCallback onSettings;
+  final Key settingsKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final note = this.note;
+    return AnimatedSize(
+      duration: context.motion(const Duration(milliseconds: 150)),
+      alignment: Alignment.topCenter,
+      child: note == null
+          ? const SizedBox(width: double.infinity)
+          : HoldNote(
+              text: note.text,
+              icon: note.icon,
+              onSettings: note.settings ? onSettings : null,
+              settingsKey: settingsKey,
+            ),
     );
   }
 }

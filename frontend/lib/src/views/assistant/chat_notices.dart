@@ -10,7 +10,7 @@ const _joinDepth = 8.0;
 const _iconSize = 22.0;
 
 /// What the person is told above the box, when there is something to tell:
-/// offline, the free answers used up, a microphone that is off, a chat that
+/// offline, the free answers used up, a chat that
 /// has grown long. One panel at a time, the most pressing first.
 class ChatNotices extends StatelessWidget {
   const ChatNotices({
@@ -19,12 +19,9 @@ class ChatNotices extends StatelessWidget {
     required this.limit,
     required this.limitToldInThread,
     required this.suggestNewChat,
-    required this.micNotice,
-    required this.canOpenSettings,
     required this.onCommand,
     required this.onUseSearch,
     required this.onNewChat,
-    required this.onOpenSettings,
   });
 
   final bool offline;
@@ -36,15 +33,10 @@ class ChatNotices extends StatelessWidget {
   final bool limitToldInThread;
   final bool suggestNewChat;
 
-  /// Why the microphone is not listening, in the words for the person.
-  final String? micNotice;
-  final bool canOpenSettings;
-
   /// Runs a local command by its words ("Pause").
   final void Function(String text) onCommand;
   final VoidCallback onUseSearch;
   final VoidCallback onNewChat;
-  final VoidCallback onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -64,21 +56,6 @@ class ChatNotices extends StatelessWidget {
         key: const Key('assistant-limit-banner'),
         onUseSearch: onUseSearch,
         onCommand: onCommand,
-      );
-    }
-    if (micNotice != null) {
-      return NoticePanel(
-        icon: Icons.mic_off_rounded,
-        text: micNotice == 'Microphone is off'
-            ? 'Microphone is off.'
-            : micNotice!,
-        action: canOpenSettings
-            ? TextButton(
-                key: const Key('assistant-mic-settings'),
-                onPressed: onOpenSettings,
-                child: const Text('Open settings'),
-              )
-            : null,
       );
     }
     if (suggestNewChat) {

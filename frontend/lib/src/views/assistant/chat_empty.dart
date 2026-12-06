@@ -5,7 +5,6 @@ import 'package:tempo/src/data/providers.dart';
 import 'package:tempo/src/services/service.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/assistant/chat_header.dart';
-import 'package:tempo/src/views/assistant/chat_messages.dart';
 import 'package:tempo/src/widgets/cover.dart';
 
 /// The things to try. They name nobody's music, so they read right in any
@@ -38,16 +37,11 @@ const _lockSize = 14.0;
 /// What the chat shows before the first message: what the assistant is for, a
 /// card to ask about the song that is playing, four things to try and where
 /// the question goes. It scrolls on a short phone.
-///
-/// While the person is dictating ([liveWords] is not null) only the title
-/// stays, with the words as they come at the bottom.
 class EmptyChat extends ConsumerWidget {
   const EmptyChat({
     super.key,
     required this.provider,
     required this.blocked,
-    required this.micNotice,
-    required this.liveWords,
     required this.onAsk,
     required this.onCompose,
   });
@@ -59,12 +53,6 @@ class EmptyChat extends ConsumerWidget {
   /// the playing card would only fail.
   final bool blocked;
 
-  /// A microphone notice shows above the box. The page keeps quiet around it.
-  final bool micNotice;
-
-  /// What the person is saying, while the microphone is on. Null otherwise.
-  final String? liveWords;
-
   final void Function(String text) onAsk;
 
   /// Puts the start of a call sentence in the box and sends nothing.
@@ -74,7 +62,6 @@ class EmptyChat extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final handler = ref.read(audioHandlerProvider);
     final thumbnails = ref.watch(mediaUrlsProvider);
-    final dictating = liveWords != null;
     return LayoutBuilder(
       builder: (context, constraints) => SingleChildScrollView(
         child: ConstrainedBox(
@@ -84,25 +71,22 @@ class EmptyChat extends ConsumerWidget {
             initialData: handler.mediaItem.valueOrNull,
             builder: (context, snap) {
               final song = snap.data;
-              return dictating
-                  ? _Dictating(words: liveWords!)
-                  : _Resting(
-                      provider: provider,
-                      onAsk: onAsk,
-                      onCompose: onCompose,
-                      askAbout: song != null && !blocked && !micNotice
-                          ? _AskAbout(
-                              title: song.title,
-                              artist: song.artist,
-                              coverUrl: thumbnails
-                                  .thumbnail(int.tryParse(song.id) ?? 0)
-                                  .toString(),
-                              accent: readAccentField(song.extras?['accent']),
-                            )
-                          : null,
-                      showExamples: !blocked,
-                      showPrivacy: !micNotice,
-                    );
+              return _Resting(
+                provider: provider,
+                onAsk: onAsk,
+                onCompose: onCompose,
+                askAbout: song != null && !blocked
+                    ? _AskAbout(
+                        title: song.title,
+                        artist: song.artist,
+                        coverUrl: thumbnails
+                            .thumbnail(int.tryParse(song.id) ?? 0)
+                            .toString(),
+                        accent: readAccentField(song.extras?['accent']),
+                      )
+                    : null,
+                showExamples: !blocked,
+              );
             },
           ),
         ),
@@ -141,7 +125,6 @@ class _Resting extends StatelessWidget {
     required this.onCompose,
     required this.askAbout,
     required this.showExamples,
-    required this.showPrivacy,
   });
 
   final String? provider;
@@ -149,7 +132,6 @@ class _Resting extends StatelessWidget {
   final VoidCallback onCompose;
   final _AskAbout? askAbout;
   final bool showExamples;
-  final bool showPrivacy;
 
   @override
   Widget build(BuildContext context) {
@@ -165,37 +147,9 @@ class _Resting extends StatelessWidget {
           if (askAbout case final ask?)
             _AskAboutCard(ask: ask, onTap: () => onAsk(ask.question)),
           if (showExamples) _Examples(onAsk: onAsk, onCompose: onCompose),
-          if (showPrivacy) _PrivacyLine(provider: provider),
+          _PrivacyLine(provider: provider),
         ],
       ),
-    );
-  }
-}
-
-/// The page while the person talks: the title at the top, the words at the
-/// bottom.
-class _Dictating extends StatelessWidget {
-  const _Dictating({required this.words});
-
-  final String words;
-
-  @override
-  Widget build(BuildContext context) {
-    const sp = TempoTokens.space;
-    final gutter = TempoTokens.size.gutter;
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(gutter, sp.lg, gutter, 0),
-          child: const _Title(),
-        ),
-        Padding(
-          padding: EdgeInsets.fromLTRB(gutter, sp.md, gutter, sp.sm),
-          child: LiveWordsBubble(text: words, listening: true),
-        ),
-      ],
     );
   }
 }
