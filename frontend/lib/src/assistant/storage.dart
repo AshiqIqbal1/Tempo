@@ -10,6 +10,7 @@ class AssistantSettings {
     this.voiceName,
     this.voiceLocale,
     this.placeCallsDirectly = false,
+    this.videoCallMic = true,
   });
 
   /// Voice mode speaks the reply.
@@ -27,12 +28,18 @@ class AssistantSettings {
   /// permission. This is only a switch: no name or number is kept with it.
   final bool placeCallsDirectly;
 
+  /// Speech is heard through the phone's video call microphone, which picks
+  /// up a voice from further away. On unless the person turns it off, for a
+  /// phone whose recognizer handles it badly. Only a switch: no audio is kept.
+  final bool videoCallMic;
+
   AssistantSettings copyWith({
     bool? spokenReplies,
     bool? captions,
     String? voiceName,
     String? voiceLocale,
     bool? placeCallsDirectly,
+    bool? videoCallMic,
     bool clearVoice = false,
   }) => AssistantSettings(
     spokenReplies: spokenReplies ?? this.spokenReplies,
@@ -40,6 +47,7 @@ class AssistantSettings {
     voiceName: clearVoice ? null : voiceName ?? this.voiceName,
     voiceLocale: clearVoice ? null : voiceLocale ?? this.voiceLocale,
     placeCallsDirectly: placeCallsDirectly ?? this.placeCallsDirectly,
+    videoCallMic: videoCallMic ?? this.videoCallMic,
   );
 
   @override
@@ -49,7 +57,8 @@ class AssistantSettings {
       other.captions == captions &&
       other.voiceName == voiceName &&
       other.voiceLocale == voiceLocale &&
-      other.placeCallsDirectly == placeCallsDirectly;
+      other.placeCallsDirectly == placeCallsDirectly &&
+      other.videoCallMic == videoCallMic;
 
   @override
   int get hashCode => Object.hash(
@@ -58,6 +67,7 @@ class AssistantSettings {
     voiceName,
     voiceLocale,
     placeCallsDirectly,
+    videoCallMic,
   );
 }
 
@@ -84,6 +94,7 @@ abstract final class AssistantKeys {
   static const voiceName = 'assistant.voice_name';
   static const voiceLocale = 'assistant.voice_locale';
   static const placeCallsDirectly = 'assistant.place_calls_directly';
+  static const videoCallMic = 'assistant.video_call_mic';
 }
 
 class PrefsAssistantStorage implements AssistantStorage {
@@ -119,12 +130,14 @@ class PrefsAssistantStorage implements AssistantStorage {
     final name = _prefs.get(AssistantKeys.voiceName);
     final locale = _prefs.get(AssistantKeys.voiceLocale);
     final direct = _prefs.get(AssistantKeys.placeCallsDirectly);
+    final callMic = _prefs.get(AssistantKeys.videoCallMic);
     return AssistantSettings(
       spokenReplies: spoken is bool ? spoken : d.spokenReplies,
       captions: captions is bool ? captions : d.captions,
       voiceName: name is String && name.isNotEmpty ? name : null,
       voiceLocale: locale is String && locale.isNotEmpty ? locale : null,
       placeCallsDirectly: direct is bool ? direct : d.placeCallsDirectly,
+      videoCallMic: callMic is bool ? callMic : d.videoCallMic,
     );
   }
 
@@ -134,6 +147,7 @@ class PrefsAssistantStorage implements AssistantStorage {
       _prefs.setBool(AssistantKeys.spokenReplies, s.spokenReplies),
       _prefs.setBool(AssistantKeys.captions, s.captions),
       _prefs.setBool(AssistantKeys.placeCallsDirectly, s.placeCallsDirectly),
+      _prefs.setBool(AssistantKeys.videoCallMic, s.videoCallMic),
       s.voiceName == null
           ? _prefs.remove(AssistantKeys.voiceName)
           : _prefs.setString(AssistantKeys.voiceName, s.voiceName!),

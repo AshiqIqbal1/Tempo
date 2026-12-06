@@ -6,6 +6,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
+import 'package:tempo/src/assistant/call_mic.dart';
 import 'package:tempo/src/assistant/speech.dart';
 import 'package:tempo/src/assistant/speech_transcript.dart';
 import 'package:tempo/src/assistant/voice_ports.dart';
@@ -27,11 +28,45 @@ import 'package:tempo/src/assistant/voice_ports.dart';
 /// a status and no final result. [SpeechTranscript] keeps the segments, so
 /// every [SpeechHeard] carries everything said in the listen so far, and a
 /// listen that ends after words delivers them instead of dropping them.
+///
+/// With a [CallMicMode] and its Settings switch on, a listen first tries the
+/// video call microphone (call_mic.dart): the app captures the audio itself
+/// and the same recognizer is fed from it. It listens the old way, in the same
+/// listen, when that cannot start (Android older than 13, the microphone could
+/// not be opened, no recognition service) and when the recognizer refuses the
+/// audio before hearing anything. Either failure is remembered until the app
+/// is closed, so it is not tried again. The video call microphone is let go on
+/// every way a listen can end.
 class SpeechToTextInput implements SpeechInput {
-  SpeechToTextInput([SpeechToText? recognizer])
-    : _stt = recognizer ?? SpeechToText();
+  SpeechToTextInput([SpeechToText? recognizer, CallMicMode? callMic])
+    : _stt = recognizer ?? SpeechToText(),
+      _mic = callMic {
+    _micListener = CallMicListener(
+      onResult: (r) => _hear(
+        r.words,
+        r.confidence,
+        isFinal: r.isFinal,
+        segmentDone: r.segmentDone,
+      ),
+      onStatus: _onStatus,
+      onError: _onMicError,
+      onLevel: _onMicLevel,
+    );
+  }
 
   final SpeechToText _stt;
+  final CallMicMode? _mic;
+  late final CallMicListener _micListener;
+
+  /// A listen has the video call microphone open, or is opening it.
+  bool _micLive = false;
+
+  /// The current listen runs on the video call microphone (it has started).
+  bool _inMic = false;
+
+  /// The video call microphone did not work on this phone this session.
+  bool _micFailed = false;
+  void Function(double level)? _onLevel;
   bool _ready = false;
   void Function(SpeechHeard)? _onHeard;
 
@@ -64,22 +99,97 @@ class SpeechToTextInput implements SpeechInput {
     void Function(double level)? onLevel,
   }) async {
     _listenId++;
+    final id = _listenId;
     _onHeard = onHeard;
     _onEnd = onEnd;
+    _onLevel = onLevel;
     _said.clear();
     _finalGuard?.cancel();
+    if (_micLive) {
+      // An earlier listen still holds the microphone.
+      _micLive = false;
+      _inMic = false;
+      await _mic?.mic.cancel();
+      if (id != _listenId) return;
+    }
+    // No await unless the video call microphone is going to be tried: the old
+    // way starts in the same turn, as it always did.
+    if (_wantCallMic()) {
+      if (await _startCallMic(id)) return;
+      // Cancelled while the video call microphone was starting.
+      if (id != _listenId) return;
+    }
+    await _listenClassic();
+  }
+
+  static const _pauseFor = Duration(seconds: 2);
+  static const _listenFor = Duration(seconds: 30);
+
+  /// Whether this listen should try the video call microphone. When not, says
+  /// why in the log.
+  bool _wantCallMic() {
+    final mode = _mic;
+    if (mode == null) return false;
+    final why = !mode.enabled()
+        ? 'setting_off'
+        : _micFailed
+        ? 'session_failed'
+        : null;
+    if (why != null) mode.log?.call('tempo-mic: mode=classic reason=$why');
+    return why == null;
+  }
+
+  /// Starts the listen on the video call microphone. False means it did not
+  /// start and the listen should go the old way.
+  Future<bool> _startCallMic(int id) async {
+    final mode = _mic!;
+    void classic(String reason) =>
+        mode.log?.call('tempo-mic: mode=classic reason=$reason');
+    _micLive = true;
+    CallMicStart result;
+    try {
+      result = await mode.mic.start(
+        listener: _micListener,
+        pauseFor: _pauseFor,
+        listenFor: _listenFor,
+      );
+    } on Object {
+      result = CallMicStart.failed;
+    }
+    if (id != _listenId) {
+      // Cancelled meanwhile: whatever opened is closed again.
+      if (result == CallMicStart.started) await mode.mic.cancel();
+      return true;
+    }
+    if (result == CallMicStart.started) {
+      _inMic = true;
+      mode.log?.call('tempo-mic: mode=video_call');
+      return true;
+    }
+    _micLive = false;
+    _micFailed = true;
+    classic(switch (result) {
+      CallMicStart.belowApi33 => 'below_api_33',
+      CallMicStart.micUnavailable => 'mic_unavailable',
+      CallMicStart.noService => 'no_service',
+      _ => 'start_failed',
+    });
+    return false;
+  }
+
+  Future<void> _listenClassic() async {
     try {
       await _stt.listen(
         onResult: _onResult,
-        onSoundLevelChange: onLevel == null
+        onSoundLevelChange: _onLevel == null
             ? null
-            : (level) => onLevel(((level + 2) / 12).clamp(0.0, 1.0)),
+            : (level) => _onLevel?.call(_levelOf(level)),
         listenOptions: SpeechListenOptions(
           partialResults: true,
           cancelOnError: true,
           listenMode: ListenMode.dictation,
-          listenFor: const Duration(seconds: 30),
-          pauseFor: const Duration(seconds: 2),
+          listenFor: _listenFor,
+          pauseFor: _pauseFor,
         ),
       );
     } on Object {
@@ -87,15 +197,35 @@ class SpeechToTextInput implements SpeechInput {
     }
   }
 
-  void _onResult(SpeechRecognitionResult r) {
+  /// The recognizer's decibels as the 0 to 1 the port gives.
+  static double _levelOf(double level) => ((level + 2) / 12).clamp(0.0, 1.0);
+
+  void _onMicLevel(double level) {
+    if (_onEnd == null) return;
+    _onLevel?.call(_levelOf(level));
+  }
+
+  void _onResult(SpeechRecognitionResult r) => _hear(
+    r.recognizedWords,
+    r.confidence,
+    isFinal: r.finalResult,
+    segmentDone: r.resultType == ResultType.intermediate.value,
+  );
+
+  void _hear(
+    String text,
+    double confidence, {
+    required bool isFinal,
+    required bool segmentDone,
+  }) {
     if (_onEnd == null) return;
     final words = _said.add(
-      r.recognizedWords,
-      // The plugin reports a missing confidence as -1; the port says 0.
-      confidence: r.confidence > 0 ? r.confidence : 0,
-      segmentDone: r.resultType == ResultType.intermediate.value,
+      text,
+      // A missing confidence is reported as -1; the port says 0.
+      confidence: confidence > 0 ? confidence : 0,
+      segmentDone: segmentDone,
     );
-    if (r.finalResult) {
+    if (isFinal) {
       _deliverFinal();
       return;
     }
@@ -131,12 +261,39 @@ class SpeechToTextInput implements SpeechInput {
     _finalGuard = Timer(const Duration(milliseconds: 1800), _deliverFinal);
   }
 
-  void _onError(SpeechRecognitionError e) {
+  void _onError(SpeechRecognitionError e) => _fail(e.errorMsg);
+
+  /// An error from the video call microphone's recognizer. Before any words,
+  /// one that says the audio was refused sends the same listen to the old way,
+  /// once; the phone is remembered as not taking it.
+  void _onMicError(String error) {
+    final mode = _mic;
+    if (_onEnd == null) return;
+    if (mode != null && _inMic && _said.isEmpty && callMicRejected(error)) {
+      _micFailed = true;
+      _inMic = false;
+      _micLive = false;
+      mode.log?.call(
+        'tempo-mic: fallback=classic reason=rejected error=$error',
+      );
+      unawaited(_retryClassic(mode, _listenId));
+      return;
+    }
+    _fail(error);
+  }
+
+  Future<void> _retryClassic(CallMicMode mode, int id) async {
+    await mode.mic.cancel();
+    if (id != _listenId || _onEnd == null) return;
+    await _listenClassic();
+  }
+
+  void _fail(String error) {
     if (_onEnd == null) return;
     final quiet =
-        e.errorMsg == 'error_no_match' ||
-        e.errorMsg == 'error_speech_timeout' ||
-        e.errorMsg == 'error_busy';
+        error == 'error_no_match' ||
+        error == 'error_speech_timeout' ||
+        error == 'error_busy';
     if (quiet) {
       // The recognizer gave up, not broke. Words it heard before are still what
       // was said.
@@ -163,13 +320,28 @@ class SpeechToTextInput implements SpeechInput {
     final done = _onEnd;
     _onEnd = null;
     _finalGuard?.cancel();
+    _letGoOfCallMic();
     done?.call(how);
+  }
+
+  /// However a listen ended, the video call microphone is not kept.
+  void _letGoOfCallMic() {
+    if (!_micLive) return;
+    _micLive = false;
+    _inMic = false;
+    final mode = _mic;
+    if (mode != null) unawaited(mode.mic.cancel());
   }
 
   @override
   Future<void> stop() async {
+    final mode = _mic;
     try {
-      await _stt.stop();
+      if (_inMic && mode != null) {
+        await mode.mic.stop();
+      } else {
+        await _stt.stop();
+      }
     } on Object {
       // Already stopped.
     }
@@ -182,6 +354,18 @@ class SpeechToTextInput implements SpeechInput {
     _onHeard = null;
     _said.clear();
     _finalGuard?.cancel();
+    final mode = _mic;
+    if (_micLive && mode != null) {
+      final wasInMic = _inMic;
+      _micLive = false;
+      _inMic = false;
+      try {
+        await mode.mic.cancel();
+      } on Object {
+        // Already let go.
+      }
+      if (wasInMic) return;
+    }
     try {
       await _stt.cancel();
     } on Object {

@@ -775,6 +775,50 @@ void main() {
       expect(saved.captions, isFalse);
     });
 
+    testWidgets('the video call microphone switch starts on', (tester) async {
+      await openPage(tester);
+      await tester.ensureVisible(_key('settings-row-video-call-mic'));
+      expect(
+        find.descendant(
+          of: _key('settings-row-video-call-mic'),
+          matching: find.text('Video call microphone'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: _key('settings-row-video-call-mic'),
+          matching: find.text('Hear me from further away'),
+        ),
+        findsOneWidget,
+      );
+      expect(sw(tester, 'settings-switch-video-call-mic').value, isTrue);
+    });
+
+    testWidgets('the video call microphone can be turned off and on', (
+      tester,
+    ) async {
+      await openPage(tester);
+      await tester.ensureVisible(_key('settings-switch-video-call-mic'));
+      await tester.tap(_key('settings-switch-video-call-mic'));
+      await tester.pump();
+      expect(sw(tester, 'settings-switch-video-call-mic').value, isFalse);
+      expect(ui.storage.readSettings().videoCallMic, isFalse);
+      expect(ui.storage.readSettings().spokenReplies, isTrue);
+      await tester.tap(_key('settings-row-video-call-mic'));
+      await tester.pump();
+      expect(ui.storage.readSettings().videoCallMic, isTrue);
+    });
+
+    testWidgets('the video call microphone starts from what was saved', (
+      tester,
+    ) async {
+      ui = AssistantUi(settings: const AssistantSettings(videoCallMic: false));
+      await openPage(tester);
+      await tester.ensureVisible(_key('settings-switch-video-call-mic'));
+      expect(sw(tester, 'settings-switch-video-call-mic').value, isFalse);
+    });
+
     testWidgets('tapping a card flips its switch', (tester) async {
       await openPage(tester);
       for (final key in ['spoken', 'captions']) {

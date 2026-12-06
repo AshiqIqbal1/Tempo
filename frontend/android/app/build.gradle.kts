@@ -93,6 +93,12 @@ kotlin {
     }
 }
 
+dependencies {
+    // JVM unit tests for the native logic that does not touch Android
+    // (src/test/kotlin). Not part of the app.
+    testImplementation("junit:junit:4.13.2")
+}
+
 flutter {
     source = "../.."
 }

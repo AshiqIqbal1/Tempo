@@ -280,6 +280,16 @@ class _AssistantSettingsPageState extends ConsumerState<AssistantSettingsPage>
                     onChanged: (on) => unawaited(notifier.setCaptions(on)),
                   ),
                   const SizedBox(height: _gap),
+                  _SwitchCard(
+                    key: const Key('settings-row-video-call-mic'),
+                    switchKey: const Key('settings-switch-video-call-mic'),
+                    icon: Icons.mic_none_outlined,
+                    title: 'Video call microphone',
+                    subtitle: 'Hear me from further away',
+                    value: settings.videoCallMic,
+                    onChanged: (on) => unawaited(notifier.setVideoCallMic(on)),
+                  ),
+                  const SizedBox(height: _gap),
                   _ContactsCard(
                     status: _contacts,
                     refused: ref.watch(contactsPromptRefusedProvider),

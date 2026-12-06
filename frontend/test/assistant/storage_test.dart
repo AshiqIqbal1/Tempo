@@ -28,6 +28,16 @@ void main() {
       expect(on.copyWith(placeCallsDirectly: false), const AssistantSettings());
     });
 
+    test('the video call microphone is on unless the person turned it off', () {
+      expect(const AssistantSettings().videoCallMic, isTrue);
+      final off = const AssistantSettings().copyWith(videoCallMic: false);
+      expect(off.videoCallMic, isFalse);
+      expect(off, isNot(const AssistantSettings()));
+      expect(off.hashCode, isNot(const AssistantSettings().hashCode));
+      expect(off.copyWith(captions: false).videoCallMic, isFalse);
+      expect(off.copyWith(videoCallMic: true), const AssistantSettings());
+    });
+
     test('copy and compare the choices', () {
       const on = AssistantSettings();
       final off = on.copyWith(spokenReplies: false);
@@ -61,6 +71,40 @@ void main() {
       expect(prefs.readSettings().placeCallsDirectly, isFalse);
     });
 
+    test(
+      'the video call microphone starts on and the choice is kept',
+      () async {
+        final prefs = await _storage();
+        expect(prefs.readSettings().videoCallMic, isTrue);
+        await prefs.writeSettings(const AssistantSettings(videoCallMic: false));
+        expect(prefs.readSettings().videoCallMic, isFalse);
+        final raw = await SharedPreferences.getInstance();
+        expect(raw.getBool(AssistantKeys.videoCallMic), isFalse);
+        await prefs.writeSettings(const AssistantSettings());
+        expect(prefs.readSettings().videoCallMic, isTrue);
+      },
+    );
+
+    test('the choice survives a restart', () async {
+      SharedPreferences.setMockInitialValues({});
+      final first = PrefsAssistantStorage(
+        await SharedPreferences.getInstance(),
+      );
+      await first.writeSettings(const AssistantSettings(videoCallMic: false));
+      final second = PrefsAssistantStorage(
+        await SharedPreferences.getInstance(),
+      );
+      expect(second.readSettings().videoCallMic, isFalse);
+    });
+
+    test(
+      'a video call microphone value that is not a bool reads as on',
+      () async {
+        final prefs = await _storage({AssistantKeys.videoCallMic: 'no'});
+        expect(prefs.readSettings().videoCallMic, isTrue);
+      },
+    );
+
     test('something that is not a bool is read as off', () async {
       final prefs = await _storage({AssistantKeys.placeCallsDirectly: 'yes'});
       expect(prefs.readSettings().placeCallsDirectly, isFalse);
@@ -72,6 +116,7 @@ void main() {
         spokenReplies: false,
         captions: false,
         placeCallsDirectly: true,
+        videoCallMic: false,
         voiceName: 'en-us-x-iom-local',
         voiceLocale: 'en-US',
       );
