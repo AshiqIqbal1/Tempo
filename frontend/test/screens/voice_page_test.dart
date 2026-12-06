@@ -89,6 +89,7 @@ void main() {
     testWidgets('the orb is the colour of the cover, as it is', (tester) async {
       // Too dark to read as text on the page, so the app's accent lightens
       // it. The orb is a picture and keeps the cover's own colour.
+      await tester.runAsync(TestCovers.prepare);
       final handler = FakeHandler()..nowPlaying(track(1, accent: '#1F3A93'));
       await openVoice(tester, handler: handler);
       expect(_orb(tester).accent, const Color(0xFF1F3A93));
