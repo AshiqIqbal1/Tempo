@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tempo/src/assistant/playback.dart';
+import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/assistant/voice_controller.dart';
 import 'package:tempo/src/assistant/voice_ports.dart';
 
@@ -12,6 +14,7 @@ class DictationState {
     this.notice,
     this.canOpenSettings = false,
     this.level = 0,
+    this.musicPaused = false,
   });
 
   /// What has been heard so far, live while the person speaks.
@@ -28,6 +31,10 @@ class DictationState {
   final bool canOpenSettings;
   final double level;
 
+  /// The music is paused because the person is dictating, and comes back when
+  /// they stop. False when it was not playing, or the person changed it.
+  final bool musicPaused;
+
   DictationState copyWith({
     String? text,
     bool? listening,
@@ -36,6 +43,7 @@ class DictationState {
     bool clearNotice = false,
     bool? canOpenSettings,
     double? level,
+    bool? musicPaused,
   }) => DictationState(
     text: text ?? this.text,
     listening: listening ?? this.listening,
@@ -43,6 +51,7 @@ class DictationState {
     notice: clearNotice ? null : notice ?? this.notice,
     canOpenSettings: canOpenSettings ?? this.canOpenSettings,
     level: level ?? this.level,
+    musicPaused: musicPaused ?? this.musicPaused,
   );
 }
 
@@ -51,22 +60,37 @@ final dictationControllerProvider =
 
 /// The microphone button of the chat box: speech into the box, for the person
 /// to read, fix and send. Nothing is sent from here.
+///
+/// A recognizer cannot tell a song from the person, so music that is playing
+/// is paused while it listens, and goes on when listening ends, however it
+/// ends.
 class Dictation extends AutoDisposeNotifier<DictationState> {
   late SpeechInput _input;
   late MicPermission _mic;
+  late PlaybackPort _player;
   int _id = 0;
   bool _disposed = false;
+
+  // Dictation paused the music, on this track, and has not given it back.
+  bool _held = false;
+  int? _heldTrack;
+  Future<void>? _pausing;
 
   @override
   DictationState build() {
     _id = 0;
     _disposed = false;
+    _held = false;
+    _heldTrack = null;
+    _pausing = null;
     _input = ref.read(speechInputProvider);
     _mic = ref.read(micPermissionProvider);
+    _player = ref.read(playbackPortProvider);
     ref.onDispose(() {
       _disposed = true;
       _id++;
       unawaited(_input.cancel());
+      unawaited(_giveBack());
     });
     return const DictationState();
   }
@@ -80,7 +104,7 @@ class Dictation extends AutoDisposeNotifier<DictationState> {
     if (state.listening) {
       _id++;
       await _input.stop();
-      _set(state.copyWith(listening: false, level: 0));
+      _listeningEnded();
       return;
     }
     await _start();
@@ -118,43 +142,47 @@ class Dictation extends AutoDisposeNotifier<DictationState> {
       );
       return;
     }
+    // The song would be heard as speech, so it stops before the recognizer
+    // starts. Whoever ended this start while it waited (a clear, a tap, the
+    // page closing) has given the music back already.
+    await _holdMusic();
+    if (id != _id || _disposed) return;
     _set(
-      DictationState(listening: true, text: state.heardFinal ? '' : state.text),
+      DictationState(
+        listening: true,
+        text: state.heardFinal ? '' : state.text,
+        musicPaused: _held,
+      ),
     );
     unawaited(
       _input.listen(
         onHeard: (heard) {
           if (id != _id) return;
-          _set(
-            state.copyWith(
-              text: heard.text,
-              heardFinal: heard.isFinal,
-              listening: !heard.isFinal,
-              clearNotice: true,
-            ),
+          final next = state.copyWith(
+            text: heard.text,
+            heardFinal: heard.isFinal,
+            listening: !heard.isFinal,
+            clearNotice: true,
           );
+          if (heard.isFinal) {
+            _listeningEnded(from: next);
+          } else {
+            _set(next);
+          }
         },
         onEnd: (end) {
           if (id != _id) return;
           _id++;
           switch (end) {
             case SpeechEnd.finished:
-              _set(state.copyWith(listening: false, level: 0));
+              _listeningEnded();
             case SpeechEnd.nothingHeard:
-              _set(
-                state.copyWith(
-                  listening: false,
-                  level: 0,
-                  notice: "I didn't catch that. Tap the mic to try again.",
-                ),
+              _listeningEnded(
+                notice: "I didn't catch that. Tap the mic to try again.",
               );
             case SpeechEnd.failed:
-              _set(
-                state.copyWith(
-                  listening: false,
-                  level: 0,
-                  notice: "The phone's speech recognition isn't working now",
-                ),
+              _listeningEnded(
+                notice: "The phone's speech recognition isn't working now",
               );
           }
         },
@@ -170,6 +198,60 @@ class Dictation extends AutoDisposeNotifier<DictationState> {
     _id++;
     unawaited(_input.cancel());
     _set(const DictationState());
+    unawaited(_giveBack());
+  }
+
+  /// Listening is over, however it ended: the state is [from] (or the one now)
+  /// with listening off and the music no longer held, and the music goes on.
+  void _listeningEnded({DictationState? from, String? notice}) {
+    if (_disposed) return;
+    _set(
+      (from ?? state).copyWith(
+        listening: false,
+        level: 0,
+        notice: notice,
+        musicPaused: false,
+      ),
+    );
+    unawaited(_giveBack());
+  }
+
+  /// Pauses the music when it is playing, and remembers that dictation did.
+  Future<void> _holdMusic() async {
+    if (_held) return;
+    try {
+      final now = _player.snapshot();
+      final track = now.current;
+      if (!now.playing || track == null) return;
+      _held = true;
+      _heldTrack = track.id;
+      final pausing = _player.pause();
+      _pausing = pausing;
+      await pausing;
+    } on Object {
+      // The music plays on and the person speaks over it: not worth a notice.
+      _held = false;
+      _heldTrack = null;
+    }
+  }
+
+  /// Plays the music again, when dictation paused it and nothing has touched
+  /// the player since: the same track, still paused. A song the person chose
+  /// meanwhile is theirs to leave alone.
+  Future<void> _giveBack() async {
+    if (!_held) return;
+    final track = _heldTrack;
+    _held = false;
+    _heldTrack = null;
+    try {
+      // A pause that is still on its way must land first, or it would land on
+      // top of this.
+      await _pausing;
+      final now = _player.snapshot();
+      if (!now.playing && now.current?.id == track) await _player.resume();
+    } on Object {
+      // The music stays paused; the person can press play.
+    }
   }
 
   Future<void> openSettings() => _mic.openSettings();
