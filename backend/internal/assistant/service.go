@@ -260,7 +260,9 @@ type Turn struct {
 
 	history models.AssistantContext
 	seen    map[int64]bool
-	now     *nowPlaying
+	// albums are the album ids that tools returned earlier in the conversation.
+	albums map[int64]bool
+	now    *nowPlaying
 }
 
 // Begin admits a message: it checks the message, the user's limits, the day's
@@ -292,12 +294,12 @@ func (s *Service) admit(ctx context.Context, userID int64, req ChatRequest, rele
 	if err := s.quota.Check(ctx); err != nil {
 		return nil, err
 	}
-	t := &Turn{s: s, userID: userID, req: req, release: release, seen: map[int64]bool{}}
+	t := &Turn{s: s, userID: userID, req: req, release: release, seen: map[int64]bool{}, albums: map[int64]bool{}}
 	if req.ConversationID != 0 {
 		h, err := s.store.LoadAssistantConversation(ctx, userID, req.ConversationID, s.limits.HistoryTurns)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			return nil, &Error{Status: http.StatusNotFound, Code: "not_found", Message: "That conversation was not found."}
+			return nil, errChatNotFound()
 		case err != nil:
 			return nil, internalError(s.logger, "load the conversation", err)
 		}
@@ -311,6 +313,9 @@ func (s *Service) admit(ctx context.Context, userID int64, req ChatRequest, rele
 				for _, id := range rec.IDs {
 					t.seen[id] = true
 				}
+				for _, id := range rec.Albums {
+					t.albums[id] = true
+				}
 			}
 		}
 	}
@@ -318,9 +323,11 @@ func (s *Service) admit(ctx context.Context, userID int64, req ChatRequest, rele
 	if t.now != nil {
 		if t.now.track != nil {
 			t.seen[t.now.track.ID] = true
+			t.albums[t.now.track.AlbumID] = true
 		}
 		for _, q := range t.now.queue {
 			t.seen[q.ID] = true
+			t.albums[q.AlbumID] = true
 		}
 	}
 	return t, nil
@@ -445,7 +452,7 @@ func (t *Turn) Run(ctx context.Context, sink Sink) (err error) {
 	if err != nil {
 		return fail(err)
 	}
-	rn := newRunner(s.lib, t.userID, t.seen, t.now, newID, func(msg string, args ...any) { s.logger.Warn(msg, args...) })
+	rn := newRunner(s.lib, t.userID, t.seen, t.albums, t.now, newID, func(msg string, args ...any) { s.logger.Warn(msg, args...) })
 	tools := ToolDefs(rn.caps)
 	out := &reply{sink: sink}
 
@@ -485,6 +492,11 @@ func (t *Turn) Run(ctx context.Context, sink Sink) (err error) {
 					return err
 				}
 			}
+			if res.choices != nil {
+				if err := sink.Send(*res.choices); err != nil {
+					return err
+				}
+			}
 			msgs = append(msgs, Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Name, Content: jsonString(res.body)})
 			if tc.Name != "play" && tc.Name != "control_playback" {
 				acting = false
@@ -508,6 +520,15 @@ func (t *Turn) Run(ctx context.Context, sink Sink) (err error) {
 
 	text := out.final()
 	if text == "" {
+		// A model that asked or found nothing and then wrote nothing still owes the
+		// user the sentence, which is the same every time.
+		out.emit(rn.fallbackReply())
+		if out.err != nil {
+			return out.err
+		}
+		text = out.final()
+	}
+	if text == "" {
 		return fail(&Error{Status: http.StatusBadGateway, Code: "empty_reply", Retryable: true,
 			Message: "The assistant did not answer. Try again."})
 	}
@@ -518,6 +539,11 @@ func (t *Turn) Run(ctx context.Context, sink Sink) (err error) {
 	st.conversationID = id
 	if cards := rn.finalCards(); cards != nil {
 		if err := sink.Send(*cards); err != nil {
+			return err
+		}
+	}
+	if miss := rn.missingEvent(); miss != nil {
+		if err := sink.Send(*miss); err != nil {
 			return err
 		}
 	}
@@ -569,7 +595,7 @@ func (t *Turn) save(ctx context.Context, rn *runner, text string, st *turnState)
 	})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return 0, &Error{Status: http.StatusNotFound, Code: "not_found", Message: "That conversation was not found."}
+		return 0, errChatNotFound()
 	case err != nil:
 		return 0, internalError(s.logger, "save the turn", err)
 	}
@@ -772,12 +798,39 @@ func (r *runner) finalCards() *CardsEvent {
 	switch {
 	case len(r.played) > 0:
 		return &CardsEvent{Kind: "played", Items: cardsOf(r.played), Total: len(r.played)}
-	case r.drafted:
+	case r.drafted, r.asked:
+		// A draft or a question has its own cards. The rows of the lookup that came
+		// before them would only repeat what the user is asked to pick from.
 		return nil
 	case len(r.lastRows) > 0:
 		return &CardsEvent{Kind: "results", Items: cardsOf(r.lastRows), Total: max(r.lastTotal, len(r.lastRows))}
 	}
 	return nil
+}
+
+// missingEvent says that what the turn looked for is not in the library, with
+// the closest tracks it offered. It is nil when nothing was missing.
+func (r *runner) missingEvent() *MissingEvent {
+	if r.miss == nil {
+		return nil
+	}
+	closest := make([]Card, 0, len(r.miss.closest))
+	for _, t := range r.miss.closest {
+		closest = append(closest, trackCard(t))
+	}
+	return &MissingEvent{Query: r.miss.query, Closest: closest}
+}
+
+// fallbackReply is the sentence for a turn in which the model asked the user
+// which one they mean, or found nothing, and then said nothing.
+func (r *runner) fallbackReply() string {
+	switch {
+	case r.asked:
+		return "Which one do you mean?"
+	case r.miss != nil && r.miss.query != "":
+		return fmt.Sprintf("I could not find %s in your library.", r.miss.query)
+	}
+	return ""
 }
 
 const maxCards = 10

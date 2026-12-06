@@ -276,6 +276,9 @@ func NewRouter(opts Options) *Router {
 	a.handleV1("GET /assistant/status", a.assistantStatus)
 	a.handleV1("GET /assistant/consent", a.assistantConsent)
 	a.handleV1("POST /assistant/chat", a.assistantChat)
+	// History: the signed-in user's own chats. These read storage and never call a model.
+	a.handleV1("GET /assistant/chats", a.assistantChats)
+	a.handleV1("GET /assistant/chats/{id}", a.assistantChatByID)
 
 	// New in /api/v1 only: what a person said, resolved to an action without a model.
 	a.handleV1("POST /voice/resolve", a.voiceResolve)

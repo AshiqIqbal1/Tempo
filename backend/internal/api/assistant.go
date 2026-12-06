@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/assistant"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 )
 
 // maxChatBodyBytes caps a chat request. A message is at most 2,000 characters.
@@ -41,8 +42,7 @@ func (a *Router) assistantStatus(w http.ResponseWriter, r *http.Request) error {
 // assistantConsent returns the text the app shows before the first use.
 func (a *Router) assistantConsent(w http.ResponseWriter, r *http.Request) error {
 	if a.assistant == nil {
-		return assistantAPIError(&assistant.Error{
-			Status: http.StatusServiceUnavailable, Code: "assistant_unavailable", Message: "The assistant is turned off on this server."})
+		return assistantAPIError(errAssistantOff())
 	}
 	c, err := a.assistant.Consent()
 	if err != nil {
@@ -51,14 +51,52 @@ func (a *Router) assistantConsent(w http.ResponseWriter, r *http.Request) error 
 	return writeJSON(w, r, http.StatusOK, c)
 }
 
+// assistantChats lists the signed-in user's own chats, the one used last first.
+// It reads storage only, so it never calls a model and never uses the quota.
+func (a *Router) assistantChats(w http.ResponseWriter, r *http.Request) error {
+	if a.assistant == nil {
+		return assistantAPIError(errAssistantOff())
+	}
+	chats, err := a.assistant.Chats(r.Context(), principalFrom(r).user.ID)
+	if err != nil {
+		return assistantAPIError(err)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return writeJSON(w, r, http.StatusOK, struct {
+		Items []models.AssistantChatSummary `json:"items"`
+	}{chats})
+}
+
+// assistantChatByID returns one of the user's chats with its words. A chat that
+// is missing and a chat of another user are the same 404.
+func (a *Router) assistantChatByID(w http.ResponseWriter, r *http.Request) error {
+	if a.assistant == nil {
+		return assistantAPIError(errAssistantOff())
+	}
+	id, err := pathID(r, "id", "Chat")
+	if err != nil {
+		return err
+	}
+	chat, err := a.assistant.Chat(r.Context(), principalFrom(r).user.ID, id)
+	if err != nil {
+		return assistantAPIError(err)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return writeJSON(w, r, http.StatusOK, chat)
+}
+
+func errAssistantOff() *assistant.Error {
+	return &assistant.Error{
+		Status: http.StatusServiceUnavailable, Code: "assistant_unavailable", Message: "The assistant is turned off on this server."}
+}
+
 // assistantChat answers one message as a stream of server-sent events. Anything
 // that goes wrong before the first event is the JSON error envelope, and
 // anything after it is an error event. The user is the session's user and
 // nothing in the body can name another.
 func (a *Router) assistantChat(w http.ResponseWriter, r *http.Request) error {
 	if a.assistant == nil || !a.assistant.Enabled() {
-		return assistantAPIError(&assistant.Error{
-			Status: http.StatusServiceUnavailable, Code: "assistant_unavailable", Message: "The assistant is turned off on this server."})
+		return assistantAPIError(errAssistantOff())
 	}
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(chatBodyTimeout))

@@ -88,12 +88,36 @@ func TestAdapterSendsAnOpenAICompatibleStreamingRequest(t *testing.T) {
 		t.Errorf("stream_options = %v, want include_usage", b["stream_options"])
 	}
 	tools, _ := b["tools"].([]any)
-	if len(tools) != 8 {
-		t.Fatalf("%d tools sent, want 8", len(tools))
+	if len(tools) != 9 {
+		t.Fatalf("%d tools sent, want 9", len(tools))
 	}
 	first := tools[0].(map[string]any)
 	if first["type"] != "function" || first["function"].(map[string]any)["name"] == "" {
 		t.Errorf("tool = %v, want the OpenAI function format", first)
+	}
+	// A list of objects reaches the provider whole, and without the strictness
+	// marker that Gemini's schema does not know, at the top or inside.
+	for _, tool := range tools {
+		fn := tool.(map[string]any)["function"].(map[string]any)
+		params := fn["parameters"].(map[string]any)
+		if _, has := params["additionalProperties"]; has {
+			t.Errorf("tool %v sends additionalProperties to Gemini", fn["name"])
+		}
+		if fn["name"] != "offer_choices" {
+			continue
+		}
+		choices := params["properties"].(map[string]any)["choices"].(map[string]any)
+		item := choices["items"].(map[string]any)
+		itemProps := item["properties"].(map[string]any)
+		if choices["type"] != "array" || choices["minItems"] != float64(2) || choices["maxItems"] != float64(4) || item["type"] != "object" {
+			t.Errorf("offer_choices choices = %v, want an array of 2 to 4 objects", choices)
+		}
+		if kind := itemProps["kind"].(map[string]any); fmt.Sprint(kind["enum"]) != "[track album]" {
+			t.Errorf("kind = %v", kind)
+		}
+		if _, has := item["additionalProperties"]; has {
+			t.Error("an item sends additionalProperties to Gemini")
+		}
 	}
 	msgs, _ := b["messages"].([]any)
 	if len(msgs) != 4 {

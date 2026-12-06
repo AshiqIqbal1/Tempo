@@ -229,3 +229,59 @@ func (db *DB) AddAssistantTokens(ctx context.Context, day, model string, in, out
 			tokens_out = tokens_out + excluded.tokens_out`, day, model, in, out)
 	return err
 }
+
+// ListAssistantChats returns the user's chats, the one used last first, at
+// most limit of them. The list is empty, not nil, for a user with no chats. It
+// reads no message text, only the number of questions each chat holds.
+func (db *DB) ListAssistantChats(ctx context.Context, userID int64, limit int) ([]models.AssistantChatSummary, error) {
+	rows, err := db.read.QueryContext(ctx, `
+		SELECT c.id, c.title, c.updated_at,
+		       (SELECT COUNT(*) FROM assistant_messages m WHERE m.conversation_id = c.id AND m.role = 'user')
+		FROM assistant_conversations c
+		WHERE c.user_id = ?
+		ORDER BY c.updated_at DESC, c.id DESC LIMIT ?`, userID, max(limit, 1))
+	if err != nil {
+		return nil, err
+	}
+	out, err := collect(rows, func(r *sql.Rows) (models.AssistantChatSummary, error) {
+		var s models.AssistantChatSummary
+		var at int64
+		err := r.Scan(&s.ID, &s.Title, &at, &s.Turns)
+		s.UpdatedAt = time.Unix(at, 0).UTC()
+		return s, err
+	})
+	if out == nil {
+		out = []models.AssistantChatSummary{}
+	}
+	return out, err
+}
+
+// AssistantChat returns one chat with its words in order. It returns
+// sql.ErrNoRows when the chat does not exist or belongs to another user, the
+// same as LoadAssistantConversation, so one user's ids tell another nothing.
+func (db *DB) AssistantChat(ctx context.Context, userID, chatID int64) (models.AssistantChat, error) {
+	out := models.AssistantChat{ID: chatID, Messages: []models.AssistantChatMessage{}}
+	if err := db.read.QueryRowContext(ctx,
+		"SELECT title FROM assistant_conversations WHERE id = ? AND user_id = ?", chatID, userID).Scan(&out.Title); err != nil {
+		return models.AssistantChat{}, err
+	}
+	rows, err := db.read.QueryContext(ctx,
+		"SELECT role, text FROM assistant_messages WHERE conversation_id = ? ORDER BY seq", chatID)
+	if err != nil {
+		return models.AssistantChat{}, err
+	}
+	msgs, err := collect(rows, func(r *sql.Rows) (models.AssistantChatMessage, error) {
+		var m models.AssistantChatMessage
+		return m, r.Scan(&m.Role, &m.Text)
+	})
+	if err != nil {
+		return models.AssistantChat{}, err
+	}
+	for _, m := range msgs {
+		if m.Role == "user" {
+			out.Turns++
+		}
+		out.Messages = append(out.Messages, m)
+	}
+	return out, nil
+}

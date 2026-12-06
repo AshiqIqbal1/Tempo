@@ -47,6 +47,34 @@ type CardsEvent struct {
 	Total int    `json:"total"`
 }
 
+// ChoiceItem is one candidate the assistant asks the user to pick between. Kind
+// is "track" or "album". The card fields are the track's. For an album they
+// describe the album instead: ID is its first track (covers load by track id),
+// Title and Album are the album's title, Seconds is its whole length, and
+// Tracks holds its tracks, which is what Play plays.
+type ChoiceItem struct {
+	Kind string `json:"kind"`
+	Card
+	// Reason says why this one may be what was meant, such as "You played it last".
+	Reason string `json:"reason"`
+	Tracks []Card `json:"tracks,omitempty"`
+}
+
+// ChoicesEvent is the assistant asking which of 2 to 4 candidates the user
+// means. Nothing plays until the user taps one. Question is empty: the reply
+// text, which the model writes right after, is the question.
+type ChoicesEvent struct {
+	Question string       `json:"question"`
+	Items    []ChoiceItem `json:"items"`
+}
+
+// MissingEvent says that what was asked for is not in the library. Closest are
+// the nearest tracks the library does have, at most five, and may be none.
+type MissingEvent struct {
+	Query   string `json:"query"`
+	Closest []Card `json:"closest"`
+}
+
 // ActionEvent asks the app to act. Type is "play" or "control". The app owns
 // the queue and deduplicates by ActionID.
 type ActionEvent struct {
@@ -101,6 +129,8 @@ type ErrorEvent struct {
 func (StatusEvent) EventName() string  { return "status" }
 func (DeltaEvent) EventName() string   { return "delta" }
 func (CardsEvent) EventName() string   { return "cards" }
+func (ChoicesEvent) EventName() string { return "choices" }
+func (MissingEvent) EventName() string { return "missing" }
 func (ActionEvent) EventName() string  { return "action" }
 func (ConfirmEvent) EventName() string { return "confirm" }
 func (DoneEvent) EventName() string    { return "done" }

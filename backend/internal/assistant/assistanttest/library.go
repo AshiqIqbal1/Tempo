@@ -18,6 +18,7 @@ type Library struct {
 	history  assistant.HistoryResult
 	histBy   map[string][]assistant.HistoryRow
 	searches []assistant.SearchParams
+	closest  []string
 	histUser []int64
 }
 
@@ -145,6 +146,57 @@ next:
 		out = out[:p.Limit]
 	}
 	return assistant.SearchResult{Total: total, Tracks: out}, nil
+}
+
+// Closest finds the tracks that share a word with text: a word of three letters
+// or more that starts a word of the title, artist or album, or is started by
+// one. The tracks that share more words come first, then the earlier ones.
+func (l *Library) Closest(_ context.Context, text string, limit int) ([]assistant.Track, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closest = append(l.closest, text)
+	var words []string
+	for _, w := range strings.Fields(fold(text)) {
+		if len(w) >= 3 {
+			words = append(words, w)
+		}
+	}
+	type hit struct {
+		t       assistant.Track
+		matched int
+	}
+	var hits []hit
+	for _, t := range l.tracks {
+		tokens := strings.Fields(fold(t.Title + " " + t.Artist + " " + t.Album))
+		matched := 0
+		for _, w := range words {
+			for _, tok := range tokens {
+				if strings.HasPrefix(tok, w) || strings.HasPrefix(w, tok) && len(tok) >= 3 {
+					matched++
+					break
+				}
+			}
+		}
+		if matched > 0 {
+			hits = append(hits, hit{t, matched})
+		}
+	}
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].matched > hits[j].matched })
+	var out []assistant.Track
+	for _, h := range hits {
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+		out = append(out, h.t)
+	}
+	return out, nil
+}
+
+// ClosestTexts returns the text of every closest search that was run.
+func (l *Library) ClosestTexts() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.closest...)
 }
 
 func (l *Library) Album(_ context.Context, p assistant.AlbumParams) (assistant.AlbumResult, error) {

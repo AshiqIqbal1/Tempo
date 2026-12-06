@@ -283,3 +283,114 @@ func TestAttemptsAreCountedPerDayAndModel(t *testing.T) {
 		t.Errorf("token totals = %d in, %d out, %v; want 200 and 50", in, out, err)
 	}
 }
+
+// History: the list holds the user's own chats, newest first, with the number
+// of questions each one holds.
+func TestListAssistantChatsIsNewestFirstAndOnlyTheUsersOwn(t *testing.T) {
+	database, _ := openTestDB(t)
+	ann := mustUser(t, database, "ann", models.RoleUser)
+	bob := mustUser(t, database, "bob", models.RoleUser)
+
+	first, _ := database.AppendAssistantTurn(bg, turn(ann.ID, 0, "play radiohead", "Playing OK Computer.", t0))
+	second, _ := database.AppendAssistantTurn(bg, turn(ann.ID, 0, "what is playing", "Airbag.", t0.Add(time.Hour)))
+	// A later turn in the older chat moves it to the top.
+	if _, err := database.AppendAssistantTurn(bg, turn(ann.ID, first, "next one", "Skipping.", t0.Add(2*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.AppendAssistantTurn(bg, turn(bob.ID, 0, "bob's secret", "ok", t0.Add(3*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := database.ListAssistantChats(bg, ann.ID, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("ann sees %d chats, want her 2: %+v", len(got), got)
+	}
+	if got[0].ID != first || got[0].Title != "play radiohead" || got[0].Turns != 2 || !got[0].UpdatedAt.Equal(t0.Add(2*time.Hour)) {
+		t.Errorf("newest chat = %+v, want the older chat that was used last, with 2 turns", got[0])
+	}
+	if got[1].ID != second || got[1].Turns != 1 {
+		t.Errorf("second chat = %+v, want chat %d with 1 turn", got[1], second)
+	}
+	if got[0].UpdatedAt.Location() != time.UTC {
+		t.Errorf("updated_at is in %v, want UTC", got[0].UpdatedAt.Location())
+	}
+}
+
+func TestListAssistantChatsIsEmptyNotNilForANewUserAndHonoursTheLimit(t *testing.T) {
+	database, _ := openTestDB(t)
+	ann := mustUser(t, database, "ann", models.RoleUser)
+	got, err := database.ListAssistantChats(bg, ann.ID, 50)
+	if err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("a user with no chats gets %#v, %v; want an empty, non-nil list", got, err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := database.AppendAssistantTurn(bg, turn(ann.ID, 0, fmt.Sprintf("q%d", i), "a", t0.Add(time.Duration(i)*time.Minute))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err = database.ListAssistantChats(bg, ann.ID, 3)
+	if err != nil || len(got) != 3 || got[0].Title != "q4" || got[2].Title != "q2" {
+		t.Errorf("limit 3 gives %+v, %v; want q4, q3, q2", got, err)
+	}
+}
+
+// Two chats updated in the same second keep a stable order: the later id first.
+func TestListAssistantChatsBreaksTiesByNewestId(t *testing.T) {
+	database, _ := openTestDB(t)
+	ann := mustUser(t, database, "ann", models.RoleUser)
+	a, _ := database.AppendAssistantTurn(bg, turn(ann.ID, 0, "a", "a", t0))
+	b, _ := database.AppendAssistantTurn(bg, turn(ann.ID, 0, "b", "b", t0))
+	got, err := database.ListAssistantChats(bg, ann.ID, 50)
+	if err != nil || len(got) != 2 || got[0].ID != b || got[1].ID != a {
+		t.Errorf("chats = %+v, %v; want %d then %d", got, err, b, a)
+	}
+}
+
+func TestAssistantChatReturnsTheWordsInOrder(t *testing.T) {
+	database, _ := openTestDB(t)
+	ann := mustUser(t, database, "ann", models.RoleUser)
+	id, _ := database.AppendAssistantTurn(bg, turn(ann.ID, 0, "play radiohead", "Playing OK Computer.", t0))
+	if _, err := database.AppendAssistantTurn(bg, turn(ann.ID, id, "next one", "Skipping.", t0.Add(time.Minute))); err != nil {
+		t.Fatal(err)
+	}
+
+	chat, err := database.AssistantChat(bg, ann.ID, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chat.ID != id || chat.Title != "play radiohead" || chat.Turns != 2 {
+		t.Errorf("chat = %+v", chat)
+	}
+	want := []models.AssistantChatMessage{
+		{Role: "user", Text: "play radiohead"}, {Role: "assistant", Text: "Playing OK Computer."},
+		{Role: "user", Text: "next one"}, {Role: "assistant", Text: "Skipping."},
+	}
+	if fmt.Sprint(chat.Messages) != fmt.Sprint(want) {
+		t.Errorf("messages = %v, want %v", chat.Messages, want)
+	}
+}
+
+// The same answer for a chat that does not exist and for another user's chat,
+// so one user's ids tell another nothing.
+func TestAssistantChatOfAnotherUserIsTheSameAsAMissingOne(t *testing.T) {
+	database, _ := openTestDB(t)
+	ann := mustUser(t, database, "ann", models.RoleUser)
+	bob := mustUser(t, database, "bob", models.RoleUser)
+	id, _ := database.AppendAssistantTurn(bg, turn(ann.ID, 0, "ann's private question", "ann's answer", t0))
+
+	for name, c := range map[string]struct{ user, chat int64 }{
+		"another user's chat": {bob.ID, id},
+		"a chat that is gone": {ann.ID, id + 100},
+	} {
+		got, err := database.AssistantChat(bg, c.user, c.chat)
+		if !errors.Is(err, sql.ErrNoRows) {
+			t.Errorf("%s: err = %v, want sql.ErrNoRows", name, err)
+		}
+		if len(got.Messages) != 0 || got.Title != "" {
+			t.Errorf("%s: returned %+v, want nothing", name, got)
+		}
+	}
+}

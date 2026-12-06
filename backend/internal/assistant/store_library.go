@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -50,6 +51,14 @@ func (l *StoreLibrary) Search(_ context.Context, p SearchParams) (SearchResult, 
 		return SearchResult{}, err
 	}
 	return SearchResult{Total: total, Tracks: fromModels(tracks)}, nil
+}
+
+func (l *StoreLibrary) Closest(_ context.Context, text string, limit int) ([]Track, error) {
+	tracks, err := l.store.ClosestTracks(text, limit)
+	if errors.Is(err, db.ErrInvalidQuery) {
+		return nil, nil // text that cannot be searched has nothing close
+	}
+	return fromModels(tracks), err
 }
 
 const albumLookupLimit = 6
