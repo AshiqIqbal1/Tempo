@@ -38,7 +38,7 @@ Two-step verification is optional and per account: a six digit code from an auth
  "mfa_token":"R2f...","mfa_expires_at":"2026-12-04T09:05:00Z"}
 ```
 
-The reply is `Cache-Control: no-store`. The challenge is not a session. It lasts five minutes, takes five wrong codes, and is used up by the first right one. A wrong password is the same `401 invalid_credentials` for every account, so nothing says whether an account has two-step verification. An account that has it never gets a session without the code: if the server cannot check codes (no key, see the README), the answer is `503 mfa_unavailable`.
+The reply is `Cache-Control: no-store`. The challenge is not a session. It lasts five minutes, takes five wrong codes, and is used up by the first right one. A wrong password is the same `401 invalid_credentials` for every account, so nothing says whether an account has two-step verification. An account that has it never gets a session without the code: if the server cannot check codes (no key, see the README), the answer is `503 mfa_unavailable`. That holds for a sign-in that checked the password just before two-step verification was turned on, too: its session is written only while the account still has it off, and otherwise the sign-in gets the challenge.
 
 `POST /api/v1/login/mfa` takes `{"mfa_token":"...","code":"123456","device_name":"Pixel 8"}`, or `backup_code` in place of `code` (a backup code is also accepted in `code`; `backup_code` takes only backup codes), and answers with the same `200 {"token","expires_at","user"}` as a password sign-in. Send `code` or `backup_code`, not both. An expired, used, dead, malformed or unknown `mfa_token`, and one whose account was disabled, deleted or reset since the password step, all get the same `401 mfa_challenge_expired`, and the person enters the password again.
 
@@ -48,9 +48,9 @@ The reply is `Cache-Control: no-store`. The challenge is not a session. It lasts
 |-------|------|-------|
 | `GET /api/v1/me/mfa` | none | `{"enabled":true,"enabled_at":"...","backup_codes_remaining":10}`. `enabled_at` is `null` while it is off. Never a key, a link or a code. |
 | `POST /api/v1/me/mfa/enroll` | `{"password":"..."}` | `200 {"secret","uri","expires_at"}`: the key as upper case base32 without padding, the `otpauth://totp/Tempo:<user>?secret=...&issuer=Tempo&algorithm=SHA1&digits=6&period=30` link, and when the setup times out (15 minutes). `Cache-Control: no-store`. It turns nothing on. Asking again replaces the key. |
-| `POST /api/v1/me/mfa/enroll/confirm` | `{"code":"123456"}` | `200 {"backup_codes":[...10 strings]}`, once, `Cache-Control: no-store`. A code from the authenticator only; a backup code never confirms. Turns it on and ends every other session of the account. |
+| `POST /api/v1/me/mfa/enroll/confirm` | `{"code":"123456"}` | `200 {"backup_codes":[...10 strings]}`, once, `Cache-Control: no-store`. A code from the authenticator only; a backup code never confirms. Turns it on and ends every other session of the account in the same step: if they cannot be ended, nothing is turned on (`500`), no codes are shown, and the same code works on a retry. |
 | `POST /api/v1/me/mfa/backup-codes` | `{"password":"...","code":"..."}` | `200 {"backup_codes":[...10 strings]}`, once, `Cache-Control: no-store`. The old codes stop working in the same moment. The code may be a TOTP code or a backup code. |
-| `POST /api/v1/me/mfa/disable` | `{"password":"...","code":"..."}` | `204`. Deletes the key and the backup codes and ends every other session. The code may be a TOTP code or a backup code. |
+| `POST /api/v1/me/mfa/disable` | `{"password":"...","code":"..."}` | `204`. Deletes the key and the backup codes and ends every other session in the same step: if they cannot be ended, it stays on (`500`) and the same code works on a retry. The code may be a TOTP code or a backup code. |
 
 There is no way to read the backup codes again; only how many are left. The current session is never ended by these routes.
 

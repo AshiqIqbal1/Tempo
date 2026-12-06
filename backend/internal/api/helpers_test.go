@@ -129,11 +129,38 @@ func (c *testClock) Advance(d time.Duration) {
 type spyHasher struct {
 	*auth.Hasher
 	verifies, dummies atomic.Int32
+	gate              atomic.Pointer[verifyGate]
+}
+
+// verifyGate holds one password check after it has run: reached closes when the
+// check is done and the request is waiting, release lets it go on. It lets a
+// test finish another request while a sign-in sits between its password check
+// and the session it is about to write.
+type verifyGate struct {
+	reached, release chan struct{}
+	once             sync.Once
+}
+
+// let releases the held check. It is safe to call twice.
+func (g *verifyGate) let() { g.once.Do(func() { close(g.release) }) }
+
+// hold arms the gate for the next password check only.
+func (s *spyHasher) hold(t *testing.T) *verifyGate {
+	t.Helper()
+	g := &verifyGate{reached: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(g.let)
+	s.gate.Store(g)
+	return g
 }
 
 func (s *spyHasher) Verify(ctx context.Context, encoded, password string) (bool, bool, error) {
 	s.verifies.Add(1)
-	return s.Hasher.Verify(ctx, encoded, password)
+	ok, stale, err := s.Hasher.Verify(ctx, encoded, password)
+	if g := s.gate.Swap(nil); g != nil {
+		close(g.reached)
+		<-g.release
+	}
+	return ok, stale, err
 }
 
 func (s *spyHasher) VerifyDummy(ctx context.Context, password string) error {

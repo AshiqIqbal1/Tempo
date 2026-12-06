@@ -88,7 +88,7 @@ func (w *mfaWorld) account(name, role string, enrol bool) enrolled {
 	codes, hashes, _ := mfa.NewBackupCodes()
 	e.backups = codes
 	code, _ := mfa.ParseCode(totp.CodeAt(e.secret, w.now))
-	if err := w.d.ConfirmMFAEnrollment(u.ID, code, hashes, w.now, w.ring); err != nil {
+	if err := w.d.ConfirmMFAEnrollment(u.ID, code, hashes, w.now, w.ring, tokenHash); err != nil {
 		w.t.Fatal(err)
 	}
 	return e

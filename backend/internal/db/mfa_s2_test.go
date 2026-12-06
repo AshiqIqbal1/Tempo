@@ -25,7 +25,7 @@ func TestConfirmingNeverAcceptsABackupCode(t *testing.T) {
 	if err := e.db.inTx(func(tx *sql.Tx) error { return insertBackupCodes(tx, e.user.ID, backupHashes(1)) }); err != nil {
 		t.Fatal(err)
 	}
-	err := e.db.ConfirmMFAEnrollment(e.user.ID, backupCodeOf(0), backupHashes(10), e.now, e.open)
+	err := e.db.ConfirmMFAEnrollment(e.user.ID, backupCodeOf(0), backupHashes(10), e.now, e.open, nil)
 	if !errors.Is(err, ErrMFAInvalidCode) {
 		t.Fatalf("confirm with a backup code: %v, want ErrMFAInvalidCode", err)
 	}
@@ -36,7 +36,7 @@ func TestConfirmingNeverAcceptsABackupCode(t *testing.T) {
 		t.Errorf("failures = %d, want the attempt counted once", f)
 	}
 	// The pending secret is still usable with a real code.
-	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open); err != nil {
+	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open, nil); err != nil {
 		t.Errorf("confirm with the code of the pending secret: %v", err)
 	}
 }
@@ -132,11 +132,11 @@ func TestTheLockoutIsReportedAtTheChallengeAndTheConfirmToo(t *testing.T) {
 	e2 := newMFAEnv(t)
 	e2.start()
 	for i := 0; i < MFAMaxFailures-1; i++ {
-		if err := e2.db.ConfirmMFAEnrollment(e2.user.ID, e2.wrong(), backupHashes(10), e2.now, e2.open); !errors.Is(err, ErrMFAInvalidCode) {
+		if err := e2.db.ConfirmMFAEnrollment(e2.user.ID, e2.wrong(), backupHashes(10), e2.now, e2.open, nil); !errors.Is(err, ErrMFAInvalidCode) {
 			t.Fatalf("confirm guess %d: %v", i+1, err)
 		}
 	}
-	err = e2.db.ConfirmMFAEnrollment(e2.user.ID, e2.wrong(), backupHashes(10), e2.now, e2.open)
+	err = e2.db.ConfirmMFAEnrollment(e2.user.ID, e2.wrong(), backupHashes(10), e2.now, e2.open, nil)
 	if !errors.As(err, &lo) || lo.UserID != e2.user.ID {
 		t.Errorf("the confirm guess that starts a lock: %v", err)
 	}
@@ -204,9 +204,9 @@ func TestClearingTheLockOfAPendingEnrollmentKeepsThePendingSecret(t *testing.T) 
 	e := newMFAEnv(t)
 	e.start()
 	for i := 0; i < MFAMaxFailures; i++ {
-		_ = e.db.ConfirmMFAEnrollment(e.user.ID, e.wrong(), backupHashes(10), e.now, e.open)
+		_ = e.db.ConfirmMFAEnrollment(e.user.ID, e.wrong(), backupHashes(10), e.now, e.open, nil)
 	}
-	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open); !errors.Is(err, ErrMFALocked) {
+	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open, nil); !errors.Is(err, ErrMFALocked) {
 		t.Fatalf("confirm while locked: %v", err)
 	}
 	if had, err := e.db.ClearMFALock(e.user.ID); err != nil || !had {
@@ -215,7 +215,7 @@ func TestClearingTheLockOfAPendingEnrollmentKeepsThePendingSecret(t *testing.T) 
 	if st := e.status(); !st.Pending || st.Enabled {
 		t.Errorf("status = %+v, want the enrollment still pending", st)
 	}
-	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open); err != nil {
+	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open, nil); err != nil {
 		t.Errorf("confirm after the unlock: %v", err)
 	}
 }
@@ -273,12 +273,12 @@ func TestUsersCarryWhetherTwoStepVerificationIsOn(t *testing.T) {
 	e.start()
 	check("pending", false) // nothing is enforced until the confirmation
 	e.advance(0)
-	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open); err != nil {
+	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open, tok); err != nil {
 		t.Fatal(err)
 	}
 	check("on", true)
 	e.advance(1)
-	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open); err != nil {
+	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, tok); err != nil {
 		t.Fatal(err)
 	}
 	check("off again", false)

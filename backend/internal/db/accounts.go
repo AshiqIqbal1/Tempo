@@ -252,6 +252,29 @@ func (db *DB) CreateSession(s NewSession) error {
 	return err
 }
 
+// CreatePasswordSession stores the session of a sign-in that had only the
+// password, and reports whether it did. It stores nothing, and reports false,
+// when the account has two-step verification on, so a sign-in can never turn a
+// password into a session for an account that needs a code.
+//
+// The check and the insert are one statement, and writes are serialised, so the
+// insert lands either before a confirmation of two-step verification, which then
+// ends it with the other sessions, or after, and is refused. That closes the gap
+// a sign-in has between reading the account and writing its session, which is as
+// long as the password check.
+func (db *DB) CreatePasswordSession(s NewSession) (bool, error) {
+	res, err := db.write.Exec(`
+		INSERT INTO sessions (token_hash, user_id, created_at, last_used_at, expires_at, device_name)
+		SELECT ?, ?, ?, ?, ?, ?
+		WHERE NOT EXISTS (SELECT 1 FROM user_mfa WHERE user_id = ? AND confirmed_at IS NOT NULL)`,
+		s.TokenHash, s.UserID, s.CreatedAt.Unix(), s.CreatedAt.Unix(), s.ExpiresAt.Unix(), s.DeviceName, s.UserID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // GetSession returns the user a session belongs to. It returns sql.ErrNoRows
 // when there is no such session, it has expired at now, or its user is
 // disabled. The lookup is an indexed read that never waits for a writer.

@@ -342,7 +342,13 @@ func (db *DB) StartMFAEnrollment(userID int64, sealed []byte, keyID string, now 
 // two-step verification is already on (so of two simultaneous confirmations
 // exactly one succeeds), and ErrMFAEnrollmentExpired once MFAEnrollmentTTL has
 // passed since the start; none of these three counts as a wrong code.
-func (db *DB) ConfirmMFAEnrollment(userID int64, code MFACode, backupHashes [][]byte, now time.Time, open MFAOpener) error {
+//
+// Turning it on ends every other session of the account in the same
+// transaction: keepSession is the hash of the one that stays (nil keeps none).
+// There is no moment in which it is on and an older session lives, and if the
+// sessions cannot be ended nothing changes at all: not the setup, not the backup
+// codes, not the use of the code.
+func (db *DB) ConfirmMFAEnrollment(userID int64, code MFACode, backupHashes [][]byte, now time.Time, open MFAOpener, keepSession []byte) error {
 	var v verdict
 	err := db.inTx(func(tx *sql.Tx) error {
 		row, err := loadMFARow(tx, userID)
@@ -371,12 +377,26 @@ func (db *DB) ConfirmMFAEnrollment(userID int64, code MFACode, backupHashes [][]
 		if _, err := tx.Exec("DELETE FROM mfa_backup_codes WHERE user_id = ?", userID); err != nil {
 			return err
 		}
-		return insertBackupCodes(tx, userID, backupHashes)
+		if err := insertBackupCodes(tx, userID, backupHashes); err != nil {
+			return err
+		}
+		return endSessions(tx, userID, keepSession)
 	})
 	if err != nil {
 		return err
 	}
 	return v.err(userID)
+}
+
+// endSessions deletes every session of a user except the one with the hash keep
+// (nil keeps none), inside tx.
+func endSessions(tx *sql.Tx, userID int64, keep []byte) error {
+	if len(keep) == 0 {
+		_, err := tx.Exec("DELETE FROM sessions WHERE user_id = ?", userID)
+		return err
+	}
+	_, err := tx.Exec("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", userID, keep)
+	return err
 }
 
 // VerifyMFA checks a code of an account that has two-step verification on, for
@@ -408,7 +428,9 @@ func (db *DB) VerifyMFA(userID int64, code MFACode, now time.Time, open MFAOpene
 // ErrMFAChallengeInvalid covers a challenge that is unknown, malformed, expired
 // (now at or after its expiry), used up, dead, or whose account was disabled,
 // deleted or reset since. None of those counts as a wrong code. An account that
-// is locked gets a *MFALockedError and the challenge keeps its attempts.
+// is locked gets a *MFALockedError and the challenge keeps its attempts. With any
+// other error the account's id is returned too once the challenge was found, so
+// the caller can log whose code it was; for a challenge that is not valid it is 0.
 func (db *DB) VerifyMFAChallenge(tokenHash []byte, code MFACode, now time.Time, open MFAOpener) (int64, MFAMethod, error) {
 	if len(tokenHash) != 32 {
 		return 0, 0, ErrMFAChallengeInvalid
@@ -459,10 +481,13 @@ func (db *DB) VerifyMFAChallenge(tokenHash []byte, code MFACode, now time.Time, 
 		return err
 	})
 	if err != nil {
-		return 0, 0, err
+		if errors.Is(err, ErrMFAChallengeInvalid) {
+			return 0, 0, err // not a challenge of anyone's: say nothing about an account
+		}
+		return userID, 0, err
 	}
 	if err := v.err(userID); err != nil {
-		return 0, 0, err
+		return userID, 0, err
 	}
 	return userID, v.method, nil
 }
@@ -499,9 +524,13 @@ func (db *DB) CreateMFAChallenge(tokenHash []byte, userID int64, now time.Time) 
 
 // DisableMFA turns two-step verification off for an account whose code checks
 // out, and deletes its secret, its backup codes, its challenges and its lock.
-// A wrong code changes nothing but the failure count. It does not end any
-// session; see DeleteSessions.
-func (db *DB) DisableMFA(userID int64, code MFACode, now time.Time, open MFAOpener) error {
+// A wrong code changes nothing but the failure count.
+//
+// Turning it off ends every other session of the account in the same
+// transaction: keepSession is the hash of the one that stays (nil keeps none).
+// If the sessions cannot be ended it stays on, with its secret, its backup codes
+// and the code unspent.
+func (db *DB) DisableMFA(userID int64, code MFACode, now time.Time, open MFAOpener, keepSession []byte) error {
 	var v verdict
 	err := db.inTx(func(tx *sql.Tx) error {
 		row, err := loadEnrolled(tx, userID)
@@ -511,7 +540,10 @@ func (db *DB) DisableMFA(userID int64, code MFACode, now time.Time, open MFAOpen
 		if v, err = verifyMFACode(tx, userID, row, code, now, open); err != nil || !v.ok {
 			return err
 		}
-		return deleteMFA(tx, userID)
+		if err := deleteMFA(tx, userID); err != nil {
+			return err
+		}
+		return endSessions(tx, userID, keepSession)
 	})
 	if err != nil {
 		return err

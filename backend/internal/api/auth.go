@@ -189,21 +189,41 @@ type sessionBody struct {
 // issueSession opens a session for user and replies with its token, the only
 // time the token exists outside the client. The reply is not cacheable.
 func (a *Router) issueSession(w http.ResponseWriter, r *http.Request, status int, user models.User, deviceName string) error {
+	_, err := a.issueSessionWith(w, r, status, user, deviceName, func(s db.NewSession) (bool, error) {
+		return true, a.store.CreateSession(s)
+	})
+	return err
+}
+
+// issuePasswordSession is issueSession for a sign-in that had the password and
+// nothing else. The session is stored only while the account does not have
+// two-step verification on, checked at the moment of the insert, because the
+// password check takes long enough for the account to turn it on meanwhile. It
+// reports false, and has replied nothing, when the account has it on now.
+func (a *Router) issuePasswordSession(w http.ResponseWriter, r *http.Request, user models.User, deviceName string) (bool, error) {
+	return a.issueSessionWith(w, r, http.StatusOK, user, deviceName, a.store.CreatePasswordSession)
+}
+
+func (a *Router) issueSessionWith(w http.ResponseWriter, r *http.Request, status int, user models.User, deviceName string,
+	create func(db.NewSession) (bool, error)) (bool, error) {
 	token, hash, err := auth.NewToken()
 	if err != nil {
-		return internalError(err)
+		return false, internalError(err)
 	}
 	now := a.now()
 	if err := a.store.PurgeSessions(now); err != nil {
 		a.logger.Warn("could not purge expired sessions", "request_id", infoFrom(r).id, "error", err)
 	}
 	expires := now.Add(sessionTTL)
-	err = a.store.CreateSession(db.NewSession{TokenHash: hash, UserID: user.ID, DeviceName: deviceName, CreatedAt: now, ExpiresAt: expires})
+	stored, err := create(db.NewSession{TokenHash: hash, UserID: user.ID, DeviceName: deviceName, CreatedAt: now, ExpiresAt: expires})
 	if err != nil {
-		return internalError(err)
+		return false, internalError(err)
+	}
+	if !stored {
+		return false, nil
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return writeJSON(w, r, status, sessionBody{Token: token, ExpiresAt: expires, User: user})
+	return true, writeJSON(w, r, status, sessionBody{Token: token, ExpiresAt: expires, User: user})
 }
 
 // ---- rate limiting ----
@@ -388,11 +408,16 @@ func (a *Router) login(w http.ResponseWriter, r *http.Request) error {
 	if stale {
 		a.rehash(r, user.ID, body.Password)
 	}
-	if user.MFAEnabled {
-		// The password is the first step only: no session until the code.
-		return a.mfaChallengeFor(w, r, user, device)
+	if !user.MFAEnabled {
+		issued, err := a.issuePasswordSession(w, r, user, device)
+		if err != nil || issued {
+			return err
+		}
+		// Two-step verification was turned on after the account was read, while
+		// the password was being checked. The password is not enough any more.
 	}
-	return a.issueSession(w, r, http.StatusOK, user, device)
+	// The password is the first step only: no session until the code.
+	return a.mfaChallengeFor(w, r, user, device)
 }
 
 func (a *Router) signInFailed(r *http.Request) error {

@@ -236,17 +236,6 @@ func (a *Router) confirmPassword(r *http.Request, p *principal, password string)
 	return nil
 }
 
-// endOtherSessions signs the person out everywhere but here, after two-step
-// verification was turned on or off. The change is already made when this runs,
-// so a failure is logged and not turned into an error: the person must still get
-// the backup codes the confirmation just issued.
-func (a *Router) endOtherSessions(r *http.Request, p *principal) {
-	if err := a.store.DeleteSessions(p.user.ID, p.tokenHash); err != nil {
-		a.logger.Error("could not end the other sessions after a change to two-step verification",
-			"request_id", infoFrom(r).id, "user_id", p.user.ID, "error", err)
-	}
-}
-
 // ---- status and enrolment ----
 
 // mfaStatusBody is the reply of GET /me/mfa. It never carries a secret, a link
@@ -346,10 +335,9 @@ func (a *Router) mfaEnrollConfirm(w http.ResponseWriter, r *http.Request) error 
 		return internalError(err)
 	}
 	p := principalFrom(r)
-	if err := a.store.ConfirmMFAEnrollment(p.user.ID, code, hashes, a.now(), a.mfaOpener()); err != nil {
+	if err := a.store.ConfirmMFAEnrollment(p.user.ID, code, hashes, a.now(), a.mfaOpener(), p.tokenHash); err != nil {
 		return a.mfaError(r, p.user.ID, err)
 	}
-	a.endOtherSessions(r, p)
 	a.logger.Info("two-step verification turned on", "request_id", infoFrom(r).id, "user_id", p.user.ID)
 	w.Header().Set("Cache-Control", "no-store")
 	return writeJSON(w, r, http.StatusOK, backupCodesBody{BackupCodes: codes})
@@ -408,10 +396,9 @@ func (a *Router) mfaDisable(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	p := principalFrom(r)
-	if err := a.store.DisableMFA(p.user.ID, code, a.now(), a.mfaOpener()); err != nil {
+	if err := a.store.DisableMFA(p.user.ID, code, a.now(), a.mfaOpener(), p.tokenHash); err != nil {
 		return a.mfaError(r, p.user.ID, err)
 	}
-	a.endOtherSessions(r, p)
 	a.logger.Info("two-step verification turned off", "request_id", infoFrom(r).id, "user_id", p.user.ID)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -435,8 +422,16 @@ func (a *Router) mfaChallengeFor(w http.ResponseWriter, r *http.Request, user mo
 	switch {
 	case errors.Is(err, db.ErrMFANotEnabled):
 		// Turned off between the password check and now: the password was the
-		// whole sign-in, as it is for any account without it.
-		return a.issueSession(w, r, http.StatusOK, user, device)
+		// whole sign-in, as it is for any account without it. The session is
+		// stored only if it is still off at that moment.
+		user.MFAEnabled = false // what the reply says about the account is what is true now
+		issued, err := a.issuePasswordSession(w, r, user, device)
+		if err != nil || issued {
+			return err
+		}
+		// Turned on again within the same instant: nothing was issued, and the
+		// person signs in again.
+		return errChallengeExpired
 	case err != nil:
 		return internalError(err)
 	}

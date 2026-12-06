@@ -86,6 +86,7 @@ type Store interface {
 	SetUserDisabled(id int64, disabled bool, now time.Time) error
 	SetPasswordHash(userID int64, passwordHash string) error
 	CreateSession(s db.NewSession) error
+	CreatePasswordSession(s db.NewSession) (bool, error)
 	GetSession(tokenHash []byte, now time.Time) (models.User, db.SessionInfo, error)
 	TouchSession(tokenHash []byte, lastUsed, expires time.Time) error
 	DeleteSession(tokenHash []byte) error
@@ -97,8 +98,8 @@ type Store interface {
 	RedeemInvite(codeHash []byte, username, passwordHash string, now time.Time) (models.User, error)
 
 	StartMFAEnrollment(userID int64, sealed []byte, keyID string, now time.Time) error
-	ConfirmMFAEnrollment(userID int64, code db.MFACode, backupHashes [][]byte, now time.Time, open db.MFAOpener) error
-	DisableMFA(userID int64, code db.MFACode, now time.Time, open db.MFAOpener) error
+	ConfirmMFAEnrollment(userID int64, code db.MFACode, backupHashes [][]byte, now time.Time, open db.MFAOpener, keepSession []byte) error
+	DisableMFA(userID int64, code db.MFACode, now time.Time, open db.MFAOpener, keepSession []byte) error
 	RegenerateMFABackupCodes(userID int64, code db.MFACode, hashes [][]byte, now time.Time, open db.MFAOpener) error
 	GetMFAStatus(userID int64, now time.Time) (db.MFAStatus, error)
 	CreateMFAChallenge(tokenHash []byte, userID int64, now time.Time) (time.Time, error)
