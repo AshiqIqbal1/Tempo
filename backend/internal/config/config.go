@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/mfa"
 )
 
 // Config holds validated server settings.
@@ -46,6 +47,12 @@ type Config struct {
 	// Assistant holds the TEMPO_ASSISTANT_* settings: provider, model, key and
 	// spending limits for the chat assistant. It is off unless a provider is set.
 	Assistant Assistant
+	// MFAKey is TEMPO_MFA_KEY or the file named by TEMPO_MFA_KEY_FILE: the key
+	// that seals the authenticator secrets of two-step verification, as 64 hex
+	// characters or as base64 for 32 bytes. It is empty when neither is set, and
+	// then the server uses a key file of its own in the data folder (see package
+	// mfa). It is checked here, so a bad key stops the server at startup.
+	MFAKey Secret
 }
 
 // Addr is the listen address for the configured port on all interfaces.
@@ -139,7 +146,30 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg.Assistant = assistant
 	errs = append(errs, assistantErrs...)
 
+	mfaKey, err := loadMFAKey(getenv)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cfg.MFAKey = mfaKey
+
 	return cfg, errors.Join(errs...)
+}
+
+// loadMFAKey reads TEMPO_MFA_KEY or TEMPO_MFA_KEY_FILE and checks that it is a
+// key. It returns an empty Secret when neither is set. An error names the
+// variable (and the file) and never contains the value.
+func loadMFAKey(getenv func(string) string) (Secret, error) {
+	key, err := readSecret(getenv, "TEMPO_MFA_KEY")
+	if err != nil || !key.IsSet() {
+		return "", err
+	}
+	if _, err := mfa.ParseKey(key.Reveal()); err != nil {
+		if path := strings.TrimSpace(getenv("TEMPO_MFA_KEY_FILE")); path != "" {
+			return "", fmt.Errorf("TEMPO_MFA_KEY_FILE %q does not hold a valid key: %w", path, err)
+		}
+		return "", fmt.Errorf("TEMPO_MFA_KEY is not valid: %w", err)
+	}
+	return key, nil
 }
 
 // DefaultScanInterval is how often the library is scanned when

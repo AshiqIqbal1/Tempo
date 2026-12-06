@@ -85,6 +85,13 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 		}
 	}()
 
+	// Two-step verification must never be skipped: with an account enrolled and
+	// the key that opens its secret missing, the server does not start. Nothing
+	// happens when nobody is enrolled.
+	if _, err := prepareMFA(cfg, database, logger); err != nil {
+		return err
+	}
+
 	// Covers stored before cover colours existed get theirs in the background.
 	// It writes to the database, so it stops (with ctx) and is waited for before
 	// the database closes, on every way out of run.
