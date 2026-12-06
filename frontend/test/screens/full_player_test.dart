@@ -3,6 +3,7 @@ import 'dart:ui' show SemanticsAction;
 import 'package:flutter/cupertino.dart' show CupertinoSlider;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/models/track.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/widgets/cover.dart';
@@ -53,6 +54,18 @@ FakeHandler _handler({
   return FakeHandler()..nowPlaying(queue[playing - 1], queue: queue);
 }
 
+/// The Assistant as the server last reported it: the Ask button shows only
+/// when its tab does.
+class _Availability extends AssistantAvailabilityNotifier {
+  _Availability(this.visible);
+
+  final bool visible;
+
+  @override
+  AssistantAvailability build() =>
+      AssistantAvailability(visible: visible, loaded: true);
+}
+
 Future<void> _open(
   WidgetTester tester, {
   FakeHandler? handler,
@@ -61,6 +74,7 @@ Future<void> _open(
   double textScale = 1.0,
   bool failingCovers = false,
   bool playing = true,
+  bool assistant = false,
 }) async {
   setPhone(tester, width: width, height: height, textScale: textScale);
   final h = handler ?? _handler();
@@ -74,7 +88,17 @@ Future<void> _open(
       child: home,
     );
   }
-  await tester.pumpWidget(host(home, handler: h));
+  await tester.pumpWidget(
+    host(
+      home,
+      handler: h,
+      overrides: [
+        assistantAvailabilityProvider.overrideWith(
+          () => _Availability(assistant),
+        ),
+      ],
+    ),
+  );
   await settleScreen(tester);
   h.markPlaying(playing);
   await tester.pump(Duration.zero);
@@ -112,30 +136,38 @@ void main() {
       expect(find.byType(Image), findsOneWidget);
     });
 
-    _test('the wash runs accent, dimmer accent, background', (tester) async {
+    _test('the wash is the Library\'s Deeper wash', (tester) async {
       await _open(tester);
       const accent = Color(0xFF3FD6D3);
-      final bg = TempoTokens.colors.bg;
       const w = TempoTokens.wash;
-      final gradients = tester
-          .widgetList<DecoratedBox>(find.byType(DecoratedBox))
-          .map((d) => d.decoration)
-          .whereType<BoxDecoration>()
-          .map((d) => d.gradient)
-          .whereType<LinearGradient>()
-          .where((g) => g.colors.length == 3);
-      expect(gradients, hasLength(1));
-      final g = gradients.single;
+      final wash = find.byKey(const Key('deeper-wash'));
+      expect(wash, findsOneWidget);
+      final g =
+          (tester.widget<DecoratedBox>(wash).decoration as BoxDecoration)
+                  .gradient
+              as LinearGradient;
+      expect(g.colors, [
+        accent.withValues(alpha: w.deepTop),
+        accent.withValues(alpha: w.deepMid),
+        accent.withValues(alpha: w.transparent),
+      ]);
+      expect(g.stops, [0, w.deepMidStop, 1]);
+      expect(g.begin, Alignment.topCenter);
+      expect(g.end, Alignment.bottomCenter);
+      expect(tester.getSize(wash).height, 760);
       expect(
-        g.colors[0],
-        Color.alphaBlend(accent.withValues(alpha: w.playerTop), bg),
+        tester.getTopLeft(wash).dy,
+        tester.getTopLeft(find.byType(FullPlayer)).dy,
       );
-      expect(
-        g.colors[1],
-        Color.alphaBlend(accent.withValues(alpha: w.playerMid), bg),
-      );
-      expect(g.colors[2], bg);
-      expect(g.stops, [0, w.playerMidStop, 1]);
+    });
+
+    _test('the page under the wash is Dark grey, and fills the sheet', (
+      tester,
+    ) async {
+      await _open(tester);
+      final page = find.byKey(const Key('player-page'));
+      expect(tester.widget<ColoredBox>(page).color.toARGB32(), 0xFF121216);
+      expect(tester.getSize(page), tester.getSize(find.byType(FullPlayer)));
     });
 
     for (final c in {
@@ -146,21 +178,18 @@ void main() {
     }.entries) {
       _test('a ${c.key} cover gives the fallback wash', (tester) async {
         await _open(tester, handler: _handler(accent: c.value));
-        final g = tester
-            .widgetList<DecoratedBox>(find.byType(DecoratedBox))
-            .map((d) => d.decoration)
-            .whereType<BoxDecoration>()
-            .map((d) => d.gradient)
-            .whereType<LinearGradient>()
-            .singleWhere((g) => g.colors.length == 3);
+        final g =
+            (tester
+                            .widget<DecoratedBox>(
+                              find.byKey(const Key('deeper-wash')),
+                            )
+                            .decoration
+                        as BoxDecoration)
+                    .gradient
+                as LinearGradient;
         expect(
           g.colors.first,
-          Color.alphaBlend(
-            const Color(
-              0xFFFF5A36,
-            ).withValues(alpha: TempoTokens.wash.playerTop),
-            TempoTokens.colors.bg,
-          ),
+          const Color(0xFFFF5A36).withValues(alpha: TempoTokens.wash.deepTop),
         );
       });
     }
@@ -227,17 +256,93 @@ void main() {
       final title = tester.widget<Text>(find.text('Midnight Embers'));
       expect(title.style!.fontSize, 28);
       expect(title.maxLines, 1);
-      expect(find.textContaining('Kaito Mori'), findsOneWidget);
-      expect(find.textContaining('Album 3'), findsOneWidget);
+      expect(find.text('Kaito Mori · Album 3'), findsOneWidget);
     });
+  });
 
-    _test('the top bar says Now Playing and has a 48 dp close button', (
+  group('the top row says where the song is playing from', () {
+    _test('PLAYING FROM over the album, in place of NOW PLAYING', (
       tester,
     ) async {
       await _open(tester);
+      expect(find.text('NOW PLAYING'), findsNothing);
+      final label = find.text('PLAYING FROM');
+      expect(label, findsOneWidget);
+      final album = find.text('Album 3');
+      expect(album, findsOneWidget);
+      expect(
+        tester.getCenter(label).dy,
+        lessThan(tester.getCenter(album).dy),
+        reason: 'the small label is above the album name',
+      );
+      expect(tester.getCenter(label).dx, closeTo(180, 1));
+      expect(tester.getCenter(album).dx, closeTo(180, 1));
+    });
+
+    _test('the label is the small caps label, the album a 16 sp title', (
+      tester,
+    ) async {
+      await _open(tester);
+      final label = tester.widget<Text>(find.text('PLAYING FROM'));
+      expect(label.style!.fontSize, TempoTokens.type.label.fontSize);
+      expect(label.style!.color, TempoTokens.colors.onWashMuted);
+      final album = tester.widget<Text>(find.text('Album 3'));
+      expect(album.style!.fontSize, 16);
+      expect(album.style!.color, TempoTokens.colors.text);
+      expect(album.maxLines, 1);
+      expect(album.overflow, TextOverflow.ellipsis);
+    });
+
+    _test('a very long album name is cut on one line', (tester) async {
+      final queue = [
+        track(1, title: 'One', album: Edge.longTitle, accent: '#3FD6D3'),
+      ];
+      await _open(
+        tester,
+        handler: FakeHandler()..nowPlaying(queue.single, queue: queue),
+        textScale: 1.3,
+      );
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(find.text(Edge.longTitle)).height, lessThan(40));
+    });
+
+    _test('the album follows the song', (tester) async {
+      final h = _handler(playing: 1, of: 4);
+      await _open(tester, handler: h);
+      expect(find.text('Album 1'), findsOneWidget);
+      final queue = [for (var i = 1; i <= 4; i++) _t(i)];
+      h.nowPlaying(queue[1], queue: queue);
+      await _pumpEvents(tester);
+      expect(find.text('Album 2'), findsOneWidget);
+      expect(find.text('Album 1'), findsNothing);
+    });
+
+    _test('close and add to playlist stay 48 dp, on the two sides', (
+      tester,
+    ) async {
+      await _open(tester);
+      final close = tester.getRect(find.byTooltip('Close player'));
+      final add = tester.getRect(find.byTooltip('Add to playlist'));
+      expect(close.width, greaterThanOrEqualTo(48));
+      expect(close.height, greaterThanOrEqualTo(48));
+      expect(add.width, greaterThanOrEqualTo(48));
+      expect(add.height, greaterThanOrEqualTo(48));
+      expect(close.center.dx, lessThan(add.center.dx));
+      expect(close.center.dy, add.center.dy);
+    });
+
+    _test('with no song it still says NOW PLAYING', (tester) async {
+      await _open(tester, handler: FakeHandler());
       expect(find.text('NOW PLAYING'), findsOneWidget);
-      final size = tester.getSize(find.byTooltip('Close player'));
-      expect(size.width, greaterThanOrEqualTo(TempoTokens.size.minTouch));
+      expect(find.text('PLAYING FROM'), findsNothing);
+    });
+
+    _test('the row is no taller than it was with one line', (tester) async {
+      await _open(tester);
+      final close = tester.getRect(find.byTooltip('Close player'));
+      final cover = tester.getRect(find.byKey(const Key('player-cover')));
+      // The cover starts one small gap under the 48 dp row.
+      expect(cover.top - close.bottom, TempoTokens.space.sm);
     });
   });
 
@@ -613,6 +718,215 @@ void main() {
       ];
       await _open(tester, handler: h, textScale: 1.3);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Ask beside Up next', () {
+    Finder ask() => find.byKey(const Key('ask-button'));
+
+    _test('the Assistant is on: a 76 dp card with a sparkle and Ask', (
+      tester,
+    ) async {
+      await _open(tester, handler: _handler(playing: 1), assistant: true);
+      expect(ask(), findsOneWidget);
+      expect(tester.getSize(ask()).width, 76);
+      expect(
+        find.descendant(of: ask(), matching: find.text('Ask')),
+        findsOneWidget,
+      );
+      final sparkle = tester.widget<Icon>(
+        find.descendant(
+          of: ask(),
+          matching: find.byIcon(Icons.auto_awesome_rounded),
+        ),
+      );
+      expect(sparkle.color!.toARGB32(), 0xFF3FD6D3, reason: 'the accent');
+      final deco = tester.widget<DecoratedBox>(
+        find.descendant(of: ask(), matching: find.byType(DecoratedBox)).first,
+      );
+      expect(
+        (deco.decoration as BoxDecoration).color,
+        TempoTokens.colors.surface1,
+        reason: 'a card, like Up next',
+      );
+      expect(
+        (deco.decoration as BoxDecoration).borderRadius,
+        TempoTokens.radius.cardAll,
+      );
+    });
+
+    _test('it sits beside the card: 8 dp gap, same height, 16 dp margins', (
+      tester,
+    ) async {
+      await _open(tester, handler: _handler(playing: 1), assistant: true);
+      final card = tester.getRect(find.byKey(const Key('up-next-card')));
+      final button = tester.getRect(ask());
+      expect(button.left - card.right, 8);
+      expect(button.right, 360 - TempoTokens.size.gutter);
+      expect(card.left, TempoTokens.size.gutter);
+      expect(button.top, card.top);
+      expect(button.bottom, card.bottom);
+    });
+
+    _test('the target is at least 48 dp tall', (tester) async {
+      await _open(tester, handler: _handler(playing: 1), assistant: true);
+      expect(tester.getSize(ask()).height, greaterThanOrEqualTo(48));
+    });
+
+    _test('the Up next text still fits: title and artist are cut', (
+      tester,
+    ) async {
+      final h = _handler(playing: 1);
+      h.upcomingOverride = [
+        _t(2, title: Edge.longTitle, artist: Edge.longArtist),
+      ];
+      await _open(tester, handler: h, assistant: true, textScale: 1.3);
+      expect(tester.takeException(), isNull);
+      final card = tester.getRect(find.byKey(const Key('up-next-card')));
+      final button = tester.getRect(ask());
+      expect(card.right, lessThanOrEqualTo(button.left));
+    });
+
+    _test('the Assistant is off: no button, Up next takes the full width', (
+      tester,
+    ) async {
+      await _open(tester, handler: _handler(playing: 1));
+      expect(ask(), findsNothing);
+      final card = tester.getRect(find.byKey(const Key('up-next-card')));
+      expect(card.width, 360 - 2 * TempoTokens.size.gutter);
+    });
+
+    _test('it is on a 320 dp phone at 1.3x without overflowing', (
+      tester,
+    ) async {
+      await _open(
+        tester,
+        width: 320,
+        height: 568,
+        textScale: 1.3,
+        handler: _handler(playing: 1, title: Edge.longTitle),
+        assistant: true,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    _test('landscape keeps it under the controls', (tester) async {
+      await _open(
+        tester,
+        width: 800,
+        height: 360,
+        handler: _handler(playing: 1),
+        assistant: true,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(ask());
+      expect(ask(), findsOneWidget);
+    });
+
+    _test('at the end of the queue it sits beside the queue button', (
+      tester,
+    ) async {
+      await _open(tester, handler: _handler(playing: 3), assistant: true);
+      expect(find.byKey(const Key('up-next-card')), findsNothing);
+      expect(ask(), findsOneWidget);
+      final queue = tester.getRect(find.byTooltip('Queue'));
+      expect(queue.right, lessThanOrEqualTo(tester.getRect(ask()).left));
+      await tester.tap(find.byTooltip('Queue'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(QueueSheet), findsOneWidget);
+    });
+
+    _test('tapping it closes the player and says Ask was chosen', (
+      tester,
+    ) async {
+      setPhone(tester);
+      final h = _handler(playing: 1);
+      PlayerExit? exit;
+      await tester.pumpWidget(
+        host(
+          Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  exit = await showModalBottomSheet<PlayerExit>(
+                    context: context,
+                    isScrollControlled: true,
+                    backgroundColor: Colors.transparent,
+                    builder: (_) => const FullPlayer(),
+                  );
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+          handler: h,
+          overrides: [
+            assistantAvailabilityProvider.overrideWith(
+              () => _Availability(true),
+            ),
+          ],
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await settleScreen(tester);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(FullPlayer), findsOneWidget);
+      await tester.tap(ask());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byType(FullPlayer), findsNothing);
+      expect(exit, PlayerExit.ask);
+    });
+
+    _test('closing with the arrow says nothing was chosen', (tester) async {
+      setPhone(tester);
+      final h = _handler(playing: 1);
+      PlayerExit? exit;
+      var closed = false;
+      await tester.pumpWidget(
+        host(
+          Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  exit = await showModalBottomSheet<PlayerExit>(
+                    context: context,
+                    isScrollControlled: true,
+                    backgroundColor: Colors.transparent,
+                    builder: (_) => const FullPlayer(),
+                  );
+                  closed = true;
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+          handler: h,
+          overrides: [
+            assistantAvailabilityProvider.overrideWith(
+              () => _Availability(true),
+            ),
+          ],
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await settleScreen(tester);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byTooltip('Close player'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(closed, isTrue);
+      expect(exit, isNull);
+    });
+
+    _test('a screen reader hears Ask as a button', (tester) async {
+      final handle = tester.ensureSemantics();
+      await _open(tester, handler: _handler(playing: 1), assistant: true);
+      final node = tester.getSemantics(ask());
+      expect(node.label, contains('Ask'));
+      expect(node.flagsCollection.isButton, isTrue);
+      handle.dispose();
     });
   });
 

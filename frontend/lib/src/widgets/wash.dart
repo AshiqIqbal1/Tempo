@@ -14,7 +14,6 @@ class AccentWash extends StatelessWidget {
     this.height,
     this.strength,
   }) : scroll = null,
-       _player = false,
        _deep = false;
 
   /// The Library's Deeper wash: a tall fade from a strong accent at the top,
@@ -25,17 +24,7 @@ class AccentWash extends StatelessWidget {
   const AccentWash.deep({super.key, required this.child, this.scroll})
     : height = null,
       strength = null,
-      _player = false,
       _deep = true;
-
-  /// The full-screen player background: accent at the top, dimmer accent
-  /// near the middle, then the page colour.
-  const AccentWash.player({super.key, required this.child})
-    : height = null,
-      strength = null,
-      scroll = null,
-      _player = true,
-      _deep = false;
 
   final Widget child;
   final double? height;
@@ -45,43 +34,12 @@ class AccentWash extends StatelessWidget {
 
   /// Opacity of the accent at the very top. Defaults to the medium wash.
   final double? strength;
-  final bool _player;
   final bool _deep;
 
   @override
   Widget build(BuildContext context) {
     final accent = context.accent.color;
     const wash = TempoTokens.wash;
-    final bg = context.colors.bg;
-
-    if (_player) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Color.alphaBlend(
-                    accent.withValues(alpha: wash.playerTop),
-                    bg,
-                  ),
-                  Color.alphaBlend(
-                    accent.withValues(alpha: wash.playerMid),
-                    bg,
-                  ),
-                  bg,
-                ],
-                stops: [0, wash.playerMidStop, 1],
-              ),
-            ),
-          ),
-          child,
-        ],
-      );
-    }
 
     if (_deep) {
       final fade = IgnorePointer(

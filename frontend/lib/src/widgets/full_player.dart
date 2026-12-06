@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/audio/handler.dart';
 import 'package:tempo/src/data/providers.dart';
 import 'package:tempo/src/models/track.dart';
@@ -20,10 +21,20 @@ import 'package:just_audio/just_audio.dart';
 /// How far a screen reader's increase and decrease move the seek bar.
 const _seekStep = Duration(seconds: 10);
 
-/// Now Playing. A bottom sheet over a gradient wash of the song's accent:
-/// cover, title, the waveform (or the plain seek bar until peaks arrive), the
-/// controls, and the next song. There is no volume slider: the phone's own
-/// buttons set the volume.
+/// How wide the Ask button is, beside the Up next card.
+const _askWidth = 76.0;
+
+/// What the player hands back to whoever opened it, when it closes.
+enum PlayerExit {
+  /// Ask was tapped: leave the player and open the Assistant.
+  ask,
+}
+
+/// Now Playing. A bottom sheet over the Library's Deeper wash of the song's
+/// accent on the page colour: where the song is playing from, the cover, the
+/// title, the waveform (or the plain seek bar until peaks arrive), the
+/// controls, and the next song with an Ask button beside it. There is no
+/// volume slider: the phone's own buttons set the volume.
 class FullPlayer extends ConsumerStatefulWidget {
   const FullPlayer({super.key});
 
@@ -43,9 +54,16 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
     if (mounted) setState(() {});
   }
 
+  /// Leaves the player; the shell opens the Assistant, which already knows
+  /// what is playing.
+  void _ask() => Navigator.of(context).maybePop(PlayerExit.ask);
+
   @override
   Widget build(BuildContext context) {
     final handler = ref.read(audioHandlerProvider);
+    final assistant = ref.watch(
+      assistantAvailabilityProvider.select((a) => a.visible),
+    );
     final mq = MediaQuery.of(context);
     final landscape = mq.orientation == Orientation.landscape;
     final height = landscape
@@ -60,34 +78,39 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
             : TempoTokens.radius.sheetTop,
         child: SizedBox(
           height: height,
-          child: AccentWash.player(
-            child: SafeArea(
-              child: StreamBuilder<MediaItem?>(
-                stream: handler.mediaItem,
-                initialData: handler.mediaItem.valueOrNull,
-                builder: (context, snap) => StreamBuilder<bool>(
-                  stream: handler.player.shuffleModeEnabledStream,
-                  initialData: handler.player.shuffleModeEnabled,
-                  builder: (context, shuffleSnap) => StreamBuilder<LoopMode>(
-                    stream: handler.player.loopModeStream,
-                    builder: (context, loopSnap) {
-                      final loop = loopSnap.data ?? LoopMode.off;
-                      // What the player will actually play next: shuffle
-                      // changes the order, repeat one replays this song and
-                      // repeat all wraps back to the start.
-                      final next = handler.nextEntry(loop)?.track;
-                      final body = _Body(
-                        handler: handler,
-                        item: snap.data,
-                        next: next,
-                        shuffle: shuffleSnap.data ?? false,
-                        repeatOne: loop == LoopMode.one,
-                        onOpenQueue: _openQueue,
-                      );
-                      return landscape
-                          ? _Landscape(body: body)
-                          : _Portrait(body: body);
-                    },
+          child: ColoredBox(
+            key: const Key('player-page'),
+            color: context.colors.bg,
+            child: AccentWash.deep(
+              child: SafeArea(
+                child: StreamBuilder<MediaItem?>(
+                  stream: handler.mediaItem,
+                  initialData: handler.mediaItem.valueOrNull,
+                  builder: (context, snap) => StreamBuilder<bool>(
+                    stream: handler.player.shuffleModeEnabledStream,
+                    initialData: handler.player.shuffleModeEnabled,
+                    builder: (context, shuffleSnap) => StreamBuilder<LoopMode>(
+                      stream: handler.player.loopModeStream,
+                      builder: (context, loopSnap) {
+                        final loop = loopSnap.data ?? LoopMode.off;
+                        // What the player will actually play next: shuffle
+                        // changes the order, repeat one replays this song and
+                        // repeat all wraps back to the start.
+                        final next = handler.nextEntry(loop)?.track;
+                        final body = _Body(
+                          handler: handler,
+                          item: snap.data,
+                          next: next,
+                          shuffle: shuffleSnap.data ?? false,
+                          repeatOne: loop == LoopMode.one,
+                          onOpenQueue: _openQueue,
+                          onAsk: assistant ? _ask : null,
+                        );
+                        return landscape
+                            ? _Landscape(body: body)
+                            : _Portrait(body: body);
+                      },
+                    ),
                   ),
                 ),
               ),
@@ -108,6 +131,7 @@ class _Body {
     required this.shuffle,
     required this.repeatOne,
     required this.onOpenQueue,
+    required this.onAsk,
   });
 
   final TempoAudioHandler handler;
@@ -116,6 +140,9 @@ class _Body {
   final bool shuffle;
   final bool repeatOne;
   final VoidCallback onOpenQueue;
+
+  /// Null when the Assistant is not available, and the Ask button is left out.
+  final VoidCallback? onAsk;
 
   Widget cover(double side) {
     final art =
@@ -138,7 +165,7 @@ class _Body {
     );
   }
 
-  Widget topBar() => _TopBar(handler: handler);
+  Widget topBar() => _TopBar(handler: handler, album: item?.album);
 
   Widget info() => _Info(item: item);
 
@@ -146,25 +173,57 @@ class _Body {
 
   Widget controls() => _Controls(handler: handler);
 
-  /// The next song, or the queue button when nothing is left.
-  Widget footer() => next == null
-      ? Center(
-          child: IconButton(
-            tooltip: 'Queue',
-            iconSize: TempoTokens.size.icon,
-            icon: Icon(
-              Icons.queue_music_rounded,
-              color: TempoTokens.colors.textSecondary,
-            ),
-            onPressed: onOpenQueue,
+  /// The next song, or the queue button when nothing is left, with the Ask
+  /// button beside it when the Assistant is there.
+  Widget footer() {
+    final ask = onAsk;
+    final gap = TempoTokens.space.xs;
+    final next = this.next;
+    if (next == null) {
+      final queue = Center(
+        child: IconButton(
+          tooltip: 'Queue',
+          iconSize: TempoTokens.size.icon,
+          icon: Icon(
+            Icons.queue_music_rounded,
+            color: TempoTokens.colors.textSecondary,
           ),
-        )
-      : _UpNext(
-          track: next!,
-          shuffle: shuffle,
-          repeatOne: repeatOne,
-          onTap: onOpenQueue,
-        );
+          onPressed: onOpenQueue,
+        ),
+      );
+      if (ask == null) return queue;
+      return Row(
+        children: [
+          Expanded(child: queue),
+          SizedBox(width: gap),
+          _AskButton(onTap: ask),
+        ],
+      );
+    }
+    final up = _UpNext(
+      track: next,
+      shuffle: shuffle,
+      repeatOne: repeatOne,
+      onTap: onOpenQueue,
+    );
+    if (ask == null) return up;
+    // The button is as tall as the card, without asking the card how tall it
+    // is: the cover inside it cannot answer that.
+    return Stack(
+      children: [
+        Padding(
+          padding: EdgeInsetsDirectional.only(end: _askWidth + gap),
+          child: up,
+        ),
+        PositionedDirectional(
+          top: 0,
+          bottom: 0,
+          end: 0,
+          child: _AskButton(onTap: ask),
+        ),
+      ],
+    );
+  }
 }
 
 class _Portrait extends StatelessWidget {
@@ -277,15 +336,29 @@ class _Landscape extends StatelessWidget {
   }
 }
 
+/// Close on the left, where the song is playing from in the middle, Add to
+/// playlist on the right. The app does not record which playlist or search a
+/// queue came from, so "from" is the album the song is on. With no album to
+/// name, the middle says what it always did.
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.handler});
+  const _TopBar({required this.handler, required this.album});
 
   final TempoAudioHandler handler;
+  final String? album;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    const t = TempoTokens.type;
     final track = handler.currentTrack;
+    final from = album;
+    final label = Text(
+      from == null || from.isEmpty ? 'NOW PLAYING' : 'PLAYING FROM',
+      textAlign: TextAlign.center,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: t.label.copyWith(color: c.onWashMuted),
+    );
     return Row(
       children: [
         IconButton(
@@ -295,13 +368,21 @@ class _TopBar extends StatelessWidget {
           onPressed: () => Navigator.of(context).maybePop(),
         ),
         Expanded(
-          child: Text(
-            'NOW PLAYING',
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TempoTokens.type.label.copyWith(color: c.onWashMuted),
-          ),
+          child: from == null || from.isEmpty
+              ? label
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    label,
+                    Text(
+                      from,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.titleSmall.copyWith(color: c.text),
+                    ),
+                  ],
+                ),
         ),
         IconButton(
           tooltip: 'Add to playlist',
@@ -724,6 +805,62 @@ class _UpNext extends ConsumerWidget {
                     size: TempoTokens.size.icon,
                   ),
                 ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Ask, beside the Up next card: a card of its own with a sparkle in the
+/// accent and the word under it. It leaves the player for the Assistant.
+class _AskButton extends StatelessWidget {
+  const _AskButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final accent = context.accent;
+    return Semantics(
+      button: true,
+      label: 'Ask about this song',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: SizedBox(
+        key: const Key('ask-button'),
+        width: _askWidth,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: c.surface1,
+            borderRadius: TempoTokens.radius.cardAll,
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              borderRadius: TempoTokens.radius.cardAll,
+              onTap: onTap,
+              child: Padding(
+                padding: EdgeInsets.symmetric(vertical: TempoTokens.space.sm),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.auto_awesome_rounded,
+                      color: accent.color,
+                      size: 26,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Ask',
+                      maxLines: 1,
+                      style: TempoTokens.type.chip.copyWith(color: c.text),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

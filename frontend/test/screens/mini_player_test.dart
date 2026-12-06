@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/widgets/cover.dart';
 import 'package:tempo/src/widgets/full_player.dart';
@@ -8,19 +9,41 @@ import 'package:tempo/src/widgets/mini_player.dart';
 import '../support/screen_harness.dart';
 
 /// The mini player above the nav bar (S01 to S07 and S12 all carry it).
+/// The Assistant as the server last reported it, so the full player offers
+/// Ask without asking a server.
+class _Availability extends AssistantAvailabilityNotifier {
+  _Availability(this.visible);
+
+  final bool visible;
+
+  @override
+  AssistantAvailability build() =>
+      AssistantAvailability(visible: visible, loaded: true);
+}
+
 Future<void> _open(
   WidgetTester tester, {
   FakeHandler? handler,
   double textScale = 1.0,
   double width = 360,
   bool playing = true,
+  VoidCallback? onAsk,
+  bool assistant = false,
 }) async {
   setPhone(tester, width: width, textScale: textScale);
   final h = handler ?? FakeHandler();
   await tester.pumpWidget(
     host(
-      const Align(alignment: Alignment.bottomCenter, child: MiniPlayer()),
+      Align(
+        alignment: Alignment.bottomCenter,
+        child: MiniPlayer(onAsk: onAsk),
+      ),
       handler: h,
+      overrides: [
+        assistantAvailabilityProvider.overrideWith(
+          () => _Availability(assistant),
+        ),
+      ],
     ),
   );
   await settleScreen(tester, rounds: 2);
@@ -157,6 +180,48 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byType(FullPlayer), findsOneWidget);
+    });
+
+    testWidgets('Ask in the full player closes it, then tells the shell', (
+      tester,
+    ) async {
+      var asked = 0;
+      await _open(
+        tester,
+        handler: _playing(),
+        assistant: true,
+        onAsk: () => asked++,
+      );
+      await tester.tap(find.text('Midnight Embers'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(FullPlayer), findsOneWidget);
+      expect(asked, 0, reason: 'nothing yet, the player is still open');
+      await tester.tap(find.byKey(const Key('ask-button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byType(FullPlayer), findsNothing);
+      expect(asked, 1);
+    });
+
+    testWidgets('closing the full player with the arrow does not ask', (
+      tester,
+    ) async {
+      var asked = 0;
+      await _open(
+        tester,
+        handler: _playing(),
+        assistant: true,
+        onAsk: () => asked++,
+      );
+      await tester.tap(find.text('Midnight Embers'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byTooltip('Close player'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byType(FullPlayer), findsNothing);
+      expect(asked, 0);
     });
 
     testWidgets('announces itself to a screen reader', (tester) async {

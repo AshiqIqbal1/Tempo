@@ -12,7 +12,20 @@ import 'package:tempo/src/widgets/full_player.dart';
 /// thin progress line. It takes the accent of the song. Tap it for the full
 /// player.
 class MiniPlayer extends ConsumerWidget {
-  const MiniPlayer({super.key});
+  const MiniPlayer({super.key, this.onAsk});
+
+  /// Called once the full player has closed because Ask was tapped in it.
+  final VoidCallback? onAsk;
+
+  Future<void> _openPlayer(BuildContext context) async {
+    final exit = await showModalBottomSheet<PlayerExit>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const FullPlayer(),
+    );
+    if (exit == PlayerExit.ask) onAsk?.call();
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -37,12 +50,7 @@ class MiniPlayer extends ConsumerWidget {
             container: true,
             label: 'Now playing: ${item.title}, ${item.artist ?? ''}',
             child: GestureDetector(
-              onTap: () => showModalBottomSheet(
-                context: context,
-                isScrollControlled: true,
-                backgroundColor: Colors.transparent,
-                builder: (_) => const FullPlayer(),
-              ),
+              onTap: () => _openPlayer(context),
               child: ClipRRect(
                 borderRadius: TempoTokens.radius.cardAll,
                 child: DecoratedBox(

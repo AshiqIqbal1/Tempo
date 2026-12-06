@@ -8,6 +8,7 @@ import 'package:tempo/src/assistant/events.dart';
 import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/views/assistant/chat_page.dart';
 import 'package:tempo/src/views/search.dart';
+import 'package:tempo/src/widgets/full_player.dart';
 import 'package:tempo/src/widgets/nav_bar.dart';
 
 import '../assistant/support.dart' show offStatus, testConsent;
@@ -128,6 +129,48 @@ void main() {
       expect(find.text('Library'), findsWidgets);
       expect(find.byType(ChatPage), findsNothing);
     });
+  });
+
+  group('Ask in the full player', () {
+    Future<FakeHandler> openPlayer(WidgetTester tester, AssistantUi ui) async {
+      final handler = FakeHandler()
+        ..nowPlaying(
+          track(7, title: 'Singappenney'),
+          queue: [
+            track(7, title: 'Singappenney'),
+            track(8),
+          ],
+        );
+      await showAssistant(tester, ui, const HomeScreen(), handler: handler);
+      await settleScreen(tester);
+      handler.markPlaying(true);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('mini-card')));
+      await settleScreen(tester);
+      expect(find.byType(FullPlayer), findsOneWidget);
+      return handler;
+    }
+
+    _tabTest('closes the player and opens the Assistant tab', (
+      tester,
+      ui,
+    ) async {
+      await openPlayer(tester, ui);
+      expect(find.byKey(const Key('ask-button')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('ask-button')));
+      await settleScreen(tester);
+      expect(find.byType(FullPlayer), findsNothing);
+      expect(find.byType(ChatPage), findsOneWidget);
+    });
+
+    _tabTest(
+      'a server without the assistant has no Ask button',
+      (tester, ui) async {
+        await openPlayer(tester, ui);
+        expect(find.byKey(const Key('ask-button')), findsNothing);
+      },
+      make: () => AssistantUi(fakeBackend: false),
+    );
   });
 
   group('the first time', () {

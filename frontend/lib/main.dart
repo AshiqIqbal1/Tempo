@@ -304,6 +304,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     super.dispose();
   }
 
+  /// Ask, from the full player: opens the Assistant tab once the player has
+  /// closed. A server without the assistant has no such tab, and the Library
+  /// shows instead (the player does not offer Ask then).
+  void _openAssistant() {
+    if (mounted) setState(() => _selected = _Tab.assistant);
+  }
+
   /// The tabs opened so far. A tab is built the first time it is shown and
   /// kept after that.
   final Set<_Tab> _visited = {};
@@ -386,7 +393,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const MiniPlayer(),
+            MiniPlayer(onAsk: _openAssistant),
             TempoNavBar(
               selectedIndex: tabs.indexOf(current),
               onSelected: (i) => setState(() => _selected = tabs[i]),
