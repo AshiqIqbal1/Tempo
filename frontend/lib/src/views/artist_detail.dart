@@ -15,6 +15,7 @@ import 'package:tempo/src/widgets/cover.dart';
 import 'package:tempo/src/widgets/format.dart';
 import 'package:tempo/src/widgets/page_header.dart';
 import 'package:tempo/src/widgets/section_header.dart';
+import 'package:tempo/src/widgets/side_pane.dart';
 import 'package:tempo/src/widgets/state_view.dart';
 import 'package:tempo/src/widgets/state_views.dart';
 import 'package:tempo/src/widgets/track_row.dart';
@@ -105,99 +106,178 @@ class _ArtistDetailViewState extends ConsumerState<ArtistDetailView> {
     List<TrackModel> tracks,
   ) {
     const t = TempoTokens.type;
-    final c = context.colors;
     final albums = _albumTracksOf(tracks);
+    final songs = [
+      const SliverToBoxAdapter(child: SectionHeader(title: 'Songs')),
+      _songs(handler, thumbnails, tracks),
+      SliverToBoxAdapter(child: SizedBox(height: TempoTokens.space.xxl)),
+    ];
 
-    return AccentWash.header(
-      height: TempoTokens.size.washHeight,
-      strength: TempoTokens.wash.medium,
-      child: CustomScrollView(
+    final Widget page;
+    if (context.landscape) {
+      page = SidePaneLayout(
+        pane: (context, size) =>
+            _pane(handler, thumbnails, tracks, albums, size),
+        slivers: songs,
+      );
+    } else {
+      page = CustomScrollView(
         slivers: [
-          SliverToBoxAdapter(
-            child: Stack(
-              children: [
-                _CoverFan(
-                  tracks: albums.take(3).toList(),
-                  urls: thumbnails,
-                  photoUrl: widget.photoUrl,
-                ),
-                PositionedDirectional(
-                  top: 0,
-                  start: TempoTokens.space.xs,
-                  child: IconButton(
-                    tooltip: 'Back',
-                    onPressed: () => Navigator.maybePop(context),
-                    icon: const Icon(Icons.arrow_back_rounded),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          SliverToBoxAdapter(child: _header(thumbnails, albums)),
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.symmetric(
                 horizontal: TempoTokens.size.gutter,
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Semantics(
-                          header: true,
-                          child: Text(
-                            widget.artist,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.displayLarge.copyWith(color: c.text),
-                          ),
-                        ),
-                        Text(
-                          '${countLabel(albums.length, 'album')} · '
-                          '${countLabel(tracks.length, 'song')}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.bodySmall.copyWith(color: c.textSecondary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  SizedBox(width: TempoTokens.space.sm),
-                  PlayFab(
-                    semanticLabel: 'Play all',
-                    onPressed: () => handler.loadQueue(tracks, 0),
-                  ),
-                ],
-              ),
+              child: _name(handler, tracks, albums, t.displayLarge),
             ),
           ),
-          const SliverToBoxAdapter(child: SectionHeader(title: 'Songs')),
-          StreamBuilder<MediaItem?>(
-            stream: handler.mediaItem,
-            initialData: handler.mediaItem.valueOrNull,
-            builder: (context, snap) {
-              final playingId = snap.data?.id;
-              return SliverList(
-                delegate: SliverChildBuilderDelegate((context, index) {
-                  final track = tracks[index];
-                  return TrackRow(
-                    key: ValueKey(track.id),
-                    title: track.title,
-                    subtitle: track.album,
-                    coverUrl: thumbnails.thumbnailFor(track).toString(),
-                    coverAccent: track.accent,
-                    playing: playingId == track.id.toString(),
-                    onTap: () => handler.loadQueue(tracks, index),
-                    onLongPress: () => showAddToPlaylistDialog(context, track),
-                  );
-                }, childCount: tracks.length),
-              );
-            },
-          ),
-          SliverToBoxAdapter(child: SizedBox(height: TempoTokens.space.xxl)),
+          ...songs,
         ],
-      ),
+      );
+    }
+    return AccentWash.header(
+      height: TempoTokens.size.washHeight,
+      strength: TempoTokens.wash.medium,
+      child: page,
+    );
+  }
+
+  /// Landscape: the fan, the name and Play all in the left pane. The fan
+  /// shrinks, keeping its shape, so Play stays in view on a short screen.
+  Widget _pane(
+    TempoAudioHandler handler,
+    MediaUrls thumbnails,
+    List<TrackModel> tracks,
+    List<TrackModel> albums,
+    Size size,
+  ) {
+    const z = TempoTokens.size;
+    const sp = TempoTokens.space;
+    final fan = (size.height - z.fab - sp.md).clamp(
+      z.artistFanHeight / 2,
+      z.artistFanHeight,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _header(thumbnails, albums, scaled: Size(size.width, fan)),
+        Padding(
+          padding: EdgeInsets.fromLTRB(z.gutter, 0, z.gutter, sp.md),
+          child: _name(handler, tracks, albums, TempoTokens.type.titleLarge),
+        ),
+      ],
+    );
+  }
+
+  /// The fan of covers with the back arrow over it. [scaled] draws the fan
+  /// shrunk to fit that size.
+  Widget _header(
+    MediaUrls thumbnails,
+    List<TrackModel> albums, {
+    Size? scaled,
+  }) {
+    Widget fan = _CoverFan(
+      tracks: albums.take(3).toList(),
+      urls: thumbnails,
+      photoUrl: widget.photoUrl,
+    );
+    if (scaled != null) {
+      final full =
+          scaled.width * TempoTokens.size.artistFanHeight / scaled.height;
+      fan = SizedBox.fromSize(
+        size: scaled,
+        child: FittedBox(
+          child: SizedBox(width: full, child: fan),
+        ),
+      );
+    }
+    return Stack(
+      children: [
+        fan,
+        PositionedDirectional(
+          top: 0,
+          start: TempoTokens.space.xs,
+          child: IconButton(
+            tooltip: 'Back',
+            onPressed: () => Navigator.maybePop(context),
+            icon: const Icon(Icons.arrow_back_rounded),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The artist's name and counts, with Play all beside them.
+  Widget _name(
+    TempoAudioHandler handler,
+    List<TrackModel> tracks,
+    List<TrackModel> albums,
+    TextStyle style,
+  ) {
+    final c = context.colors;
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  widget.artist,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: style.copyWith(color: c.text),
+                ),
+              ),
+              Text(
+                '${countLabel(albums.length, 'album')} · '
+                '${countLabel(tracks.length, 'song')}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TempoTokens.type.bodySmall.copyWith(
+                  color: c.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(width: TempoTokens.space.sm),
+        PlayFab(
+          semanticLabel: 'Play all',
+          onPressed: () => handler.loadQueue(tracks, 0),
+        ),
+      ],
+    );
+  }
+
+  Widget _songs(
+    TempoAudioHandler handler,
+    MediaUrls thumbnails,
+    List<TrackModel> tracks,
+  ) {
+    return StreamBuilder<MediaItem?>(
+      stream: handler.mediaItem,
+      initialData: handler.mediaItem.valueOrNull,
+      builder: (context, snap) {
+        final playingId = snap.data?.id;
+        return SliverList(
+          delegate: SliverChildBuilderDelegate((context, index) {
+            final track = tracks[index];
+            return TrackRow(
+              key: ValueKey(track.id),
+              title: track.title,
+              subtitle: track.album,
+              coverUrl: thumbnails.thumbnailFor(track).toString(),
+              coverAccent: track.accent,
+              playing: playingId == track.id.toString(),
+              onTap: () => handler.loadQueue(tracks, index),
+              onLongPress: () => showAddToPlaylistDialog(context, track),
+            );
+          }, childCount: tracks.length),
+        );
+      },
     );
   }
 }

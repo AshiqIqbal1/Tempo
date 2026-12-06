@@ -379,6 +379,7 @@ class _Stage extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, box) {
+        if (context.landscape) return _sideBySide(context, box);
         // A short phone gives the orb what is left after the words.
         final size = math.min(
           _orbSize,
@@ -406,6 +407,37 @@ class _Stage extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+
+  /// On its side the phone is short, so the words sit beside the orb, which
+  /// takes the height.
+  Widget _sideBySide(BuildContext context, BoxConstraints box) {
+    final size = math.min(_orbSize, box.maxHeight - _gap / 2);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            VoiceOrb(
+              phase: words.phase,
+              accent: _OrbAccent.of(context),
+              level: level,
+              hearing: words.hearing,
+              micOff: words.dim,
+              size: size,
+              onTap: onOrbTap,
+            ),
+            const SizedBox(width: _gap),
+            Flexible(
+              child: SingleChildScrollView(
+                child: _Say(words: words, onOpenSettings: onOpenSettings),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

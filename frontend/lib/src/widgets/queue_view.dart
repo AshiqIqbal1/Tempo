@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -160,90 +162,137 @@ class _QueueSheetState extends ConsumerState<QueueSheet> {
       for (final e in upcoming) e.track,
       if (upcoming.isEmpty && next != null) next.track,
     ];
+    final title = Padding(
+      padding: EdgeInsets.fromLTRB(
+        TempoTokens.size.gutter,
+        sp.sm,
+        TempoTokens.size.gutter,
+        sp.xs,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                'Queue',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.titleMedium.copyWith(color: c.text),
+              ),
+            ),
+          ),
+          Text(countLabel, style: t.bodySmall.copyWith(color: c.textSecondary)),
+        ],
+      ),
+    );
+    final top = <Widget>[
+      title,
+      // With nothing playing and nothing queued there is nothing to act on.
+      if (current != null || next != null) QueueTools(handler: handler),
+      if (current != null) ...[
+        _SectionLabel('Now playing'),
+        QueueNowPlaying(
+          handler: handler,
+          track: current,
+          coverUrl: thumbnails.thumbnailFor(current).toString(),
+        ),
+      ],
+    ];
+    final nextUp = <Widget>[
+      _SectionLabel('Next up', trailing: upcoming.isEmpty ? null : total),
+      Expanded(
+        child: next == null
+            ? Center(
+                child: Text(
+                  'Nothing up next',
+                  style: t.body.copyWith(color: c.textSecondary),
+                ),
+              )
+            : ListView(
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.paddingOf(context).bottom + sp.md,
+                ),
+                children: [
+                  if (!nextIsListed)
+                    QueueRow(
+                      track: next.track,
+                      thumbnailUrl: thumbnails
+                          .thumbnailFor(next.track)
+                          .toString(),
+                      highlight: true,
+                      onTap: () {
+                        handler.skipToIndex(next.index);
+                        Navigator.pop(context);
+                      },
+                    ),
+                  for (final entry in upcoming)
+                    QueueRow(
+                      track: entry.track,
+                      thumbnailUrl: thumbnails
+                          .thumbnailFor(entry.track)
+                          .toString(),
+                      highlight: nextIsListed && entry == upcoming.first,
+                      onTap: () {
+                        handler.skipToIndex(entry.index);
+                        Navigator.pop(context);
+                      },
+                      onRemove: () => _remove(handler, entry),
+                    ),
+                  QueueAskCard(tracks: askAbout),
+                ],
+              ),
+      ),
+    ];
+
+    if (context.landscape) {
+      // On its side the sheet is short: the title, the tools and the playing
+      // song in a pane of their own, the songs up next beside them.
+      return SafeArea(
+        top: false,
+        bottom: false,
+        child: Column(
+          children: [
+            const SheetHandle(),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, box) => Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      key: const Key('queue-side-pane'),
+                      width: math.min(
+                        box.maxWidth * TempoTokens.size.sidePaneFraction,
+                        TempoTokens.size.sidePaneMaxWidth,
+                      ),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: top,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: nextUp,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Center(child: SheetHandle()),
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            TempoTokens.size.gutter,
-            sp.sm,
-            TempoTokens.size.gutter,
-            sp.xs,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    'Queue',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.titleMedium.copyWith(color: c.text),
-                  ),
-                ),
-              ),
-              Text(
-                countLabel,
-                style: t.bodySmall.copyWith(color: c.textSecondary),
-              ),
-            ],
-          ),
-        ),
-        // With nothing playing and nothing queued there is nothing to act on.
-        if (current != null || next != null) QueueTools(handler: handler),
-        if (current != null) ...[
-          _SectionLabel('Now playing'),
-          QueueNowPlaying(
-            handler: handler,
-            track: current,
-            coverUrl: thumbnails.thumbnailFor(current).toString(),
-          ),
-        ],
-        _SectionLabel('Next up', trailing: upcoming.isEmpty ? null : total),
-        Expanded(
-          child: next == null
-              ? Center(
-                  child: Text(
-                    'Nothing up next',
-                    style: t.body.copyWith(color: c.textSecondary),
-                  ),
-                )
-              : ListView(
-                  padding: EdgeInsets.only(
-                    bottom: MediaQuery.paddingOf(context).bottom + sp.md,
-                  ),
-                  children: [
-                    if (!nextIsListed)
-                      QueueRow(
-                        track: next.track,
-                        thumbnailUrl: thumbnails
-                            .thumbnailFor(next.track)
-                            .toString(),
-                        highlight: true,
-                        onTap: () {
-                          handler.skipToIndex(next.index);
-                          Navigator.pop(context);
-                        },
-                      ),
-                    for (final entry in upcoming)
-                      QueueRow(
-                        track: entry.track,
-                        thumbnailUrl: thumbnails
-                            .thumbnailFor(entry.track)
-                            .toString(),
-                        highlight: nextIsListed && entry == upcoming.first,
-                        onTap: () {
-                          handler.skipToIndex(entry.index);
-                          Navigator.pop(context);
-                        },
-                        onRemove: () => _remove(handler, entry),
-                      ),
-                    QueueAskCard(tracks: askAbout),
-                  ],
-                ),
-        ),
+        ...top,
+        ...nextUp,
       ],
     );
   }

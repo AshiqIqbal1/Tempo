@@ -3,6 +3,7 @@ import 'package:tempo/src/theme/accent.dart';
 import 'package:tempo/src/theme/tokens.dart';
 
 export 'package:tempo/src/theme/accent.dart';
+export 'package:tempo/src/theme/layout.dart';
 export 'package:tempo/src/theme/tokens.dart';
 
 /// Shorthand for the token groups, so screens read `Tk.space.md`.

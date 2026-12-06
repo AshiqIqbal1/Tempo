@@ -294,7 +294,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final isAdmin = auth is SignedIn && auth.session.isAdmin;
     final photos = isAdmin ? ref.watch(artistPhotosStatusProvider) : null;
 
-    return ListView(
+    final list = ListView(
+      // On its side the cards keep a readable width, centred.
+      padding: context.centredListPadding(TempoTokens.size.maxContentWidth),
       children: [
         SafeArea(
           bottom: false,
@@ -431,5 +433,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         SizedBox(height: TempoTokens.space.lg),
       ],
     );
+    // Clear of a camera cutout on its side.
+    return LandscapeSafeSides(child: list);
   }
 }

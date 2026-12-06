@@ -7,6 +7,7 @@ import 'package:tempo/src/auth/auth_repository.dart';
 import 'package:tempo/src/auth/session.dart';
 import 'package:tempo/src/data/providers.dart';
 import 'package:tempo/src/services/server_config.dart';
+import 'package:tempo/src/theme/layout.dart';
 import 'package:tempo/src/views/connect_server.dart';
 import 'package:tempo/src/widgets/tempo_style.dart';
 
@@ -271,7 +272,9 @@ class _LoginViewState extends ConsumerState<LoginView> {
       body: SafeArea(
         child: AutofillGroup(
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
+            padding: context.formPadding(
+              const EdgeInsets.fromLTRB(24, 48, 24, 24),
+            ),
             children: [
               Text(title, style: TempoStyle.title),
               const SizedBox(height: 8),
@@ -407,7 +410,9 @@ class _LoginViewState extends ConsumerState<LoginView> {
       body: SafeArea(
         child: AutofillGroup(
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
+            padding: context.formPadding(
+              const EdgeInsets.fromLTRB(24, 48, 24, 24),
+            ),
             children: [
               Text('Two-step verification', style: TempoStyle.title),
               const SizedBox(height: 8),

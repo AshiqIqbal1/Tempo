@@ -22,6 +22,10 @@ class MiniPlayer extends ConsumerWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
+      // On its side the player fills the screen, square cornered, instead
+      // of a narrow sheet.
+      constraints: context.landscape ? const BoxConstraints() : null,
+      shape: context.landscape ? const RoundedRectangleBorder() : null,
       builder: (_) => const FullPlayer(),
     );
     if (exit == PlayerExit.ask) onAsk?.call();
