@@ -114,35 +114,35 @@ class _LibraryState extends ConsumerState<Library> {
             );
           }
 
+          final page = CustomScrollView(
+            controller: _scroll,
+            slivers: [
+              const SliverToBoxAdapter(child: _Heading()),
+              SliverToBoxAdapter(
+                child: _Hero(
+                  handler: handler,
+                  mixLength: _dailyMixLength,
+                  onStartMix: () =>
+                      playShuffledMix(context, ref, _dailyMixLength),
+                ),
+              ),
+              const SliverToBoxAdapter(child: _RecentlyAdded()),
+              const SliverToBoxAdapter(child: _ArtistsRow()),
+              SliverToBoxAdapter(child: _BrowseShelf(tracks: tracks)),
+              SliverToBoxAdapter(child: _Recommendations(tracks: tracks)),
+              SliverToBoxAdapter(
+                child: SizedBox(height: TempoTokens.space.xxl),
+              ),
+            ],
+          );
           return AccentWash.deep(
             scroll: _scroll,
             child: RefreshIndicator(
               color: context.accent.color,
               backgroundColor: c.surface2,
               onRefresh: _refresh,
-              child: LandscapeSafeSides(
-                child: CustomScrollView(
-                  controller: _scroll,
-                  slivers: [
-                    const SliverToBoxAdapter(child: _Heading()),
-                    SliverToBoxAdapter(
-                      child: _Hero(
-                        handler: handler,
-                        mixLength: _dailyMixLength,
-                        onStartMix: () =>
-                            playShuffledMix(context, ref, _dailyMixLength),
-                      ),
-                    ),
-                    const SliverToBoxAdapter(child: _RecentlyAdded()),
-                    const SliverToBoxAdapter(child: _ArtistsRow()),
-                    SliverToBoxAdapter(child: _BrowseShelf(tracks: tracks)),
-                    SliverToBoxAdapter(child: _Recommendations(tracks: tracks)),
-                    SliverToBoxAdapter(
-                      child: SizedBox(height: TempoTokens.space.xxl),
-                    ),
-                  ],
-                ),
-              ),
+              // Clear of a camera cutout on its side.
+              child: LandscapeSafeSides(child: page),
             ),
           );
         },

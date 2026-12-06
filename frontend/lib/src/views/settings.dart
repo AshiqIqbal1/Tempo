@@ -294,147 +294,146 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final isAdmin = auth is SignedIn && auth.session.isAdmin;
     final photos = isAdmin ? ref.watch(artistPhotosStatusProvider) : null;
 
-    // On its side the cards keep a readable width, centred, clear of a
-    // camera cutout.
-    return LandscapeSafeSides(
-      child: ListView(
-        padding: context.centredListPadding(TempoTokens.size.maxContentWidth),
-        children: [
-          SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: EdgeInsets.only(
-                left: TempoTokens.size.gutter,
-                top: TempoTokens.space.sm,
-                right: TempoTokens.size.gutter,
-              ),
-              child: Semantics(
-                header: true,
-                child: Text(
-                  'Settings',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TempoTokens.type.displayLarge.copyWith(color: c.text),
-                ),
+    final list = ListView(
+      // On its side the cards keep a readable width, centred.
+      padding: context.centredListPadding(TempoTokens.size.maxContentWidth),
+      children: [
+        SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: EdgeInsets.only(
+              left: TempoTokens.size.gutter,
+              top: TempoTokens.space.sm,
+              right: TempoTokens.size.gutter,
+            ),
+            child: Semantics(
+              header: true,
+              child: Text(
+                'Settings',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TempoTokens.type.displayLarge.copyWith(color: c.text),
               ),
             ),
           ),
-          SettingsGroup(
-            label: 'Playback',
-            cardKey: const Key('settings-group-Playback'),
-            children: [
-              SettingsRow(
-                key: const Key('settings-row-equalizer'),
-                icon: Icons.equalizer_rounded,
-                title: 'Equalizer',
-                subtitle: _equalizer,
-                onTap: _openEqualizer,
-              ),
-              SettingsRow(
-                key: const Key('settings-row-streaming'),
-                icon: Icons.data_usage_rounded,
-                title: 'Streaming quality',
-                subtitle:
-                    'Mobile ${streaming.mobile.label} · '
-                    'Wi-Fi ${streaming.wifi.label}',
-                onTap: _openStreaming,
-              ),
-            ],
-          ),
-          if (assistantOn)
-            SettingsGroup(
-              label: 'Assistant',
-              cardKey: const Key('settings-group-Assistant'),
-              children: [
-                SettingsRow(
-                  key: const Key('settings-row-assistant'),
-                  icon: Icons.auto_awesome_outlined,
-                  title: 'Assistant',
-                  subtitle: 'Voice, spoken replies and captions',
-                  onTap: _openAssistant,
-                ),
-              ],
-            )
-          else
-            const AssistantOffSettingsGroup(),
-          SettingsGroup(
-            label: 'Appearance',
-            cardKey: const Key('settings-group-Appearance'),
-            children: [
-              SettingsRow(
-                key: const Key('settings-row-appearance'),
-                icon: Icons.palette_outlined,
-                title: 'Appearance',
-                subtitle: accentName,
-                onTap: _openAppearance,
-              ),
-            ],
-          ),
-          SettingsGroup(
-            label: 'Library',
-            cardKey: const Key('settings-group-Library'),
-            children: [
-              SettingsRow(
-                key: const Key('settings-row-scan'),
-                icon: _scanning ? null : Icons.sync_rounded,
-                leading: _scanning
-                    ? SizedBox.square(
-                        dimension: TempoTokens.size.icon,
-                        child: CircularProgressIndicator(
-                          strokeWidth: TempoTokens.size.spinnerStroke,
-                        ),
-                      )
-                    : null,
-                title: 'Rescan library',
-                subtitle: 'Scan for new music files',
-                onTap: _scanning ? null : _triggerScan,
-              ),
-            ],
-          ),
-          if (photos != null) ..._artistPhotosGroup(photos),
-          SettingsGroup(
-            label: 'Server',
-            cardKey: const Key('settings-group-Server'),
-            children: [
-              SettingsRow(
-                key: const Key('settings-row-server'),
-                icon: Icons.dns_outlined,
-                title: 'Server',
-                subtitle: server?.toString() ?? 'Not connected',
-                onTap: () => _openServer(server),
-              ),
-            ],
-          ),
-          if (auth case SignedIn(:final session))
-            SettingsGroup(
-              label: 'Account',
-              cardKey: const Key('settings-group-Account'),
-              children: [
-                SettingsRow(
-                  key: const Key('settings-row-account'),
-                  icon: Icons.person_outline_rounded,
-                  title: 'Signed in as ${session.username}',
-                  subtitle: session.isAdmin ? 'Administrator' : 'Member',
-                ),
-                SettingsRow(
-                  key: const Key('settings-row-two-step'),
-                  icon: Icons.verified_user_outlined,
-                  title: 'Two-step verification',
-                  subtitle: 'A code from an authenticator app at sign-in',
-                  onTap: _openTwoStep,
-                ),
-                SettingsRow(
-                  key: const Key('settings-row-sign-out'),
-                  icon: Icons.logout_rounded,
-                  title: 'Sign out',
-                  subtitle: 'Stop using this server on this phone',
-                  onTap: _confirmSignOut,
-                ),
-              ],
+        ),
+        SettingsGroup(
+          label: 'Playback',
+          cardKey: const Key('settings-group-Playback'),
+          children: [
+            SettingsRow(
+              key: const Key('settings-row-equalizer'),
+              icon: Icons.equalizer_rounded,
+              title: 'Equalizer',
+              subtitle: _equalizer,
+              onTap: _openEqualizer,
             ),
-          SizedBox(height: TempoTokens.space.lg),
-        ],
-      ),
+            SettingsRow(
+              key: const Key('settings-row-streaming'),
+              icon: Icons.data_usage_rounded,
+              title: 'Streaming quality',
+              subtitle:
+                  'Mobile ${streaming.mobile.label} · '
+                  'Wi-Fi ${streaming.wifi.label}',
+              onTap: _openStreaming,
+            ),
+          ],
+        ),
+        if (assistantOn)
+          SettingsGroup(
+            label: 'Assistant',
+            cardKey: const Key('settings-group-Assistant'),
+            children: [
+              SettingsRow(
+                key: const Key('settings-row-assistant'),
+                icon: Icons.auto_awesome_outlined,
+                title: 'Assistant',
+                subtitle: 'Voice, spoken replies and captions',
+                onTap: _openAssistant,
+              ),
+            ],
+          )
+        else
+          const AssistantOffSettingsGroup(),
+        SettingsGroup(
+          label: 'Appearance',
+          cardKey: const Key('settings-group-Appearance'),
+          children: [
+            SettingsRow(
+              key: const Key('settings-row-appearance'),
+              icon: Icons.palette_outlined,
+              title: 'Appearance',
+              subtitle: accentName,
+              onTap: _openAppearance,
+            ),
+          ],
+        ),
+        SettingsGroup(
+          label: 'Library',
+          cardKey: const Key('settings-group-Library'),
+          children: [
+            SettingsRow(
+              key: const Key('settings-row-scan'),
+              icon: _scanning ? null : Icons.sync_rounded,
+              leading: _scanning
+                  ? SizedBox.square(
+                      dimension: TempoTokens.size.icon,
+                      child: CircularProgressIndicator(
+                        strokeWidth: TempoTokens.size.spinnerStroke,
+                      ),
+                    )
+                  : null,
+              title: 'Rescan library',
+              subtitle: 'Scan for new music files',
+              onTap: _scanning ? null : _triggerScan,
+            ),
+          ],
+        ),
+        if (photos != null) ..._artistPhotosGroup(photos),
+        SettingsGroup(
+          label: 'Server',
+          cardKey: const Key('settings-group-Server'),
+          children: [
+            SettingsRow(
+              key: const Key('settings-row-server'),
+              icon: Icons.dns_outlined,
+              title: 'Server',
+              subtitle: server?.toString() ?? 'Not connected',
+              onTap: () => _openServer(server),
+            ),
+          ],
+        ),
+        if (auth case SignedIn(:final session))
+          SettingsGroup(
+            label: 'Account',
+            cardKey: const Key('settings-group-Account'),
+            children: [
+              SettingsRow(
+                key: const Key('settings-row-account'),
+                icon: Icons.person_outline_rounded,
+                title: 'Signed in as ${session.username}',
+                subtitle: session.isAdmin ? 'Administrator' : 'Member',
+              ),
+              SettingsRow(
+                key: const Key('settings-row-two-step'),
+                icon: Icons.verified_user_outlined,
+                title: 'Two-step verification',
+                subtitle: 'A code from an authenticator app at sign-in',
+                onTap: _openTwoStep,
+              ),
+              SettingsRow(
+                key: const Key('settings-row-sign-out'),
+                icon: Icons.logout_rounded,
+                title: 'Sign out',
+                subtitle: 'Stop using this server on this phone',
+                onTap: _confirmSignOut,
+              ),
+            ],
+          ),
+        SizedBox(height: TempoTokens.space.lg),
+      ],
     );
+    // Clear of a camera cutout on its side.
+    return LandscapeSafeSides(child: list);
   }
 }
