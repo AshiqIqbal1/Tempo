@@ -452,7 +452,7 @@ func (a *Router) mfaChallengeFor(w http.ResponseWriter, r *http.Request, user mo
 		// person signs in again.
 		return errChallengeExpired
 	case errors.Is(err, db.ErrPasswordChanged):
-		return a.signInFailed(r)
+		return err
 	case err != nil:
 		return internalError(err)
 	}

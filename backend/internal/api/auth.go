@@ -209,8 +209,8 @@ func (a *Router) issueSession(w http.ResponseWriter, r *http.Request, status int
 // two-step verification on, checked at the moment of the insert, because the
 // password check takes long enough for the account to turn it on meanwhile. It
 // reports false, and has replied nothing, when the account has it on now. When
-// the password is no longer the one checked against passwordHash it stores
-// nothing and the sign-in fails as for a wrong password.
+// the password hash is no longer passwordHash it stores nothing and returns
+// db.ErrPasswordChanged.
 func (a *Router) issuePasswordSession(w http.ResponseWriter, r *http.Request, user models.User, passwordHash, deviceName string) (bool, error) {
 	return a.issueSessionWith(w, r, http.StatusOK, user, deviceName, func(s db.NewSession) (bool, error) {
 		return a.store.CreatePasswordSession(s, passwordHash)
@@ -226,7 +226,7 @@ func (a *Router) issueSessionWith(w http.ResponseWriter, r *http.Request, status
 	si.row.UserID = user.ID
 	stored, err := create(si.row)
 	if errors.Is(err, db.ErrPasswordChanged) {
-		return false, a.signInFailed(r)
+		return false, err
 	}
 	if err != nil {
 		return false, internalError(err)
@@ -428,27 +428,24 @@ func (a *Router) login(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	user, hash, err := a.store.GetUserCredentials(body.Username)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		// Do the same work as for a wrong password, so timing does not tell
-		// a name that exists from one that does not.
-		if err := a.hasher.VerifyDummy(r.Context(), body.Password); err != nil {
-			return internalError(err)
-		}
-		return a.signInFailed(r)
-	case err != nil:
-		return internalError(err)
-	}
-	ok, stale, err := a.hasher.Verify(r.Context(), hash, body.Password)
+	user, hash, stale, err := a.checkPassword(r, body.Username, body.Password)
 	if err != nil {
-		return internalError(err)
-	}
-	if !ok || user.Disabled {
-		return a.signInFailed(r)
+		return err
 	}
 	att.refund()
-	if err := a.passwordStep(w, r, user, hash, device); err != nil {
+	err = a.passwordStep(w, r, user, hash, device)
+	if errors.Is(err, db.ErrPasswordChanged) {
+		// The stored hash changed after it was read, as when another sign-in
+		// upgraded it: the password counts if it matches the hash stored now.
+		if user, hash, stale, err = a.checkPassword(r, body.Username, body.Password); err != nil {
+			return err
+		}
+		err = a.passwordStep(w, r, user, hash, device)
+	}
+	if errors.Is(err, db.ErrPasswordChanged) {
+		return a.signInFailed(r)
+	}
+	if err != nil {
 		return err
 	}
 	if stale {
@@ -457,9 +454,36 @@ func (a *Router) login(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// checkPassword reads the account called username and checks password against
+// its stored hash. It returns the hash it checked against, and whether that
+// hash was made with older parameters.
+func (a *Router) checkPassword(r *http.Request, username, password string) (models.User, string, bool, error) {
+	user, hash, err := a.store.GetUserCredentials(username)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		// Do the same work as for a wrong password, so timing does not tell
+		// a name that exists from one that does not.
+		if err := a.hasher.VerifyDummy(r.Context(), password); err != nil {
+			return models.User{}, "", false, internalError(err)
+		}
+		return models.User{}, "", false, a.signInFailed(r)
+	case err != nil:
+		return models.User{}, "", false, internalError(err)
+	}
+	ok, stale, err := a.hasher.Verify(r.Context(), hash, password)
+	if err != nil {
+		return models.User{}, "", false, internalError(err)
+	}
+	if !ok || user.Disabled {
+		return models.User{}, "", false, a.signInFailed(r)
+	}
+	return user, hash, stale, nil
+}
+
 // passwordStep ends a sign-in whose password checked out against passwordHash:
 // with a session, or, for an account with two-step verification on, with the
-// challenge for its code.
+// challenge for its code. It returns db.ErrPasswordChanged, having replied
+// nothing, when the stored hash is no longer passwordHash.
 func (a *Router) passwordStep(w http.ResponseWriter, r *http.Request, user models.User, passwordHash, device string) error {
 	if !user.MFAEnabled {
 		issued, err := a.issuePasswordSession(w, r, user, passwordHash, device)
