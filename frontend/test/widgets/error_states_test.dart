@@ -114,6 +114,38 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    // The smart playlists are loaded with the Library too, so the Playlists
+    // screen, which shows them with the others, does not need the server.
+    testWidgets(
+      'Playlists keeps the smart playlists when the server goes down',
+      (tester) async {
+        final server = FakeServer()
+          ..healthyWithMusic()
+          ..json('GET', '/tracks', [track(1, 'First Song')])
+          ..json('GET', '/api/v1/playlists', {
+            'items': [
+              {
+                'id': -1,
+                'name': 'Recently added',
+                'track_count': 2,
+                'smart': true,
+                'builtin': true,
+              },
+            ],
+            'next': null,
+          });
+        await pumpTempo(tester, server: server, savedServerUrl: _saved);
+        await tester.pumpAndSettle();
+        server.down = true;
+        await _tab(tester, 'Playlists');
+        expect(find.text('Recently added'), findsWidgets);
+        expect(find.byKey(const Key('smart-badge')), findsOneWidget);
+        expect(find.text('Road Trip'), findsOneWidget);
+        expect(find.text('Retry'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testWidgets('Artist detail shows an error with Retry, and Retry recovers', (
       tester,
     ) async {
