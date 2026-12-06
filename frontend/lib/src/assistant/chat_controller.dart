@@ -349,7 +349,9 @@ class ChatController extends Notifier<ChatState> {
       }
     } else if (matchLocalCommand(message) != null ||
         readCallPhrase(message) != null ||
-        looksLikeNewRequest(message)) {
+        // Waiting on a name, every other reply stays on the phone: a
+        // contact name must never reach the server or the model.
+        (waiting is! CallWho && looksLikeNewRequest(message))) {
       return null;
     }
 
