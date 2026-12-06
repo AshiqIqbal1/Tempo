@@ -140,6 +140,9 @@ class FakeAssistantBackend implements AssistantBackend {
   /// The sentences the command reader was asked about.
   final List<String> resolved = [];
 
+  /// For each sentence in [resolved], whether it was said in voice mode.
+  final List<bool> resolvedVoice = [];
+
   /// What chats() lists, or throws when it is an exception.
   Object chatList = const <ChatSummary>[];
 
@@ -169,8 +172,12 @@ class FakeAssistantBackend implements AssistantBackend {
   }
 
   @override
-  Future<VoiceResolution?> resolveVoice(String text) async {
+  Future<VoiceResolution?> resolveVoice(
+    String text, {
+    bool voice = false,
+  }) async {
     resolved.add(text);
+    resolvedVoice.add(voice);
     await resolveGate?.future;
     final answer = resolver?.call(text);
     if (answer == null || answer is VoiceResolution) {

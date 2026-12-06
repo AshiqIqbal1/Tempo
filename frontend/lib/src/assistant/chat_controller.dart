@@ -113,7 +113,7 @@ class ChatController extends Notifier<ChatState> {
     if (state.offline) return _refuse(_offlineError());
     // The server's command reader comes before the assistant, so a command
     // is quick and does not use the day's limit.
-    final command = await _runCommand(message, onAnnounce);
+    final command = await _runCommand(message, voice, onAnnounce);
     if (command != null) return command;
     if (state.limit != null) return _refuse(_limitError(state.limit!));
     return _runTurn(message, voice, onDelta, onBoundary, onStatus);
@@ -248,11 +248,12 @@ class ChatController extends Notifier<ChatState> {
   /// says what went wrong if it cannot either.
   Future<TurnResult?> _runCommand(
     String message,
+    bool voice,
     Future<bool> Function(String line)? onAnnounce,
   ) async {
     state = state.copyWith(busy: true);
     _cancelRequested = false;
-    final found = await _resolve(message);
+    final found = await _resolve(message, voice);
     if (_disposed) return const TurnResult(TurnEnd.canceled);
     if (_cancelRequested) {
       state = state.copyWith(busy: false);
@@ -346,10 +347,10 @@ class ChatController extends Notifier<ChatState> {
     );
   }
 
-  Future<VoiceResolution?> _resolve(String message) async {
+  Future<VoiceResolution?> _resolve(String message, bool voice) async {
     try {
       return await _backend
-          .resolveVoice(message)
+          .resolveVoice(message, voice: voice)
           .timeout(ref.read(assistantTimingsProvider).command);
     } on Object {
       return null;

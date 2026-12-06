@@ -2,7 +2,7 @@ package voice
 
 import (
 	"regexp"
-	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -51,10 +51,43 @@ var spokenForms = map[string]string{
 	"mr": "mister", "mrs": "missus", "dr": "doctor", "jr": "junior", "sr": "senior", "vs": "versus",
 }
 
+// Numbers up to 99 are read in the spoken form too: the title "7 Rings" is said
+// "seven rings", and a recognizer may write either. Only a whole number token is
+// changed. A longer number, a year, a model number or a number inside another
+// word ("505", "1999", "24k", "7up") is left as it is, since there is no one way
+// to say it.
+var (
+	unitWords = []string{
+		"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+		"eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+	}
+	tensWords = []string{"", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"}
+)
+
+// spokenWords has, for each token the library writes short, the words it is said as.
+var spokenWords = func() map[string][]string {
+	m := map[string][]string{}
+	for short, full := range spokenForms {
+		m[short] = []string{full}
+	}
+	for n := range 100 {
+		digits := strconv.Itoa(n)
+		switch {
+		case n < len(unitWords):
+			m[digits] = []string{unitWords[n]}
+		case n%10 == 0:
+			m[digits] = []string{tensWords[n/10]}
+		default:
+			m[digits] = []string{tensWords[n/10], unitWords[n%10]}
+		}
+	}
+	return m
+}()
+
 // newText prepares s: it ignores case, accents, apostrophes, punctuation and
-// spacing, reads & as "and", spells out abbreviations such as "Mr." and "Dr." the
-// way they are said, and leaves out a leading "the" ("The Beatles" is "Beatles",
-// and the other way round).
+// spacing, reads & as "and", spells out abbreviations such as "Mr." and "Dr." and
+// numbers such as "7" the way they are said, and leaves out a leading "the" ("The
+// Beatles" is "Beatles", and the other way round).
 func newText(s string) *text {
 	folded := strings.ReplaceAll(db.Fold(s), "&", " and ")
 	plain := strings.FieldsFunc(folded, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
@@ -62,19 +95,24 @@ func newText(s string) *text {
 		plain = plain[1:]
 	}
 	written := textOf(plain, plain)
-	var spoken []string
+	var said []string // the words as they are said, made when one of them is spelled out
 	for i, w := range plain {
-		if full, ok := spokenForms[w]; ok {
-			if spoken == nil {
-				spoken = slices.Clone(plain)
+		full, ok := spokenWords[w]
+		if !ok {
+			if said != nil {
+				said = append(said, w)
 			}
-			spoken[i] = full
+			continue
 		}
+		if said == nil {
+			said = append(make([]string, 0, len(plain)+2), plain[:i]...)
+		}
+		said = append(said, full...)
 	}
-	if spoken == nil {
+	if said == nil {
 		return written
 	}
-	t := textOf(plain, spoken)
+	t := textOf(plain, said)
 	t.asWritten = written
 	return t
 }

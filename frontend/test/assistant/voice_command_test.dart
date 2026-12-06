@@ -204,6 +204,26 @@ void main() {
       expect(r!.name, 'Munbe Vaa');
     });
 
+    test('a sentence said in voice mode says so', () async {
+      api = apiAnswering((_) => json(_song()));
+      await api.resolveVoice('hey mister minor', voice: true);
+
+      expect(sent.single.url.path, '/api/v1/voice/resolve');
+      expect(jsonDecode(sent.single.body), {
+        'text': 'hey mister minor',
+        'voice': true,
+      });
+    });
+
+    test('voice off is left out, not sent as false', () async {
+      api = apiAnswering((_) => json(_song()));
+      await api.resolveVoice('hey mister minor', voice: false);
+
+      final body = jsonDecode(sent.single.body) as Map<String, dynamic>;
+      expect(body, {'text': 'hey mister minor'});
+      expect(body.containsKey('voice'), isFalse);
+    });
+
     test('no match is null, not an error', () async {
       api = apiAnswering(
         (_) => json({

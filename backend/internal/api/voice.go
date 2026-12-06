@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/AshiqIqbal1/Tempo/backend/internal/voice"
 )
 
 const (
@@ -27,12 +29,17 @@ var errVoiceUnavailable = &apiError{
 // names nothing in the library, is a 200 with "match":false, so the app can hand
 // it to the assistant. The user is the session's user, and nothing in the body
 // can name another.
+//
+// "voice":true says the sentence was said in voice mode, where a title with no
+// play word is a request to play it. The typed chat leaves it out, and its
+// sentences are read as they always were.
 func (a *Router) voiceResolve(w http.ResponseWriter, r *http.Request) error {
 	if a.voice == nil {
 		return errVoiceUnavailable
 	}
 	var body struct {
-		Text string `json:"text"`
+		Text  string `json:"text"`
+		Voice bool   `json:"voice"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxVoiceBodyBytes))
 	dec.DisallowUnknownFields()
@@ -45,7 +52,7 @@ func (a *Router) voiceResolve(w http.ResponseWriter, r *http.Request) error {
 		if errors.As(err, &tooBig) {
 			return &apiError{status: http.StatusRequestEntityTooLarge, code: "payload_too_large", message: "That request is too large."}
 		}
-		return badRequest(`The request body must be a JSON object with a "text" and nothing else.`)
+		return badRequest(`The request body must be a JSON object with a "text", and "voice" if it was said in voice mode, and nothing else.`)
 	}
 	text := strings.TrimSpace(body.Text)
 	switch {
@@ -57,7 +64,7 @@ func (a *Router) voiceResolve(w http.ResponseWriter, r *http.Request) error {
 		return badRequest("text must be valid UTF-8 without NUL characters.")
 	}
 
-	res, trace, err := a.voice.Resolve(r.Context(), principalFrom(r).user.ID, text)
+	res, trace, err := a.voice.ResolveWith(r.Context(), principalFrom(r).user.ID, text, voice.Options{Spoken: body.Voice})
 	if err != nil {
 		if r.Context().Err() != nil {
 			return nil

@@ -80,13 +80,17 @@ type Command struct {
 	// Playlist is the playlist an "add this to" names.
 	Playlist string
 	Shuffle  bool
+	// Bare is set when the sentence has no play word and was read as a title to
+	// play only because it was said in voice mode (see ParseSpoken). The resolver
+	// then asks for more than it does after a play word.
+	Bare bool
 	// Soft is set when the target is a bare genre or mood word ("play jazz",
 	// "play happy"), which is a request for a kind of music unless something
 	// carries exactly that name. It is "genre" or "mood". The resolver looks
 	// first and refuses only when nothing is named exactly that.
 	Soft string
 	// Reason says why Intent is none: "empty", "no target", "mood", "genre",
-	// "similar", "history", "decade" or "not a command".
+	// "similar", "history", "decade", "everyday phrase" or "not a command".
 	Reason string
 }
 
@@ -184,11 +188,22 @@ func stripFillers(t string) string {
 	return t
 }
 
-// ParseCommand reads a spoken sentence. It never fails: what it does not
-// understand, or what is for the assistant, comes back with no intent and a
-// reason. Fixed phrases make the commands that name no music; the others name a
-// song, an album, an artist or a playlist, which the resolver looks up.
-func ParseCommand(say string) Command {
+// ParseCommand reads a sentence as typed chat sends it. It never fails: what it
+// does not understand, or what is for the assistant, comes back with no intent
+// and a reason. Fixed phrases make the commands that name no music; the others
+// name a song, an album, an artist or a playlist, which the resolver looks up.
+// A title with no play word in front of it is not a command here.
+func ParseCommand(say string) Command { return parse(say, false) }
+
+// ParseSpoken reads a sentence said in voice mode. It reads everything
+// ParseCommand reads in the same way, and one thing more: a sentence that no
+// command reads and that is only a name ("hey mister minor") is a request to
+// play it, as if it began with "play". The resolver plays it only when it is
+// sure; see BareScore. Everyday phrases ("never mind", "goodbye", "thanks") are
+// never read as a name; see everydayPhrases.
+func ParseSpoken(say string) Command { return parse(say, true) }
+
+func parse(say string, spoken bool) Command {
 	t := stripFillers(normalize(say))
 	if t == "" {
 		return none("empty")
@@ -234,20 +249,62 @@ func ParseCommand(say string) Command {
 			return c
 		}
 	}
+	if spoken {
+		return bareCommand(t)
+	}
 	return none("not a command")
+}
+
+// bareCommand reads a sentence with no play word as the name of a song, an
+// album, an artist or a playlist, which is all of it: it is not taken apart for
+// "the album ...", "songs by ..." or "... on shuffle", and a bare name is always
+// the person's own word for something they have. What a play word would leave
+// to the assistant it leaves there too: music like something, the listening
+// history, a decade, "this" and "it", and a bare mood or genre ("jazz",
+// "happy"), which asks for a kind of music far more often than it names a song.
+func bareCommand(t string) Command {
+	if everyday(t) {
+		return none("everyday phrase")
+	}
+	if reason := forAssistant(t); reason != "" {
+		return none(reason)
+	}
+	words := strings.Fields(t)
+	if nextOnly[t] || allIn(words, quantifiers) {
+		return none("no target")
+	}
+	if reason, _ := kindOfMusic(words); reason != "" {
+		return none(reason)
+	}
+	c := Command{Intent: IntentPlay, Target: t, Bare: true}
+	if i := strings.LastIndex(t, " by "); i > 0 && i+4 < len(t) {
+		c.Artist = t[i+4:]
+	}
+	return c
+}
+
+// forAssistant is the reason a whole sentence is for the assistant whatever else
+// it says: music like something, the listening history or a decade. It is ""
+// for any other sentence.
+func forAssistant(whole string) string {
+	switch {
+	case similarRe.MatchString(whole):
+		return "similar"
+	case historyRe.MatchString(whole):
+		return "history"
+	case decadeRe.MatchString(whole):
+		return "decade"
+	}
+	return ""
 }
 
 // musicCommand reads the part of a sentence that names music. whole is the
 // whole sentence, for the words that mean something wherever they are.
 func musicCommand(intent Intent, rest, whole string) Command {
-	switch {
-	case similarRe.MatchString(whole):
-		return none("similar")
-	case historyRe.MatchString(whole):
-		return none("history")
-	case decadeRe.MatchString(whole):
-		return none("decade")
-	case nextOnly[rest]:
+	if reason := forAssistant(whole); reason != "" {
+		return none(reason)
+	}
+	if nextOnly[rest] {
 		return none("no target")
 	}
 	c := Command{Intent: intent}

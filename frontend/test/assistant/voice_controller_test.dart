@@ -1156,6 +1156,17 @@ void main() {
       expect(rig.phase, OrbPhase.listening);
     });
 
+    test('a spoken sentence is asked about as said in voice mode', () async {
+      rig.backend.resolver = (_) => songResolution();
+      await rig.open();
+      rig.input.say('hey mister minor');
+      await rig.settle();
+
+      expect(rig.backend.resolved, ['hey mister minor']);
+      expect(rig.backend.resolvedVoice, [true]);
+      expect(rig.client.spoken, ['Playing Munbe Vaa']);
+    });
+
     test('what is not a command goes to the assistant', () async {
       rig.backend.script = (_) => _reply('Here is something calm.');
       await rig.open();
