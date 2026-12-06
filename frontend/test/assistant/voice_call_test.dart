@@ -66,6 +66,18 @@ class _Dialer extends FakeDialer {
     audioEndsAtDial.add(rig.audio.ends);
     await super.dial(number);
   }
+
+  final playingAtCall = <bool>[];
+  final listeningAtCall = <bool>[];
+  final audioEndsAtCall = <int>[];
+
+  @override
+  Future<void> callDirect(String number) async {
+    playingAtCall.add(rig.player.playing);
+    listeningAtCall.add(rig.input.listening);
+    audioEndsAtCall.add(rig.audio.ends);
+    await super.callDirect(number);
+  }
 }
 
 class _Rig {
@@ -346,6 +358,61 @@ void main() {
         rig.expectSilent();
       },
     );
+  });
+
+  group('saying yes with direct calls on', () {
+    _Rig direct({bool allowed = true}) {
+      final r = _Rig(
+        settings: const AssistantSettings(placeCallsDirectly: true),
+      );
+      r.dialer.callAllowed = allowed;
+      addTearDown(r.dispose);
+      return r;
+    }
+
+    test('it asks first, and the spoken yes places the call', () async {
+      final r = direct();
+      r.musicPlaying();
+      await r.open();
+      await r.say('call Mum');
+      expect(r.prompt, isA<CallConfirm>());
+      expect(r.dialer.called, isEmpty, reason: 'the question is never skipped');
+      await r.say('yes');
+
+      expect(r.dialer.called, ['0400000111']);
+      expect(r.dialer.dialed, isEmpty);
+      expect(r.state.handedOff, isTrue);
+      expect(r.voice.keepPaused, isTrue);
+      expect(r.dialer.listeningAtCall, [false]);
+      expect(r.dialer.audioEndsAtCall, [1]);
+      expect(r.dialer.playingAtCall, [false]);
+      final note = r.chatState.messages.last.actions.single;
+      expect(note.label, 'Calling Mum');
+      r.expectSilent();
+      r.expectNoDigitsSaid();
+    });
+
+    test('a permission taken back opens the phone app and says so', () async {
+      final r = direct(allowed: false);
+      await r.open();
+      await r.say('call Mum');
+      await r.say('yes');
+      expect(r.dialer.called, isEmpty);
+      expect(r.dialer.dialed, ['0400000111']);
+      expect(
+        r.chatState.messages.last.actions.single.label,
+        "Couldn't place the call directly, opened the phone app for Mum",
+      );
+    });
+
+    test('no is still a no', () async {
+      final r = direct();
+      await r.open();
+      await r.say('call Mum');
+      await r.say('no');
+      expect(r.dialer.called, isEmpty);
+      expect(r.dialer.dialed, isEmpty);
+    });
   });
 
   group('the music', () {

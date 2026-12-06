@@ -83,6 +83,21 @@ class FakeDialer implements DialerPort {
   Object? dialError;
   final dialed = <String>[];
 
+  /// Whether the Phone permission is allowed now. A prompt turns it into
+  /// [permissionAnswer], as Android does.
+  bool callAllowed = false;
+  bool permissionAnswer = true;
+  int permissionRequests = 0;
+
+  /// When set, [callDirect] waits for it before it places the call.
+  Completer<void>? callGate;
+
+  /// When set, [callDirect] throws it.
+  Object? callError;
+
+  /// The numbers [callDirect] was given and placed a call to.
+  final called = <String>[];
+
   @override
   Future<bool> canPlaceCalls() async {
     placeChecks++;
@@ -102,6 +117,24 @@ class FakeDialer implements DialerPort {
     final error = dialError;
     if (error != null) throw error;
     dialed.add(number);
+  }
+
+  @override
+  Future<bool> canCallDirectly() async => callAllowed;
+
+  @override
+  Future<bool> requestCallPermission() async {
+    permissionRequests++;
+    callAllowed = permissionAnswer;
+    return callAllowed;
+  }
+
+  @override
+  Future<void> callDirect(String number) async {
+    await callGate?.future;
+    final error = callError;
+    if (error != null) throw error;
+    called.add(number);
   }
 }
 

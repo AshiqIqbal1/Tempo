@@ -17,7 +17,10 @@
 ///     is "I couldn't find ..."; one person is [CallConfirm]; several people
 ///     or several numbers are a [CallChoose], and [choose] picks one.
 ///  3. [confirm] pauses the music, then opens the dialer with the number. The
-///     music stays paused. Nothing before this step pauses or dials.
+///     music stays paused. Nothing before this step pauses or dials. With the
+///     Settings switch for direct calls on, the Phone permission allowed and a
+///     number that is not an emergency number, it places the call instead; if
+///     that cannot be done it opens the dialer and says so.
 ///
 /// A question is answered once: the step that answers it clears it before it
 /// does anything else, so a double tap hands off once. A new step, [cancel]
@@ -35,6 +38,7 @@ import 'contact.dart';
 import 'contact_match.dart';
 import 'contacts_port.dart';
 import 'dialer_port.dart';
+import 'emergency_number.dart';
 import 'number_choice.dart';
 import 'phone_number.dart';
 import 'region_code.dart';
@@ -102,6 +106,8 @@ final class _WaitChoose extends _Pending {
   final String heard;
 }
 
+bool _never() => false;
+
 class CallRunner {
   CallRunner({
     required this.contacts,
@@ -110,6 +116,7 @@ class CallRunner {
     required this.resumeMusic,
     required this.promptRefused,
     required this.markRefused,
+    this.placeDirectly = _never,
     this.readTimeout = const Duration(seconds: 5),
   });
 
@@ -126,6 +133,11 @@ class CallRunner {
   /// the app. They are not asked again until it restarts.
   final bool Function() promptRefused;
   final void Function() markRefused;
+
+  /// Whether the Settings switch "Place calls without opening the phone app"
+  /// is on. Read when the call is handed off, so a change takes effect at
+  /// once.
+  final bool Function() placeDirectly;
 
   /// How long reading the contacts may take, and each quick question to the
   /// phone (can it call, is Contacts allowed, where is home). The permission
@@ -655,6 +667,25 @@ class CallRunner {
         return null;
       }
     }
+    // The person's own Call or yes has been given by now; this only chooses
+    // between the dialer and placing the call. An emergency number never
+    // goes directly.
+    var how = CallHow.dialer;
+    if (placeDirectly() && !isEmergencyNumber(dial)) {
+      if (await _placed(dial)) {
+        return CallOutcome(
+          CallEnd.opened,
+          callingLine(name),
+          name: name,
+          how: CallHow.direct,
+        );
+      }
+      if (epoch != _epoch) {
+        if (paused) await _giveBack();
+        return null;
+      }
+      how = CallHow.fellBack;
+    }
     try {
       await dialer.dial(dial);
     } on Object {
@@ -662,7 +693,25 @@ class CallRunner {
       if (epoch != _epoch) return null;
       return const CallOutcome(CallEnd.stopped, dialerFailedLine);
     }
-    return CallOutcome(CallEnd.opened, openedLine(name), name: name);
+    return CallOutcome(
+      CallEnd.opened,
+      how == CallHow.fellBack ? fellBackLine(name) : openedLine(name),
+      name: name,
+      how: how,
+    );
+  }
+
+  /// Places the call directly. False when the permission is not allowed or
+  /// the phone would not place it: the caller opens the dialer instead. Any
+  /// error is dropped, so no message can hold a name or a number.
+  Future<bool> _placed(String dial) async {
+    try {
+      if (!await dialer.canCallDirectly().timeout(readTimeout)) return false;
+      await dialer.callDirect(dial);
+      return true;
+    } on Object {
+      return false;
+    }
   }
 
   Future<void> _giveBack() async {

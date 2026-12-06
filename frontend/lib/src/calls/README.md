@@ -159,6 +159,12 @@ anyone has that name.
    cards with a masked number. A person with no number that can be dialed is left
    out, and a phone code is refused.
 5. `confirm` pauses the music if it plays, then opens the dialer with the number.
+   With the Settings switch "Place calls without opening the phone app" on
+   (`placeDirectly`), the Phone permission allowed (`canCallDirectly`) and a
+   number that is not an emergency number (`isEmergencyNumber`: six digits or
+   fewer), it places the call with `callDirect` instead ("Calling Mum", `CallHow.direct`).
+   If that cannot be done it opens the dialer and says so (`CallHow.fellBack`).
+   The question of step 4 is never skipped. The switch is read at the hand-off.
    If the dialer will not open the music is started again. Cancel pauses
    nothing and dials nothing. The question is cleared before anything else happens, so a
    double tap hands off once, and an old question cannot answer a new one.

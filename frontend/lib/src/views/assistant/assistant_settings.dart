@@ -26,7 +26,8 @@ const double _badgeTint = 0.18;
 const Duration _unfold = Duration(milliseconds: 200);
 
 /// Settings, Assistant: the voice the assistant speaks with, the switches for
-/// how voice mode behaves, and whether Contacts is allowed for calls.
+/// how voice mode behaves, whether Contacts is allowed for calls, and whether a
+/// confirmed call is placed at once instead of opening the phone app.
 class AssistantSettingsPage extends ConsumerStatefulWidget {
   const AssistantSettingsPage({super.key});
 
@@ -43,6 +44,15 @@ class _AssistantSettingsPageState extends ConsumerState<AssistantSettingsPage>
   ContactsStatus? _contacts;
   String? _problem;
 
+  /// The Phone permission as the phone last said. Null until it answers.
+  bool? _callAllowed;
+
+  /// The Phone prompt was just refused, so the switch stayed off.
+  bool _directRefused = false;
+
+  /// A Phone prompt is open, so another tap does not ask twice.
+  bool _asking = false;
+
   /// Counts the samples played, so an older one does not undo a newer one.
   int _sample = 0;
 
@@ -51,6 +61,7 @@ class _AssistantSettingsPageState extends ConsumerState<AssistantSettingsPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_readContacts());
+    unawaited(_readCallPermission());
   }
 
   @override
@@ -62,7 +73,10 @@ class _AssistantSettingsPageState extends ConsumerState<AssistantSettingsPage>
   /// The person may have changed the permission in the phone's settings.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_readContacts());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_readContacts());
+      unawaited(_readCallPermission());
+    }
   }
 
   /// Only looks. It never shows the system prompt and never reads a contact.
@@ -74,6 +88,46 @@ class _AssistantSettingsPageState extends ConsumerState<AssistantSettingsPage>
       status = null;
     }
     if (mounted) setState(() => _contacts = status);
+  }
+
+  /// Only looks. It never shows the system prompt.
+  Future<void> _readCallPermission() async {
+    bool? allowed;
+    try {
+      allowed = await ref.read(dialerPortProvider).canCallDirectly();
+    } on Object {
+      allowed = null;
+    }
+    if (mounted) setState(() => _callAllowed = allowed);
+  }
+
+  /// Turning it on asks Android for the Phone permission at this moment and
+  /// only then; a refusal leaves the switch off, and calls keep opening the
+  /// phone app. Turning it off never asks.
+  Future<void> _setDirectCalls(bool on) async {
+    final settings = ref.read(assistantSettingsProvider.notifier);
+    if (!on) {
+      setState(() => _directRefused = false);
+      await settings.setPlaceCallsDirectly(false);
+      return;
+    }
+    if (_asking) return;
+    _asking = true;
+    bool allowed;
+    try {
+      allowed = await ref.read(dialerPortProvider).requestCallPermission();
+    } on Object {
+      allowed = false;
+    } finally {
+      _asking = false;
+    }
+    if (allowed) await settings.setPlaceCallsDirectly(true);
+    if (mounted) {
+      setState(() {
+        _callAllowed = allowed;
+        _directRefused = !allowed;
+      });
+    }
   }
 
   Future<void> _openContactsSettings() async {
@@ -231,6 +285,20 @@ class _AssistantSettingsPageState extends ConsumerState<AssistantSettingsPage>
                     refused: ref.watch(contactsPromptRefusedProvider),
                     onOpenSettings: () => unawaited(_openContactsSettings()),
                   ),
+                  const SizedBox(height: _gap),
+                  _SwitchCard(
+                    key: const Key('settings-row-direct-calls'),
+                    switchKey: const Key('settings-switch-direct-calls'),
+                    icon: Icons.phone_forwarded_outlined,
+                    title: 'Place calls without opening the phone app',
+                    subtitle: _directSubtitle(
+                      on: settings.placeCallsDirectly,
+                      allowed: _callAllowed,
+                      refused: _directRefused,
+                    ),
+                    value: settings.placeCallsDirectly,
+                    onChanged: (on) => unawaited(_setDirectCalls(on)),
+                  ),
                 ],
               ),
             ),
@@ -239,6 +307,27 @@ class _AssistantSettingsPageState extends ConsumerState<AssistantSettingsPage>
       ),
     );
   }
+}
+
+/// What the direct calls row says under its name. Every line says what the
+/// phone app does, since it is the way a call always works.
+String _directSubtitle({
+  required bool on,
+  required bool? allowed,
+  required bool refused,
+}) {
+  if (refused) {
+    return 'Phone permission was not allowed, so the phone app opens instead';
+  }
+  if (!on) {
+    return 'Off: the phone app opens with the number filled in. '
+        'Turning it on asks for the Phone permission';
+  }
+  if (allowed == false) {
+    return 'Phone permission is off, so the phone app opens instead';
+  }
+  return 'A call starts when you say yes. '
+      'Emergency numbers still open the phone app';
 }
 
 /// A rounded panel on the surface colour. Its [Material] lets the ink of

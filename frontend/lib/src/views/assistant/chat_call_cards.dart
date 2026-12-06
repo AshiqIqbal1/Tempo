@@ -70,9 +70,10 @@ class CallPromptView extends StatelessWidget {
   }
 }
 
-/// "Opened the phone app for Mum": what is left of a call once the dialer is
-/// open. There is no Undo: a call cannot be taken back, and the app cannot
-/// know whether Call was pressed.
+/// "Opened the phone app for Mum" (or "Calling Mum" when the call was placed
+/// directly): what is left of a call once it is under way. There is no Undo:
+/// a call cannot be taken back, and with the dialer the app cannot know
+/// whether Call was pressed.
 class CallOpenedNote extends StatelessWidget {
   const CallOpenedNote({super.key, required this.label});
 

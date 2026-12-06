@@ -3,6 +3,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'contacts_port.dart';
 import 'dialer_port.dart';
+import 'emergency_number.dart';
 
 /// The method channel `MainActivity` registers. Keep in step with
 /// `CallsChannel.kt`.
@@ -100,11 +101,27 @@ class DeviceContacts implements ContactsPort {
   }
 }
 
+/// [PhoneCallPermission] over `permission_handler`. Only `CALL_PHONE` is in
+/// the manifest, so it is the only one of the phone group that is asked.
+class PermissionHandlerPhoneCall implements PhoneCallPermission {
+  const PermissionHandlerPhoneCall();
+
+  @override
+  Future<bool> granted() async => (await Permission.phone.status).isGranted;
+
+  @override
+  Future<bool> request() async => (await Permission.phone.request()).isGranted;
+}
+
 final _dialable = RegExp(r'^\+?[0-9]+$');
 
 /// [DialerPort] over the in-repo Kotlin channel.
 class DeviceDialer implements DialerPort {
-  const DeviceDialer();
+  const DeviceDialer({
+    this.callPermission = const PermissionHandlerPhoneCall(),
+  });
+
+  final PhoneCallPermission callPermission;
 
   @override
   Future<bool> canPlaceCalls() async {
@@ -140,5 +157,41 @@ class DeviceDialer implements DialerPort {
       throw const DialerUnavailable();
     }
     if (!opened) throw const DialerUnavailable();
+  }
+
+  @override
+  Future<bool> canCallDirectly() async {
+    try {
+      return await callPermission.granted();
+    } on Object {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> requestCallPermission() async {
+    try {
+      return await callPermission.request();
+    } on Object {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> callDirect(String number) async {
+    // The same last gate as [dial], and the one that keeps an emergency
+    // number out of a direct call whatever the caller decided.
+    if (!_dialable.hasMatch(number) || isEmergencyNumber(number)) {
+      throw const DialerUnavailable();
+    }
+    final bool placed;
+    try {
+      placed =
+          await _channel.invokeMethod<bool>('callDirect', {'number': number}) ??
+          false;
+    } on Object {
+      throw const DialerUnavailable();
+    }
+    if (!placed) throw const DialerUnavailable();
   }
 }
