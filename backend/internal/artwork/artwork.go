@@ -76,33 +76,46 @@ func Describe(data []byte) Info {
 // ThumbSize returns the size of the thumbnail of a w by h cover: the cover
 // scaled down to fit in ThumbMax by ThumbMax with its aspect ratio kept. A
 // cover that already fits is not enlarged.
-func ThumbSize(w, h int) (int, int) {
-	if w <= ThumbMax && h <= ThumbMax {
+func ThumbSize(w, h int) (int, int) { return fit(w, h, ThumbMax) }
+
+// fit returns the size of a w by h cover scaled down to fit in side by side
+// with its aspect ratio kept. A cover that already fits is not enlarged.
+func fit(w, h, side int) (int, int) {
+	if w <= side && h <= side {
 		return w, h
 	}
 	nw, nh := w, h
-	if w > ThumbMax {
-		nw, nh = ThumbMax, max(1, h*ThumbMax/w)
+	if w > side {
+		nw, nh = side, max(1, h*side/w)
 	}
-	if nh > ThumbMax {
-		nw, nh = max(1, nw*ThumbMax/nh), ThumbMax
+	if nh > side {
+		nw, nh = max(1, nw*side/nh), side
 	}
 	return nw, nh
 }
 
-// decode decodes a cover after checking the size its header claims, so a
-// picture that would need gigabytes is refused before any pixel is allocated.
-// It fails for bytes that are not an image the decoders know.
-func decode(data []byte) (image.Image, error) {
+// config reads the size a cover's header claims and checks it, so a picture
+// that would need gigabytes is refused before any pixel is allocated. It fails
+// for bytes that are not an image the decoders know.
+func config(data []byte) (image.Config, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return cfg, err
 	}
 	if cfg.Width < 1 || cfg.Height < 1 {
-		return nil, errors.New("the image has no pixels")
+		return cfg, errors.New("the image has no pixels")
 	}
 	if int64(cfg.Width)*int64(cfg.Height) > maxPixels {
-		return nil, fmt.Errorf("the image is %dx%d, too large to decode", cfg.Width, cfg.Height)
+		return cfg, fmt.Errorf("the image is %dx%d, too large to decode", cfg.Width, cfg.Height)
+	}
+	return cfg, nil
+}
+
+// decode decodes a cover after checking its size (see config). It fails for
+// bytes that are not an image the decoders know.
+func decode(data []byte) (image.Image, error) {
+	if _, err := config(data); err != nil {
+		return nil, err
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	return img, err

@@ -396,7 +396,7 @@ The routes of the server, from its router. Routes are also reachable under `/api
 | GET | `/tracks/shuffle?limit=100` | session | Random tracks |
 | GET | `/tracks/search?q=love&limit=30` | session | Search titles, artists, albums and genres, best matches first |
 | GET | `/tracks/{id}/stream?quality=medium` | session | Audio stream with range requests; `quality` is `original` (default), `high`, `medium` or `low` |
-| GET | `/tracks/{id}/art` | session | Full album art, with its real type (`image/jpeg`, `image/png`) |
+| GET | `/tracks/{id}/art` | session | Full album art, with its real type (`image/jpeg`, `image/png`). `?w=512` scales it to fit that many pixels, see the [API reference](docs/api.md#covers-at-the-width-of-a-screen) |
 | GET | `/tracks/{id}/art/thumbnail` | session | Thumbnail, at most 256 pixels on its longest side |
 | GET | `/artists` | session | Artist list (5+ tracks) |
 | GET | `/artists/tracks?name=...` | session | Tracks by an artist |
@@ -413,7 +413,7 @@ The routes of the server, from its router. Routes are also reachable under `/api
 | PATCH | `/api/v1/smart-playlists/{id}` | session | Rename one of your smart playlists or replace its rules |
 | GET | `/api/v1/settings/audiobook-folders` | admin | The folders the Audiobooks smart playlist is made from, empty until set |
 | PUT | `/api/v1/settings/audiobook-folders` | admin | Replace them: `{"folders":["Books/Piranesi"]}` |
-| GET | `/api/v1/art/{hash}?size=full\|thumb` | session | A cover by the hash in a track's `art_hash`, cached for a year |
+| GET | `/api/v1/art/{hash}?size=full\|thumb` | session | A cover by the hash in a track's `art_hash`, cached for a year. `size=full` or `thumb`, or `w=` pixels for the cover scaled to the width a screen needs (256, 512, 768, 1024 or 1536) |
 | GET | `/api/v1/artist-photos/{hash}` | session | An artist's photo by the hash in the artist's `photo_hash`, cached for a year |
 | GET | `/api/v1/artist-photos` | admin | Whether artist photos are on (off by default), what the server has and whether a lookup is running |
 | PUT | `/api/v1/artist-photos` | admin | Turn artist photos on or off: `{"enabled":true}`. On sends artist names to Deezer, see [Artist photos](#artist-photos) |

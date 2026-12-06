@@ -283,13 +283,17 @@ void main() {
         expect(find.byKey(const Key('fan-cover-1')), findsOneWidget);
         expect(find.byKey(const Key('fan-cover-2')), findsOneWidget);
         expect(find.byKey(const Key('fan-cover-3')), findsNothing);
+        // The cover is asked for at the width it is shown at, so its address
+        // carries a width (`?w=512`): compare the route, not the whole url.
+        bool askedFor(String path) =>
+            asked.urls.any((u) => Uri.parse(u).path == path);
         expect(
-          asked.urls.where((u) => u.endsWith('/tracks/1/art')).length,
-          greaterThanOrEqualTo(1),
+          askedFor('/tracks/1/art'),
+          isTrue,
           reason:
               'the first album cover is still on the page, behind the photo',
         );
-        expect(asked.urls.any((u) => u.endsWith('/tracks/2/art')), isTrue);
+        expect(askedFor('/tracks/2/art'), isTrue);
         expect(tester.takeException(), isNull);
       },
       respond: respond,

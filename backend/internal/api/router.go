@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/artistphoto"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/artwork"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/assistant"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
@@ -185,6 +186,8 @@ type Router struct {
 	voice      *voice.Resolver
 
 	artistPhotos *artistphoto.Service
+	// variants makes covers at the widths of artwork.VariantSteps on demand.
+	variants *artwork.Variants
 
 	hasher      PasswordHasher
 	now         func() time.Time
@@ -220,6 +223,7 @@ func NewRouter(opts Options) *Router {
 		voice:      opts.Voice,
 
 		artistPhotos: opts.ArtistPhotos,
+		variants:     artwork.NewVariants(variantCacheBytes),
 
 		hasher:         opts.Hasher,
 		now:            opts.Now,
