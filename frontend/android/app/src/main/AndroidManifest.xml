@@ -11,6 +11,12 @@
          music, so the microphone is not a required feature. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+    <!-- Calling a contact reads the phone's contacts, on demand, with a runtime
+         prompt. The app only opens the dialer with a number filled in, so it
+         asks for no phone permission. A tablet without telephony can still
+         install the app. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS"/>
+    <uses-feature android:name="android.hardware.telephony" android:required="false"/>
     <application
         android:label="Tempo"
         android:name="${applicationName}"
@@ -92,6 +98,12 @@
         </intent>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE"/>
+        </intent>
+        <!-- The dialer, to check this phone has one before asking for
+             Contacts. -->
+        <intent>
+            <action android:name="android.intent.action.DIAL"/>
+            <data android:scheme="tel"/>
         </intent>
     </queries>
 </manifest>
