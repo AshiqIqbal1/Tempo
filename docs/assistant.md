@@ -43,13 +43,17 @@ Say or type "call Mum" and the assistant starts a phone call to a person in the 
 
 - **It stays on the phone.** The name, the number and the contacts are read on the phone at the moment you ask. They are never sent to the Tempo server or to the AI model, and nothing about a call is stored on the server. The phone's speech recognizer may still use its maker's online service when you speak the name, as for any spoken sentence.
 - **It always asks first.** The app shows "Call <name>?" with the number and waits for a yes. Tap Call, or say "yes" in voice mode. Cancel, "no", silence, or anything else does nothing.
-- **It opens the dialer.** After the yes the app opens the phone's dialer with the number filled in. You press the call button there. Tempo never places the call itself.
+- **It opens the dialer.** After the yes the app opens the phone's dialer with the number filled in. You press the call button there. Tempo does not place the call itself, unless you turn on the switch below.
 - **The music pauses.** At the hand-off the music is paused and stays paused, also when you ask from voice mode.
 - **Contacts permission.** The app asks for Contacts the first time you ask for a call, not before. Settings, Assistant, Contacts shows whether it is on, off or not asked yet, and Open settings goes to the phone's settings page for Tempo, the one place to change it.
+
+- **Place calls without opening the phone app (optional).** Settings, Assistant has a switch with this name, off by default. Turning it on asks Android for the Phone permission (`CALL_PHONE`) at that moment, and not before; if you refuse, the switch stays off and calls keep opening the dialer. With the switch on and the permission allowed, Call (or a spoken "yes") on the "Call <name>?" question places the call at once, and the note under the chat says "Calling <name>" instead of "Opened the phone app". The question is never skipped. Emergency numbers, and any number of six digits or fewer, always open the dialer instead. If the call cannot be placed, or you took the Phone permission back later, the app opens the dialer and says so. The switch is one stored on or off on the phone; no name or number is kept with it.
 
 What it understands:
 
 - English call words only: call, phone, ring, dial, "give Mum a call", "get hold of Mum", "make a call to Mum", with fillers such as "please" or "hey tempo" around them.
+- In voice mode, a call is read from the words the recognizer settled on. If it first hears a wrong word and then corrects itself ("cool", then "call Mum"), the call still counts and the wrong word is dropped.
+- Family words are one word: Mum, Mom, Mother, Mummy, Mama, Ma and Ibu find each other, and so do Dad, Daddy, Papa, Father, Pa, Ayah and Bapak, in any case and however the contact is punctuated. A contact saved as Mom is found by "call Ibu". If two contacts match, cards let you pick.
 - People in your contacts only. It does not dial spoken or typed digits ("call 0412 345 678", "call nine one one").
 - An optional label: "call Mum on mobile", "call Dad at work", "call Mum's home number".
 - When several people or numbers could be meant, it shows cards and you pick one.

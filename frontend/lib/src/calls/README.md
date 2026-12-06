@@ -47,6 +47,12 @@ speaker", "right away", "quickly", "asap" and the like at the end):
 - Digits ("call 0412 345 678", "call nine one one") set `dialsDigits`. v1 only
   calls contacts.
 
+In voice mode the recognizer may change its mind about the first word and the
+transcript then holds both pieces ("cool call mum"). The voice controller reads
+a call from the piece it starts in (`SpeechHeard.segments`), so that sentence
+is still answered on the phone and never sent on. Any other sentence is left as
+it was heard.
+
 A sentence that starts with a call verb is a call even when it is really
 something else ("call me maybe" is a contact called "me maybe"). It finds
 nobody, so the app answers on the phone and never sends it on (owner decision
@@ -153,6 +159,12 @@ anyone has that name.
    cards with a masked number. A person with no number that can be dialed is left
    out, and a phone code is refused.
 5. `confirm` pauses the music if it plays, then opens the dialer with the number.
+   With the Settings switch "Place calls without opening the phone app" on
+   (`placeDirectly`), the Phone permission allowed (`canCallDirectly`) and a
+   number that is not an emergency number (`isEmergencyNumber`: six digits or
+   fewer), it places the call with `callDirect` instead ("Calling Mum", `CallHow.direct`).
+   If that cannot be done it opens the dialer and says so (`CallHow.fellBack`).
+   The question of step 4 is never skipped. The switch is read at the hand-off.
    If the dialer will not open the music is started again. Cancel pauses
    nothing and dials nothing. The question is cleared before anything else happens, so a
    double tap hands off once, and an old question cannot answer a new one.

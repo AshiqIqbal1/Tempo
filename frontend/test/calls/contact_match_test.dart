@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tempo/src/calls/call_phrase.dart';
 import 'package:tempo/src/calls/contact.dart';
 import 'package:tempo/src/calls/contact_match.dart';
+import 'package:tempo/src/calls/fold.dart';
 
 // Every name and number here is made up.
 
@@ -162,6 +163,71 @@ void main() {
       expect(c.contact.displayName, 'Margaret Hale');
       expect(c.score, 100);
       expect(c.kind, MatchKind.exact);
+    });
+  });
+
+  group('mother and father words, however the contact is written', () {
+    const mother = ['mum', 'mom', 'mother', 'mummy', 'mama', 'ma', 'ibu'];
+    const father = ['dad', 'daddy', 'papa', 'father', 'pa', 'ayah', 'bapak'];
+
+    test('every mother word finds a contact saved as any other', () {
+      for (final saved in [...mother, 'Mum', 'MOM', 'Mom', 'Ibu', 'Mum.']) {
+        final book = [person(saved), person('Dad')];
+        for (final said in mother) {
+          final m = match(said, book);
+          expect(best(m), saved, reason: 'said $said, saved $saved');
+          expect(m, isA<SureContact>(), reason: 'said $said, saved $saved');
+          expect(
+            top(m).kind,
+            foldText(said) == foldText(saved)
+                ? MatchKind.exact
+                : MatchKind.alias,
+            reason: '$said / $saved',
+          );
+        }
+      }
+    });
+
+    test('every father word finds a contact saved as any other', () {
+      for (final saved in [...father, 'Dad', 'DAD', 'Ayah', 'Bapak!']) {
+        final book = [person(saved), person('Mum')];
+        for (final said in father) {
+          expect(best(match(said, book)), saved, reason: '$said / $saved');
+        }
+      }
+    });
+
+    test('trailing punctuation, accents and emoji on the saved name', () {
+      for (final saved in [
+        'Mum!!',
+        'Mum.',
+        'Mum \u2764\uFE0F',
+        'M\u00FAm',
+        '"Mom"',
+      ]) {
+        expect(best(match('mom', [person(saved)])), saved, reason: saved);
+        expect(best(match('ibu', [person(saved)])), saved, reason: saved);
+      }
+    });
+
+    test('the two families stay apart', () {
+      expect(match('ibu', [person('Dad'), person('Ayah')]), isA<NoContact>());
+      expect(match('ayah', [person('Mum'), person('Ibu')]), isA<NoContact>());
+    });
+
+    test('an alias is a plain match, the prompt is always asked', () {
+      final c = sure(match('ibu', [person('Mum')]));
+      expect(c.score, 95);
+      expect(c.approximate, isFalse);
+    });
+
+    test('two mothers are offered as choices', () {
+      final book = [person('Mum'), person('Mom'), person('Dad')];
+      final m = match('ibu', book);
+      expect(several(m).map((c) => c.contact.displayName).toSet(), {
+        'Mum',
+        'Mom',
+      });
     });
   });
 

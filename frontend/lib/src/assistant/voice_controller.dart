@@ -461,7 +461,24 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     );
     if (!heard.isFinal) return;
     _endListen();
-    _handle(heard.text.trim(), heard.confidence);
+    _handle(_wordsToAct(heard), heard.confidence);
+  }
+
+  /// The words to act on: what was heard, except that a call sentence is read
+  /// from the piece of speech it starts in. A recognizer that changes its mind
+  /// about the first word ("cool", then "call mum") leaves "cool call mum",
+  /// which does not start like a call and would go to the server. A piece that
+  /// starts a call is the sentence, whatever came before it; any other
+  /// sentence is left as it was heard.
+  String _wordsToAct(SpeechHeard heard) {
+    final text = heard.text.trim();
+    if (readCallPhrase(text) != null) return text;
+    final pieces = heard.segments;
+    for (var from = pieces.length - 1; from >= 1; from--) {
+      final call = pieces.sublist(from).join(' ').trim();
+      if (readCallPhrase(call) != null) return call;
+    }
+    return text;
   }
 
   void _handle(String text, double confidence) {
@@ -514,23 +531,39 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
 
   /// The recognizer is unsure of [text]: it is shown, and the orb listens for
   /// a yes or a no while it looks paused. A tap on the orb says it again.
-  /// With no answer the question is dropped and the orb listens again.
+  /// With no answer for [VoiceTimings.confirmWait] the question is dropped and
+  /// the orb listens again.
   void _askConfirm(String text) {
     _orb(OrbEvent.needsConfirm);
-    final id = ++_listenId;
-    _listenStarted = DateTime.now();
-    _grabUntil = _listenStarted.add(_timings.recognizerGrab);
     _confirm?.cancel();
+    _relisten?.cancel();
     _set(state.copyWith(pending: text, heard: text, level: 0));
     _confirm = Timer(_timings.confirmWait, () {
-      if (id != _listenId) return;
+      // Answered, tapped or left meanwhile: the question is already over.
+      if (state.orb.reason != PauseReason.confirm) return;
+      _relisten?.cancel();
       _endListen();
       unawaited(_input.cancel());
       _dropConfirm();
     });
-    // The recognizer may still be handing over the sentence that was just
-    // heard, and a listen begun now would be ended with it: wait a moment.
-    scheduleMicrotask(() {
+    _listenForYes();
+  }
+
+  /// Listens for the answer to "Did I hear that right?". The phone's
+  /// recognizer gives up on a quiet stretch after a couple of seconds, which
+  /// is shorter than the question waits, so it is asked again until the
+  /// question is over.
+  void _listenForYes() {
+    if (_left || _disposed || state.orb.reason != PauseReason.confirm) return;
+    final id = ++_listenId;
+    _listenStarted = DateTime.now();
+    _grabUntil = _listenStarted.add(_timings.recognizerGrab);
+    // The phone's recognizer still counts itself as listening after it has
+    // handed over the sentence that was just heard, and a listen asked for
+    // then is turned away without a word. So the finished listen is closed
+    // first, and the one for the answer begins when that is done.
+    scheduleMicrotask(() async {
+      await _input.cancel();
       if (id != _listenId || _left || _disposed) return;
       unawaited(
         _input.listen(
@@ -540,8 +573,8 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
           onEnd: (end) {
             if (id != _listenId) return;
             _endListen();
-            _confirm?.cancel();
-            _dropConfirm();
+            _relisten?.cancel();
+            _relisten = Timer(_timings.retry, _listenForYes);
           },
           onLevel: (level) {
             if (id == _listenId) _set(state.copyWith(level: level));
@@ -586,7 +619,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
         _orb(OrbEvent.orbTapped);
         _set(state.copyWith(clearPending: true, heard: text));
         if (state.orb.phase == OrbPhase.listening) {
-          _handle(text, heard.confidence);
+          _handle(_wordsToAct(heard), heard.confidence);
         }
     }
   }

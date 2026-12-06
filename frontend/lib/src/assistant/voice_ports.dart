@@ -1,6 +1,11 @@
 /// One piece of what the recognizer heard.
 class SpeechHeard {
-  const SpeechHeard(this.text, {this.isFinal = false, this.confidence = 0});
+  const SpeechHeard(
+    this.text, {
+    this.isFinal = false,
+    this.confidence = 0,
+    this.segments = const [],
+  });
 
   /// Everything said in this listen so far, not only the latest phrase. A
   /// recognizer that starts again after a pause is joined up by the port's
@@ -13,6 +18,12 @@ class SpeechHeard {
   /// 0 to 1. Zero or less means the recognizer did not say, which many phones
   /// do not.
   final double confidence;
+
+  /// The pieces [text] was joined from, when the recognizer sent it in more
+  /// than one: its words started again after a pause, or it changed its mind
+  /// about the first word ("cool", then "call mum" is "cool call mum").
+  /// Empty when the port does not keep them, and then [text] is one piece.
+  final List<String> segments;
 }
 
 /// How a listen ended.

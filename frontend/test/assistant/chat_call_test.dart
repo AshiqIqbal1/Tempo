@@ -330,6 +330,140 @@ void main() {
     });
   });
 
+  group('placing the call directly', () {
+    Future<void> switchOn({bool allowed = true}) async {
+      rig.dialer.callAllowed = allowed;
+      await rig.container
+          .read(assistantSettingsProvider.notifier)
+          .setPlaceCallsDirectly(true);
+    }
+
+    test('off by default: the dialer opens and the note says so', () async {
+      await rig.chat.send('call Mum');
+      final result = await rig.chat.confirmCall(rig.confirm.id);
+      expect(result.reply, 'Opened the phone app for Mum.');
+      expect(rig.dialer.dialed, ['0400000111']);
+      expect(rig.dialer.called, isEmpty);
+      expect(rig.dialer.permissionRequests, 0);
+    });
+
+    test('the question is asked first even with the switch on', () async {
+      await switchOn();
+      final result = await rig.chat.send('call Mum');
+      expect(result.end, TurnEnd.callAsk);
+      expect(rig.confirm.name, 'Mum');
+      expect(rig.dialer.called, isEmpty);
+      expect(rig.dialer.dialed, isEmpty);
+      rig.expectSilent();
+    });
+
+    test('the Call button places the call and the note says Calling', () async {
+      await switchOn();
+      await rig.chat.send('call Mum');
+      final result = await rig.chat.confirmCall(rig.confirm.id);
+      expect(result.end, TurnEnd.callOpened);
+      expect(result.reply, 'Calling Mum.');
+      expect(rig.dialer.called, ['0400000111']);
+      expect(rig.dialer.dialed, isEmpty);
+      expect(rig.last.text, isEmpty);
+      expect(rig.last.actions.single.label, 'Calling Mum');
+      expect(rig.last.actions.single.ok, isTrue);
+      expect(rig.prompt, isNull);
+      expect(rig.state.busy, isFalse);
+      rig.expectSilent();
+    });
+
+    test('a typed yes places the call too', () async {
+      await switchOn();
+      await rig.chat.send('call Mum');
+      final result = await rig.chat.send('yes');
+      expect(result.end, TurnEnd.callOpened);
+      expect(rig.dialer.called, ['0400000111']);
+      expect(rig.dialer.dialed, isEmpty);
+      rig.expectSilent();
+    });
+
+    test('the music pauses first and stays paused', () async {
+      rig.player.startWith([trackModel(1), trackModel(2)]);
+      await switchOn();
+      await rig.chat.send('call Mum');
+      await rig.chat.confirmCall(rig.confirm.id);
+      expect(rig.player.playing, isFalse);
+      expect(rig.dialer.called, ['0400000111']);
+    });
+
+    test('a card tap places the call', () async {
+      await switchOn();
+      await rig.chat.send('call John');
+      final choose = rig.prompt! as CallChoose;
+      final at = choose.options.indexWhere((o) => o.name == 'John Baker');
+      final result = await rig.chat.chooseCall(choose.id, at);
+      expect(result.end, TurnEnd.callOpened);
+      expect(result.reply, 'Calling John Baker.');
+      expect(rig.dialer.called, ['0400000132']);
+    });
+
+    test('a permission taken back opens the dialer and says so', () async {
+      await switchOn(allowed: false);
+      await rig.chat.send('call Mum');
+      final result = await rig.chat.confirmCall(rig.confirm.id);
+      expect(result.end, TurnEnd.callOpened);
+      expect(
+        result.reply,
+        "I couldn't place the call directly, so I opened the phone app for Mum.",
+      );
+      expect(rig.dialer.dialed, ['0400000111']);
+      expect(rig.dialer.called, isEmpty);
+      expect(
+        rig.last.actions.single.label,
+        "Couldn't place the call directly, opened the phone app for Mum",
+      );
+      expect(rig.dialer.permissionRequests, 0, reason: 'a call never asks');
+    });
+
+    test('a failed call opens the dialer and says so', () async {
+      await switchOn();
+      rig.dialer.callError = const DialerUnavailable();
+      await rig.chat.send('call Mum');
+      final result = await rig.chat.confirmCall(rig.confirm.id);
+      expect(result.end, TurnEnd.callOpened);
+      expect(result.reply, contains('opened the phone app for Mum'));
+      expect(rig.dialer.dialed, ['0400000111']);
+    });
+
+    test('an emergency number goes to the dialer', () async {
+      final r = _replace(
+        rig,
+        _Rig(
+          contacts: [
+            contactEntry('Ambulance', const [
+              ContactNumber(number: '000', label: 'Mobile'),
+            ]),
+          ],
+        ),
+      );
+      rig = r;
+      await switchOn();
+      await rig.chat.send('call Ambulance');
+      final result = await rig.chat.confirmCall(rig.confirm.id);
+      expect(result.reply, 'Opened the phone app for Ambulance.');
+      expect(rig.dialer.dialed, ['000']);
+      expect(rig.dialer.called, isEmpty);
+    });
+
+    test('the note and the thread carry no number', () async {
+      await switchOn();
+      await rig.chat.send('call Mum');
+      await rig.chat.confirmCall(rig.confirm.id);
+      for (final m in rig.state.messages) {
+        expect(m.text, isNot(contains('0400')));
+        for (final a in m.actions) {
+          expect(a.label, isNot(contains('0400')));
+        }
+      }
+    });
+  });
+
   group('nothing happens without a clear yes', () {
     test('Cancel closes the prompt and does nothing else', () async {
       await rig.chat.send('call Mum');
@@ -646,13 +780,21 @@ void main() {
       rig.expectSilent();
     });
 
-    test('a clear new request drops it and goes on', () async {
-      rig.backend.script = (_) => _reply('Playing.');
-      await rig.chat.send('call');
-      await rig.chat.send('play something');
-      expect(rig.prompt, isNull);
-      expect(rig.backend.resolved, ['play something']);
-    });
+    for (final said in [
+      "hey, it's my mum",
+      'play something',
+      'what is this song',
+    ]) {
+      test('"$said" stays on the phone and is never sent', () async {
+        rig.backend.script = (_) => _reply('Playing.');
+        await rig.chat.send('call');
+        final result = await rig.chat.send(said);
+        expect(rig.backend.resolved, isEmpty);
+        expect(result.end, anyOf(TurnEnd.callAsk, TurnEnd.callEnded));
+        expect(rig.last.role, ChatRole.assistant);
+        rig.expectSilent();
+      });
+    }
 
     test('a call sentence after it starts a new call', () async {
       await rig.chat.send('call');

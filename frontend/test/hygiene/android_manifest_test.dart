@@ -135,23 +135,42 @@ void main() {
     Iterable<String?> permissions() =>
         manifest.findAllElements('uses-permission').map((p) => attr(p, 'name'));
 
-    test('Contacts is the only phone permission asked for', () {
+    test('Contacts and Call phone are the only phone permissions', () {
       expect(permissions(), contains('android.permission.READ_CONTACTS'));
+      expect(
+        permissions(),
+        contains('android.permission.CALL_PHONE'),
+        reason: 'asked only when the Settings switch is turned on',
+      );
       for (final banned in [
-        'CALL_PHONE',
         'READ_PHONE_STATE',
+        'READ_PHONE_NUMBERS',
         'READ_CALL_LOG',
         'WRITE_CALL_LOG',
         'PROCESS_OUTGOING_CALLS',
+        'ANSWER_PHONE_CALLS',
+        'MANAGE_OWN_CALLS',
         'WRITE_CONTACTS',
         'GET_ACCOUNTS',
       ]) {
         expect(
           permissions(),
           isNot(contains('android.permission.$banned')),
-          reason: 'the dialer is opened, never dialed by the app',
+          reason: 'only the call itself is needed, nothing about calls seen',
         );
       }
+    });
+
+    test('Call phone is declared once and never asked at launch', () {
+      expect(
+        permissions().where((p) => p == 'android.permission.CALL_PHONE'),
+        hasLength(1),
+      );
+      final main = File(
+        'android/app/src/main/kotlin/io/github/ashiqiqbal1/tempo/MainActivity.kt',
+      ).readAsStringSync();
+      expect(main, isNot(contains('requestPermissions')));
+      expect(main, isNot(contains('CALL_PHONE')));
     });
 
     test('the full permission list is exactly the expected one', () {
@@ -164,6 +183,7 @@ void main() {
         'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
         'android.permission.RECORD_AUDIO',
         'android.permission.READ_CONTACTS',
+        'android.permission.CALL_PHONE',
       });
     });
 

@@ -218,6 +218,7 @@ class ChatController extends Notifier<ChatState> {
     promptRefused: () => ref.read(contactsPromptRefusedProvider),
     markRefused: () =>
         ref.read(contactsPromptRefusedProvider.notifier).state = true,
+    placeDirectly: () => ref.read(assistantSettingsProvider).placeCallsDirectly,
     readTimeout: ref.read(assistantTimingsProvider).contactsRead,
   );
 
@@ -348,7 +349,9 @@ class ChatController extends Notifier<ChatState> {
       }
     } else if (matchLocalCommand(message) != null ||
         readCallPhrase(message) != null ||
-        looksLikeNewRequest(message)) {
+        // Waiting on a name, every other reply stays on the phone: a
+        // contact name must never reach the server or the model.
+        (waiting is! CallWho && looksLikeNewRequest(message))) {
       return null;
     }
 
@@ -434,7 +437,8 @@ class ChatController extends Notifier<ChatState> {
 
   /// Puts what a call step came to in the thread. A question stays in
   /// [ChatState.callPrompt], under message [replyId]. Opening the dialer
-  /// ends any Undo of the music, which would play it over the call.
+  /// ends any Undo of the music, which would play it over the call. The same
+  /// goes for a call that was placed directly.
   TurnResult _showCall(CallOutcome out, int replyId) {
     final opened = out.end == CallEnd.opened;
     final executor = ref.read(actionExecutorProvider);
@@ -454,7 +458,7 @@ class ChatController extends Notifier<ChatState> {
             if (opened)
               ActionNote(
                 actionId: 'call-${++_callNotes}',
-                label: openedLabel(out.name ?? ''),
+                label: out.note,
                 ok: true,
               ),
           ],
