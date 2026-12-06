@@ -48,6 +48,8 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
+      // On its side the queue takes the whole width for its two columns.
+      constraints: context.landscape ? const BoxConstraints() : null,
       builder: (_) => const QueueSheet(),
     );
     // The queue may have changed while it was open.
