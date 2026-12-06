@@ -2,11 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tempo/src/assistant/consent.dart';
 import 'package:tempo/src/assistant/handoff.dart';
+import 'package:tempo/src/assistant/providers.dart';
+import 'package:tempo/src/auth/auth.dart';
+import 'package:tempo/src/views/assistant/assistant_off_view.dart';
 import 'package:tempo/src/views/assistant/chat_page.dart';
 import 'package:tempo/src/views/assistant/consent_view.dart';
 import 'package:tempo/src/widgets/state_view.dart';
 
-/// The Assistant tab: the consent screen the first time, the chat after.
+/// The Assistant tab. It is always there. When the server has no assistant it
+/// says so; when it has one, the consent screen the first time and the chat
+/// after.
 class AssistantPage extends ConsumerWidget {
   const AssistantPage({
     super.key,
@@ -22,6 +27,24 @@ class AssistantPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Whether the assistant is on comes first. The consent route answers 503
+    // while it is off, so the consent state is not even looked at until the
+    // server has said it is on.
+    final availability = ref.watch(assistantAvailabilityProvider);
+    if (!availability.visible) {
+      // The server has not been asked yet and nothing is remembered: say
+      // nothing rather than claim it is off.
+      if (!availability.loaded) {
+        return const Center(
+          child: CircularProgressIndicator(key: Key('assistant-loading')),
+        );
+      }
+      final auth = ref.watch(authProvider);
+      return AssistantOffView(
+        isAdmin: auth is SignedIn && auth.session.isAdmin,
+        onUseSearch: onUseSearch,
+      );
+    }
     final consent = ref.watch(assistantConsentProvider);
     final controller = ref.read(assistantConsentProvider.notifier);
     switch (consent.phase) {

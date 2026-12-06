@@ -11,7 +11,7 @@ import 'package:tempo/src/views/search.dart';
 import 'package:tempo/src/widgets/full_player.dart';
 import 'package:tempo/src/widgets/nav_bar.dart';
 
-import '../assistant/support.dart' show offStatus, testConsent;
+import '../assistant/support.dart' show offStatus, onStatus, testConsent;
 import '../assistant/ui_support.dart';
 import '../support/library_server.dart';
 import '../support/screen_harness.dart';
@@ -21,6 +21,19 @@ const _tabIcon = Icons.auto_awesome_outlined;
 Finder get _assistantTab => find.descendant(
   of: find.byType(TempoNavBar),
   matching: find.byIcon(_tabIcon),
+);
+
+/// The Ask tab while it is the open one: the bar shows its filled icon
+/// instead of the bare one.
+Finder get _openAssistantTab => find.descendant(
+  of: find.byType(TempoNavBar),
+  matching: find.byIcon(Icons.auto_awesome_rounded),
+);
+
+/// The Search tab of the bar. The off page has a search icon of its own.
+Finder get _searchTab => find.descendant(
+  of: find.byType(TempoNavBar),
+  matching: find.byIcon(Icons.search_rounded),
 );
 
 /// The app shell with the fakes in place. [server] answers the library and
@@ -50,28 +63,45 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  group('whether the tab shows', () {
+  group('the tab', () {
     _tabTest(
-      'the server says 404: no tab, even if it showed before',
+      'the server says 404: the tab stays, and its page says why',
       (tester, ui) async {
         await _openShell(tester, ui);
-        expect(_assistantTab, findsNothing);
+        expect(_assistantTab, findsOneWidget);
         expect(ui.storage.readAvailable(AssistantUi.scope), isFalse);
+        await tester.tap(_assistantTab);
+        await settleScreen(tester);
+        expect(find.byKey(const Key('assistant-off')), findsOneWidget);
+        expect(find.byType(ChatPage), findsNothing);
       },
       make: () => AssistantUi(fakeBackend: false),
     );
 
-    _tabTest('the status says it is off: no tab', (tester, ui) async {
-      ui.backend.statusResult = offStatus;
-      await _openShell(tester, ui);
-      expect(_assistantTab, findsNothing);
-    }, make: () => AssistantUi(available: null));
+    _tabTest(
+      'the status says it is off: the tab stays with the off page',
+      (tester, ui) async {
+        ui.backend.statusResult = offStatus;
+        await _openShell(tester, ui);
+        expect(_assistantTab, findsOneWidget);
+        await tester.tap(_assistantTab);
+        await settleScreen(tester);
+        expect(find.byKey(const Key('assistant-off')), findsOneWidget);
+        expect(find.text(testConsent.text), findsNothing);
+        expect(ui.backend.consentCalls, 0);
+      },
+      make: () => AssistantUi(available: null),
+    );
 
     _tabTest(
-      'the status says it is on: the tab shows',
+      'the status says it is on: the tab shows the chat',
       (tester, ui) async {
         await _openShell(tester, ui);
         expect(_assistantTab, findsOneWidget);
+        await tester.tap(_assistantTab);
+        await settleScreen(tester);
+        expect(find.byType(ChatPage), findsOneWidget);
+        expect(find.byKey(const Key('assistant-off')), findsNothing);
       },
       make: () => AssistantUi(available: null),
     );
@@ -86,19 +116,42 @@ void main() {
       );
       await _openShell(tester, ui);
       expect(_assistantTab, findsOneWidget);
+      await tester.tap(_assistantTab);
+      await settleScreen(tester);
+      expect(find.byType(ChatPage), findsOneWidget);
     });
 
     _tabTest(
-      'a server that cannot be reached shows nothing it never showed',
+      'a server that was never reached still has the tab',
       (tester, ui) async {
         ui.backend.statusResult = NetworkException(
           Uri.parse('http://tempo.test'),
           Exception('down'),
         );
         await _openShell(tester, ui);
-        expect(_assistantTab, findsNothing);
+        expect(_assistantTab, findsOneWidget);
       },
       make: () => AssistantUi(available: null),
+    );
+
+    _tabTest(
+      'the bar has five tabs with Ask in the middle',
+      (tester, ui) async {
+        ui.backend.statusResult = offStatus;
+        await _openShell(tester, ui);
+        final bar = find.byType(TempoNavBar);
+        expect(bar, findsOneWidget);
+        final items = tester.widget<TempoNavBar>(bar).items;
+        expect(items.map((i) => i.label), [
+          'Library',
+          'Search',
+          'Ask',
+          'Playlists',
+          'Settings',
+        ]);
+        expect(items[2].icon, _tabIcon);
+      },
+      make: () => AssistantUi(available: false),
     );
 
     _tabTest('the other tabs keep working with it there', (tester, ui) async {
@@ -111,10 +164,28 @@ void main() {
       expect(find.byType(SearchView), findsOneWidget);
     });
 
-    _tabTest('switched off while it is open: back to the Library', (
-      tester,
-      ui,
-    ) async {
+    _tabTest(
+      'the other tabs keep working with the assistant off',
+      (tester, ui) async {
+        ui.backend.statusResult = offStatus;
+        await _openShell(tester, ui);
+        await tester.tap(_assistantTab);
+        await settleScreen(tester);
+        await tester.tap(_searchTab);
+        await settleScreen(tester);
+        expect(find.byType(SearchView), findsOneWidget);
+        await tester.tap(find.byIcon(Icons.settings_outlined));
+        await settleScreen(tester);
+        expect(
+          find.byKey(const Key('settings-row-assistant-off')),
+          findsOneWidget,
+        );
+      },
+      make: () => AssistantUi(available: false),
+    );
+
+    _tabTest('switched off while it is open: the off page takes the chat\'s '
+        'place and the tab stays', (tester, ui) async {
       await _openShell(tester, ui);
       await tester.tap(_assistantTab);
       await settleScreen(tester);
@@ -125,10 +196,39 @@ void main() {
       );
       await container.read(assistantAvailabilityProvider.notifier).refresh();
       await settleScreen(tester);
-      expect(_assistantTab, findsNothing);
-      expect(find.text('Library'), findsWidgets);
+      expect(_openAssistantTab, findsOneWidget);
       expect(find.byType(ChatPage), findsNothing);
+      expect(find.byKey(const Key('assistant-off')), findsOneWidget);
     });
+
+    _tabTest(
+      'Use search on the off page goes to Search',
+      (tester, ui) async {
+        ui.backend.statusResult = offStatus;
+        await _openShell(tester, ui);
+        await tester.tap(_assistantTab);
+        await settleScreen(tester);
+        await tester.tap(find.byKey(const Key('assistant-off-use-search')));
+        await settleScreen(tester);
+        expect(find.byType(SearchView), findsOneWidget);
+        expect(find.byKey(const Key('assistant-off')), findsNothing);
+      },
+      make: () => AssistantUi(available: false),
+    );
+
+    _tabTest(
+      'opening the tab asks again, so an assistant turned on since shows up',
+      (tester, ui) async {
+        ui.backend.statusResult = offStatus;
+        await _openShell(tester, ui);
+        ui.backend.statusResult = onStatus();
+        await tester.tap(_assistantTab);
+        await settleScreen(tester);
+        expect(find.byKey(const Key('assistant-off')), findsNothing);
+        expect(find.byType(ChatPage), findsOneWidget);
+      },
+      make: () => AssistantUi(available: false),
+    );
   });
 
   group('Ask in the full player', () {

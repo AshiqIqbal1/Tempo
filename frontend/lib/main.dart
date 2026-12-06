@@ -258,10 +258,8 @@ class HomeScreen extends ConsumerStatefulWidget {
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-/// The tabs of the app shell, in the order the bar shows them: Library,
-/// Search, Ask (the Assistant) in the middle, Playlists, Settings. Each is
-/// looked up by name, never by position, because the Ask tab comes and goes
-/// with the server.
+/// The tabs of the app shell, in the order of the bar, with Ask in the middle.
+/// Ask is always there: when the server has no assistant its page says so.
 enum _Tab { library, search, assistant, playlists, settings }
 
 class _HomeScreenState extends ConsumerState<HomeScreen>
@@ -281,6 +279,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(message)));
     });
+    // Ask whether the assistant is on as soon as the app opens, so the Ask
+    // page and Settings know by the time they are looked at.
+    ref.listenManual(assistantAvailabilityProvider, (_, _) {});
   }
 
   /// Brings back the queue the last launch left, paused, and saves it from
@@ -311,8 +312,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   /// Ask, from the full player: opens the Assistant tab once the player has
-  /// closed. A server without the assistant has no such tab, and the Library
-  /// shows instead (the player does not offer Ask then).
+  /// closed. The tab is always there; on a server without the assistant it
+  /// says so (the player does not offer Ask then).
   void _openAssistant() {
     if (mounted) setState(() => _selected = _Tab.assistant);
   }
@@ -366,15 +367,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       icon: Icons.search_rounded,
       selectedIcon: Icons.search_rounded,
     ),
-    _Tab.playlists: TempoNavItem(
-      label: 'Playlists',
-      icon: Icons.queue_music_outlined,
-      selectedIcon: Icons.queue_music_rounded,
-    ),
     _Tab.assistant: TempoNavItem(
       label: 'Ask',
       icon: Icons.auto_awesome_outlined,
       selectedIcon: Icons.auto_awesome_rounded,
+    ),
+    _Tab.playlists: TempoNavItem(
+      label: 'Playlists',
+      icon: Icons.queue_music_outlined,
+      selectedIcon: Icons.queue_music_rounded,
     ),
     _Tab.settings: TempoNavItem(
       label: 'Settings',
@@ -383,31 +384,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     ),
   };
 
+  /// Opens [tab]. The Ask tab asks the server again when the assistant was
+  /// off, so one turned on since shows up without restarting the app.
+  void _open(_Tab tab) {
+    if (tab == _Tab.assistant &&
+        !ref.read(assistantAvailabilityProvider).visible) {
+      ref.read(assistantAvailabilityProvider.notifier).refresh();
+    }
+    setState(() => _selected = tab);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final showAssistant = ref.watch(
-      assistantAvailabilityProvider.select((a) => a.visible),
-    );
     // A question from another screen (the Queue sheet) goes to the Ask tab.
     // It stays in the provider for the chat to take, as the tab is only built
-    // once it is opened.
+    // once it is opened. The tab is always there; with no assistant it says so.
     ref.listen<String?>(assistantAskProvider, (_, prompt) {
-      if (prompt != null && showAssistant) {
-        setState(() => _selected = _Tab.assistant);
-      }
+      if (prompt != null) setState(() => _selected = _Tab.assistant);
     });
-    final tabs = [
-      for (final tab in _Tab.values)
-        if (tab != _Tab.assistant || showAssistant) tab,
-    ];
-    // A tab that went away while it was open gives way to the Library.
-    final current = tabs.contains(_selected) ? _selected : _Tab.library;
+    const tabs = _Tab.values;
     // Only build pages that have been visited.
-    _visited.add(current);
+    _visited.add(_selected);
     return Scaffold(
       body: IndexedStack(
-        index: tabs.indexOf(current),
-        children: [for (final tab in tabs) _page(tab, active: tab == current)],
+        index: _selected.index,
+        children: [
+          for (final tab in tabs) _page(tab, active: tab == _selected),
+        ],
       ),
       bottomNavigationBar: SafeArea(
         top: false,
@@ -416,8 +419,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           children: [
             MiniPlayer(onAsk: _openAssistant),
             TempoNavBar(
-              selectedIndex: tabs.indexOf(current),
-              onSelected: (i) => setState(() => _selected = tabs[i]),
+              selectedIndex: _selected.index,
+              onSelected: (i) => _open(tabs[i]),
               items: [for (final tab in tabs) _items[tab]!],
             ),
             SizedBox(height: TempoTokens.space.xxs),

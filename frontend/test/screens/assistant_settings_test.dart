@@ -97,15 +97,15 @@ void main() {
       }
     });
 
-    testWidgets('is not there when the assistant is off on the server', (
-      tester,
-    ) async {
-      ui.backend.statusResult = offStatus;
-      ui.storage.writeAvailable(AssistantUi.scope, false);
-      await openSettings(tester);
-      expect(find.byKey(_group), findsNothing);
-      expect(find.byKey(_row), findsNothing);
-    });
+    testWidgets(
+      'is one read-only row when the assistant is off on the server',
+      (tester) async {
+        ui.backend.statusResult = offStatus;
+        ui.storage.writeAvailable(AssistantUi.scope, false);
+        await openSettings(tester);
+        expect(find.byKey(_group), findsOneWidget);
+      },
+    );
 
     testWidgets('the row opens the Assistant page', (tester) async {
       await openSettings(tester);
