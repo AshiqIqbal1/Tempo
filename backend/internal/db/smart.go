@@ -73,11 +73,6 @@ func (q SmartQuery) conditions() (string, []any) {
 	}
 	days := func(n int) int64 { return q.Now.Add(-time.Duration(n) * 24 * time.Hour).Unix() }
 
-	// "Up to a year" means a track that has a year: the unknown year is stored
-	// as 0 and is not before 1993.
-	if r.YearMax > 0 {
-		add("t.year > 0")
-	}
 	if q.Folders != nil {
 		if len(q.Folders) == 0 {
 			add("0")

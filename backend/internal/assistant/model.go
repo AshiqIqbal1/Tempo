@@ -85,9 +85,9 @@ type ModelClient interface {
 	Chat(ctx context.Context, req Request, emit func(StreamEvent)) (Response, error)
 }
 
-// RateLimitedError is a provider's 429. The provider does not say whether a
-// per-minute or a per-day limit was hit, so the service treats every one as the
-// day's quota being used up.
+// RateLimitedError is a provider's 429, with the wait its Retry-After asked
+// for. The service treats one with a wait that ends before the day does as a
+// short limit, and any other as the day's quota being used up.
 type RateLimitedError struct{ RetryAfter time.Duration }
 
 func (e *RateLimitedError) Error() string { return "the model provider answered 429 (rate limited)" }

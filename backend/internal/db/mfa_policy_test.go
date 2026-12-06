@@ -170,7 +170,7 @@ func TestAnAdminResetTurnsTheTargetOffAndEndsOnlyTheTargetsSessions(t *testing.T
 
 func TestAResetClearsTheTargetsLockAndChallengesToo(t *testing.T) {
 	w := newResetWorld(t)
-	if _, err := w.db.CreateMFAChallenge(tokenHash("challenge"), w.target.ID, w.now); err != nil {
+	if _, err := w.db.CreateMFAChallenge(tokenHash("challenge"), w.target.ID, "hash-of-alice", w.now); err != nil {
 		t.Fatal(err)
 	}
 	w.fail(MFAMaxFailures)

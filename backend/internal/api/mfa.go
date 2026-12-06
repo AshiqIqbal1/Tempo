@@ -429,7 +429,7 @@ func (a *Router) mfaDisable(w http.ResponseWriter, r *http.Request) error {
 // two-step verification on: no session, a challenge to answer with a code. When
 // the server cannot check a code it refuses here instead of issuing a challenge
 // nobody could answer, and it never falls back to a session.
-func (a *Router) mfaChallengeFor(w http.ResponseWriter, r *http.Request, user models.User, device string) error {
+func (a *Router) mfaChallengeFor(w http.ResponseWriter, r *http.Request, user models.User, passwordHash, device string) error {
 	if _, err := a.mfaRing(); err != nil {
 		return err
 	}
@@ -437,20 +437,22 @@ func (a *Router) mfaChallengeFor(w http.ResponseWriter, r *http.Request, user mo
 	if err != nil {
 		return internalError(err)
 	}
-	expires, err := a.store.CreateMFAChallenge(hash, user.ID, a.now())
+	expires, err := a.store.CreateMFAChallenge(hash, user.ID, passwordHash, a.now())
 	switch {
 	case errors.Is(err, db.ErrMFANotEnabled):
 		// Turned off between the password check and now: the password was the
 		// whole sign-in, as it is for any account without it. The session is
 		// stored only if it is still off at that moment.
 		user.MFAEnabled = false // what the reply says about the account is what is true now
-		issued, err := a.issuePasswordSession(w, r, user, device)
+		issued, err := a.issuePasswordSession(w, r, user, passwordHash, device)
 		if err != nil || issued {
 			return err
 		}
 		// Turned on again within the same instant: nothing was issued, and the
 		// person signs in again.
 		return errChallengeExpired
+	case errors.Is(err, db.ErrPasswordChanged):
+		return a.signInFailed(r)
 	case err != nil:
 		return internalError(err)
 	}

@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -116,7 +116,7 @@ func TestWaveformPendingIs202WithoutPeaks(t *testing.T) {
 
 func TestWaveformFailedIs200WithoutPeaks(t *testing.T) {
 	e := newEnv(t, withWaveformDecoder(func(context.Context, string) ([]byte, error) {
-		return nil, errors.New("invalid data found")
+		return nil, fmt.Errorf("%w: invalid data found", waveform.ErrUndecodable)
 	}))
 	id := trackWithFile(e, "broken.mp3")
 

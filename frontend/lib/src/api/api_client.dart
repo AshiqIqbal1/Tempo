@@ -24,8 +24,8 @@ http.Client createHttpClient() => IOClient(createIoHttpClient());
 /// When [tokenReader] gives a token, every request carries it as a bearer
 /// token. The reader is asked for each request, so a sign in or sign out is
 /// picked up by clients that already exist. A request that was sent with a
-/// token and answered `401 session_expired` calls [onSessionExpired] once and
-/// throws [SessionExpiredException].
+/// token and answered `401 session_expired` calls [onSessionExpired] once,
+/// with the token it carried, and throws [SessionExpiredException].
 class ApiClient {
   ApiClient({
     required http.Client httpClient,
@@ -57,13 +57,15 @@ class ApiClient {
   /// The session token for the next request, or null for none.
   final String? Function()? tokenReader;
 
-  /// Called when the server rejects the session token as expired.
-  final void Function()? onSessionExpired;
+  /// Called with the token a request carried when the server rejects it as
+  /// expired.
+  final void Function(String token)? onSessionExpired;
 
   /// Called when a request sent with a token is answered `403
-  /// mfa_enrollment_required`: the server requires this admin to set up
-  /// two-step verification before anything else. The error is still thrown.
-  final void Function()? onEnrollmentRequired;
+  /// mfa_enrollment_required`, with that token: the server requires this
+  /// admin to set up two-step verification before anything else. The error is
+  /// still thrown.
+  final void Function(String token)? onEnrollmentRequired;
 
   Uri resolve(String path, [Map<String, String>? query]) =>
       joinServerPath(baseUrl, path, query);
@@ -233,14 +235,14 @@ class ApiClient {
   /// The exception for a non-2xx [response].
   ApiException _statusError(Uri url, String? token, http.Response response) {
     if (token != null && _isSessionExpired(response)) {
-      onSessionExpired?.call();
+      onSessionExpired?.call(token);
       return const SessionExpiredException();
     }
     final envelope = _envelope(response);
     if (token != null &&
         response.statusCode == 403 &&
         envelope.code == 'mfa_enrollment_required') {
-      onEnrollmentRequired?.call();
+      onEnrollmentRequired?.call(token);
     }
     return HttpStatusException(
       response.statusCode,
@@ -335,11 +337,13 @@ class ApiStream {
     );
     _sub = source.listen(
       (chunk) {
+        if (_out.isClosed) return;
         _arm();
         _out.add(chunk);
       },
       onError: (Object error, StackTrace stack) {
         _idle?.cancel();
+        if (_out.isClosed) return;
         _out.addError(
           error is http.ClientException ||
                   error is SocketException ||
@@ -382,6 +386,7 @@ class ApiStream {
   /// Drops the connection and closes [bytes]. Safe to call more than once.
   void cancel() {
     _idle?.cancel();
+    unawaited(_sub.cancel());
     _onCancel();
     if (!_out.isClosed) unawaited(_out.close());
   }

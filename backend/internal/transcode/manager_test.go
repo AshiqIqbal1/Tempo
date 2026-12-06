@@ -997,6 +997,55 @@ func TestLowDiskSpaceEvictsBeforeWriting(t *testing.T) {
 	}
 }
 
+// Bytes an in-flight transcode has already written are taken from the free
+// space once, not again as part of its reservation.
+func TestInFlightBytesAreNotCountedTwiceAgainstFreeSpace(t *testing.T) {
+	spec := defaultFakeSpec()
+	spec.Bytes = 40 << 10
+	spec.Probe = `{"streams":[{"codec_name":"flac","channels":2}],"format":{"duration":"2.0"}}`
+	m := newTestManager(t, func(c *Config) { c.MinFreeBytes = 64 << 10 })
+	// Each medium transcode of 2 s reserves 2*96000/8*1.1 + 16 KiB = 42784 bytes.
+	const reserve = 42784
+	const firstWritten = 36 << 10
+	// Room for the second reservation, the first one's unwritten rest and the
+	// reserve, but not for the first one's whole reservation again.
+	free := uint64(reserve + (reserve - firstWritten) + 64<<10 + 4<<10)
+	m.diskFree = func(dir string) (uint64, error) {
+		used := dirBytes(t, dir)
+		total := free + firstWritten
+		if used > total {
+			return 0, nil
+		}
+		return total - used, nil
+	}
+	lib := &library{}
+	dir := t.TempDir()
+	gate := filepath.Join(dir, "gate")
+	first := spec
+	first.Gate, first.GateAfter = gate, firstWritten
+	src1, _ := writeSource(t, dir, "one.flac", first)
+	src2, _ := writeSource(t, dir, "two.flac", spec)
+	lib.add(1, src1)
+	lib.add(2, src2)
+	srv := newTestServer(t, m, lib)
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	resp1 := openStream(t, ctx, streamURL(srv, 1, "medium"))
+	defer resp1.Body.Close()
+	readN(t, resp1.Body, firstWritten)
+
+	resp2, body := mustFetch(t, streamURL(srv, 2, "medium"), nil)
+	if resp2.Header.Get("X-Transcode-Cache") != "MISS" || !bytes.Equal(body, fakeOutput(spec.Bytes)) {
+		t.Fatalf("second track: cache %q, status %d; want it transcoded", resp2.Header.Get("X-Transcode-Cache"), resp2.StatusCode)
+	}
+	release(t, gate)
+	if _, err := io.ReadAll(resp1.Body); err != nil {
+		t.Fatal(err)
+	}
+	waitNoJobs(t, m)
+}
+
 // Edge case: a very long file whose estimated transcode exceeds the whole
 // cache cap is served as the original instead of thrashing the cache.
 func TestTranscodeLargerThanCacheServesOriginal(t *testing.T) {

@@ -220,3 +220,27 @@ func TestRequestKeyBelievesForwardedForOnlyFromATrustedProxy(t *testing.T) {
 		})
 	}
 }
+
+func TestLimiterFullOfLiveKeysStillAdmitsANewClient(t *testing.T) {
+	clock := newFakeClock()
+	l := NewLimiter(3, time.Minute, clock.Now)
+	l.maxKeys = 100
+	l.Allow("quiet")
+	clock.Advance(time.Second)
+	for i := range 99 {
+		l.Allow(fmt.Sprintf("flood-%d", i))
+	}
+	clock.Advance(time.Second)
+	if wait := l.Allow("newcomer"); wait != 0 {
+		t.Fatalf("a new client was refused for %v while the limiter was full of other keys", wait)
+	}
+	if n := l.size(); n > 100 {
+		t.Errorf("limiter tracks %d keys, want at most 100", n)
+	}
+	for range 3 {
+		l.Allow("flood-98")
+	}
+	if wait := l.Allow("flood-98"); wait == 0 {
+		t.Error("a key that used up its attempts was let through after a new key was admitted")
+	}
+}

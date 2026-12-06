@@ -214,7 +214,7 @@ func TestMigrationThirteenAddsTheMFATablesAndChangesNothingElse(t *testing.T) {
 func TestMFATablesFollowTheUserAndRefuseMalformedHashes(t *testing.T) {
 	e := newMFAEnv(t)
 	e.enroll()
-	if _, err := e.db.CreateMFAChallenge(tokenHash("c"), e.user.ID, e.now); err != nil {
+	if _, err := e.db.CreateMFAChallenge(tokenHash("c"), e.user.ID, "hash-of-alice", e.now); err != nil {
 		t.Fatal(err)
 	}
 	// A hash that is not 32 bytes is refused by the table itself.
@@ -506,7 +506,7 @@ func TestAnAcceptedCodeIsRefusedAgainOnEveryPath(t *testing.T) {
 	if _, err := e.db.VerifyMFA(e.user.ID, code, e.now, e.open); !errors.Is(err, ErrMFAInvalidCode) {
 		t.Errorf("VerifyMFA replay: %v", err)
 	}
-	if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, e.now); err != nil {
+	if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, "hash-of-alice", e.now); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), code, e.now, e.open, e.anySession()); !errors.Is(err, ErrMFAInvalidCode) {
@@ -835,7 +835,7 @@ func TestTheLockSurvivesARestart(t *testing.T) {
 func TestEveryWayToCheckACodeSharesOneFailureCounter(t *testing.T) {
 	e := newMFAEnv(t)
 	e.enroll()
-	if _, err := e.db.CreateMFAChallenge(tokenHash("chal"), e.user.ID, e.now); err != nil {
+	if _, err := e.db.CreateMFAChallenge(tokenHash("chal"), e.user.ID, "hash-of-alice", e.now); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
@@ -899,7 +899,7 @@ func TestConfirmGuessesShareTheCounterAndTheLockToo(t *testing.T) {
 func TestWhenTheSecretCannotBeOpenedNothingIsAcceptedAndNothingIsCounted(t *testing.T) {
 	e := newMFAEnv(t)
 	e.enroll()
-	if _, err := e.db.CreateMFAChallenge(tokenHash("chal"), e.user.ID, e.now); err != nil {
+	if _, err := e.db.CreateMFAChallenge(tokenHash("chal"), e.user.ID, "hash-of-alice", e.now); err != nil {
 		t.Fatal(err)
 	}
 	e.open.fail = errors.New("the key is gone")
@@ -1028,7 +1028,7 @@ func TestDisablingRemovesTheSecretTheCodesAndTheChallenges(t *testing.T) {
 	e := newMFAEnv(t)
 	e.enroll()
 	e.fail(3)
-	if _, err := e.db.CreateMFAChallenge(tokenHash("c"), e.user.ID, e.now); err != nil {
+	if _, err := e.db.CreateMFAChallenge(tokenHash("c"), e.user.ID, "hash-of-alice", e.now); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, nil, false); err != nil {
@@ -1074,7 +1074,7 @@ func TestDisableWithAWrongCodeChangesNothing(t *testing.T) {
 func TestAChallengeLetsOneCorrectCodeThrough(t *testing.T) {
 	e := newMFAEnv(t)
 	e.enroll()
-	expires, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, e.now)
+	expires, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, "hash-of-alice", e.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1095,7 +1095,7 @@ func TestAChallengeLetsOneCorrectCodeThrough(t *testing.T) {
 func TestAChallengeAcceptsABackupCodeAndConsumesBoth(t *testing.T) {
 	e := newMFAEnv(t)
 	e.enroll()
-	if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, e.now); err != nil {
+	if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, "hash-of-alice", e.now); err != nil {
 		t.Fatal(err)
 	}
 	uid, method, err := e.db.VerifyMFAChallenge(tokenHash("c1"), backupCodeOf(2), e.now, e.open, e.anySession())
@@ -1110,7 +1110,7 @@ func TestAChallengeAcceptsABackupCodeAndConsumesBoth(t *testing.T) {
 func TestAWrongCodeCountsAgainstTheChallengeAndFiveKillIt(t *testing.T) {
 	e := newMFAEnv(t)
 	e.enroll()
-	if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, e.now); err != nil {
+	if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, "hash-of-alice", e.now); err != nil {
 		t.Fatal(err)
 	}
 	if MFAChallengeAttempts != 5 {
@@ -1128,7 +1128,7 @@ func TestAWrongCodeCountsAgainstTheChallengeAndFiveKillIt(t *testing.T) {
 		t.Errorf("after 5 wrong attempts: uid %d err %v, want 0 and ErrMFAChallengeInvalid", uid, err)
 	}
 	// A new challenge (the person typed the password again) works.
-	if _, err := e.db.CreateMFAChallenge(tokenHash("c2"), e.user.ID, e.now); err != nil {
+	if _, err := e.db.CreateMFAChallenge(tokenHash("c2"), e.user.ID, "hash-of-alice", e.now); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c2"), e.code(), e.now, e.open, e.anySession()); err != nil {
@@ -1139,7 +1139,7 @@ func TestAWrongCodeCountsAgainstTheChallengeAndFiveKillIt(t *testing.T) {
 func TestOnlyTheFourthWrongAttemptLeavesTheChallengeAlive(t *testing.T) {
 	e := newMFAEnv(t)
 	e.enroll()
-	if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, e.now); err != nil {
+	if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, "hash-of-alice", e.now); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < MFAChallengeAttempts-1; i++ {
@@ -1155,7 +1155,7 @@ func TestOnlyTheFourthWrongAttemptLeavesTheChallengeAlive(t *testing.T) {
 func TestExpiredConsumedUnknownAndMalformedChallengesAnswerAlike(t *testing.T) {
 	e := newMFAEnv(t)
 	e.enroll()
-	expires, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, e.now)
+	expires, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, "hash-of-alice", e.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1193,7 +1193,7 @@ func TestAChallengeDiesWithADisabledDeletedOrResetAccount(t *testing.T) {
 		e := newMFAEnv(t)
 		mustAdmin(t, e.db, "root") // so alice can be disabled and deleted
 		e.enroll()
-		if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, e.now); err != nil {
+		if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, "hash-of-alice", e.now); err != nil {
 			t.Fatal(err)
 		}
 		return e
@@ -1237,11 +1237,11 @@ func TestAChallengeDiesWithADisabledDeletedOrResetAccount(t *testing.T) {
 
 func TestACreatedChallengeNeedsAnEnrolledAccount(t *testing.T) {
 	e := newMFAEnv(t)
-	if _, err := e.db.CreateMFAChallenge(tokenHash("c"), e.user.ID, e.now); !errors.Is(err, ErrMFANotEnabled) {
+	if _, err := e.db.CreateMFAChallenge(tokenHash("c"), e.user.ID, "hash-of-alice", e.now); !errors.Is(err, ErrMFANotEnabled) {
 		t.Errorf("no MFA: %v, want ErrMFANotEnabled", err)
 	}
 	e.start()
-	if _, err := e.db.CreateMFAChallenge(tokenHash("c"), e.user.ID, e.now); !errors.Is(err, ErrMFANotEnabled) {
+	if _, err := e.db.CreateMFAChallenge(tokenHash("c"), e.user.ID, "hash-of-alice", e.now); !errors.Is(err, ErrMFANotEnabled) {
 		t.Errorf("only pending: %v, want ErrMFANotEnabled", err)
 	}
 }
@@ -1254,7 +1254,7 @@ func TestChallengesAreCappedPerUserAndExpiredOnesArePurged(t *testing.T) {
 	}
 	for i := 0; i < 8; i++ {
 		at := e.now.Add(time.Duration(i) * time.Second)
-		if _, err := e.db.CreateMFAChallenge(tokenHash(fmt.Sprintf("c%d", i)), e.user.ID, at); err != nil {
+		if _, err := e.db.CreateMFAChallenge(tokenHash(fmt.Sprintf("c%d", i)), e.user.ID, "hash-of-alice", at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1282,12 +1282,12 @@ func TestChallengesAreCappedPerUserAndExpiredOnesArePurged(t *testing.T) {
 	if err := e.db.ConfirmMFAEnrollment(bob.ID, e.code(), [][]byte{tokenHash("bob-code")}, e.now, e.open, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.CreateMFAChallenge(tokenHash("bob1"), bob.ID, e.now); err != nil {
+	if _, err := e.db.CreateMFAChallenge(tokenHash("bob1"), bob.ID, "hash-of-bob", e.now); err != nil {
 		t.Fatal(err)
 	}
 	// Creating one purges every expired challenge.
 	far := e.now.Add(time.Hour)
-	if _, err := e.db.CreateMFAChallenge(tokenHash("late"), e.user.ID, far); err != nil {
+	if _, err := e.db.CreateMFAChallenge(tokenHash("late"), e.user.ID, "hash-of-alice", far); err != nil {
 		t.Fatal(err)
 	}
 	var total int
@@ -1305,7 +1305,7 @@ func TestChallengesAreCappedPerUserAndExpiredOnesArePurged(t *testing.T) {
 func TestALockedAccountIsLockedAtTheChallengeToo(t *testing.T) {
 	e := newMFAEnv(t)
 	e.enroll()
-	if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, e.now); err != nil {
+	if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, "hash-of-alice", e.now); err != nil {
 		t.Fatal(err)
 	}
 	e.fail(MFAMaxFailures)
@@ -1328,7 +1328,7 @@ func TestResetMFARemovesEverythingEndsTheTargetsSessionsAndSparesOthers(t *testi
 	e := newMFAEnv(t)
 	e.enroll()
 	e.fail(MFAMaxFailures) // locked: a reset clears the lock too
-	if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, e.now); err != nil {
+	if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, "hash-of-alice", e.now); err != nil {
 		t.Fatal(err)
 	}
 	bob := mustUser(t, e.db, "bob", models.RoleUser)
@@ -1454,10 +1454,7 @@ func TestPasswordAndAccountChangesLeaveMFAAlone(t *testing.T) {
 	e := newMFAEnv(t)
 	mustAdmin(t, e.db, "root")
 	e.enroll()
-	if err := e.db.SetPasswordHash(e.user.ID, "new-hash"); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.db.DeleteSessions(e.user.ID, nil); err != nil {
+	if err := e.db.SetPassword(e.user.ID, "new-hash", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.db.SetUserDisabled(e.user.ID, true, e.now); err != nil {

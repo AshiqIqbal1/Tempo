@@ -276,14 +276,14 @@ func (s *Service) Begin(ctx context.Context, userID int64, req ChatRequest) (*Tu
 	if err != nil {
 		return nil, err
 	}
-	release, err := s.limiter.Admit(userID)
+	release, refund, err := s.limiter.Admit(userID)
 	if err != nil {
 		s.refused(userID, req, err)
 		return nil, err
 	}
 	t, err := s.admit(ctx, userID, req, release)
 	if err != nil {
-		release()
+		refund()
 		s.refused(userID, req, err)
 		return nil, err
 	}
@@ -732,10 +732,14 @@ func (s *Service) classify(parent, turn context.Context, err error) error {
 	case errors.As(err, &ae):
 		return ae
 	case errors.As(err, &limited):
-		// The provider does not say which limit it hit, and the daily one is the
-		// one that matters: report the reset of the day.
+		// A provider that says when to try again hit a short limit; one that does
+		// not is taken to have used up the day's quota.
 		now := s.now()
 		_, reset := pacificDay(now)
+		if limited.RetryAfter > 0 && now.Add(limited.RetryAfter).Before(reset) {
+			return &Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Retryable: true,
+				RetryAfter: limited.RetryAfter, Message: "The assistant's model is getting too many requests. Try again in a moment."}
+		}
 		return exhausted(now, reset)
 	case errors.As(err, &unavailable):
 		return &Error{Status: http.StatusServiceUnavailable, Code: "model_unavailable", Retryable: true,

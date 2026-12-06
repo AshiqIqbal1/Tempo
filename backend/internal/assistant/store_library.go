@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -93,7 +94,7 @@ func (l *StoreLibrary) Album(_ context.Context, p AlbumParams) (AlbumResult, err
 		}
 		id = pick[0].FirstTrackID
 	}
-	tracks, err := l.store.AlbumTracks(id, maxAlbumRows+1)
+	tracks, err := l.store.AlbumTracks(id, math.MaxInt32)
 	if err != nil || len(tracks) == 0 {
 		return AlbumResult{}, err
 	}

@@ -1,10 +1,32 @@
 package db
 
 import (
+	"database/sql/driver"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"modernc.org/sqlite"
 )
+
+// foldFunc is the SQL name of Fold, for the query words that the index cannot
+// check: those too short for a trigram and the rest of a long one.
+const foldFunc = "tempo_fold"
+
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction(foldFunc, 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		switch v := args[0].(type) {
+		case string:
+			return Fold(v), nil
+		case []byte:
+			return Fold(string(v)), nil
+		case nil:
+			return "", nil
+		default:
+			return v, nil
+		}
+	})
+}
 
 // Folding makes two spellings of a name compare equal: it ignores case and
 // accents ("Beyoncé" and "beyonce"), writes the letters that are not an

@@ -95,8 +95,12 @@ class NameText {
   final List<String> wkeys;
   late final String key;
 
-  late final List<String> canon = [for (final w in words) canonicalWord(w)];
-  late final String canonSquash = canon.join();
+  late final List<String> canon = [
+    for (final w in words) canonicalNameWord(w, words.length),
+  ];
+  late final String canonSquash = [
+    for (final w in words) canonicalWord(w),
+  ].join();
   late final List<String> lkeys = [for (final w in words) looseSoundKey(w)];
   late final String lkey = lkeys.join();
   late final List<String> vkeys = [for (final w in words) voicedSoundKey(w)];

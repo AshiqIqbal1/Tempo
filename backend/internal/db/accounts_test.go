@@ -351,7 +351,7 @@ func TestSessionLifecycle(t *testing.T) {
 	}
 }
 
-func TestDeleteSessionsKeepsTheExcepted(t *testing.T) {
+func TestSetPasswordEndsEverySessionButTheKeptOne(t *testing.T) {
 	database, _ := openTestDB(t)
 	u := mustUser(t, database, "erin", models.RoleUser)
 	other := mustUser(t, database, "frank", models.RoleUser)
@@ -359,11 +359,11 @@ func TestDeleteSessionsKeepsTheExcepted(t *testing.T) {
 	drop := mustSession(t, database, "drop", u.ID, t0.Add(time.Hour))
 	frank := mustSession(t, database, "frank", other.ID, t0.Add(time.Hour))
 
-	if err := database.DeleteSessions(u.ID, keep); err != nil {
+	if err := database.SetPassword(u.ID, "second-hash", keep); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := database.GetSession(keep, t0); err != nil {
-		t.Errorf("excepted session removed: %v", err)
+		t.Errorf("kept session removed: %v", err)
 	}
 	if _, _, err := database.GetSession(drop, t0); !errors.Is(err, sql.ErrNoRows) {
 		t.Errorf("other session of the user survived (err=%v)", err)
@@ -371,11 +371,11 @@ func TestDeleteSessionsKeepsTheExcepted(t *testing.T) {
 	if _, _, err := database.GetSession(frank, t0); err != nil {
 		t.Errorf("another user's session was removed: %v", err)
 	}
-	if err := database.DeleteSessions(u.ID, nil); err != nil {
+	if err := database.SetPassword(u.ID, "third-hash", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := database.GetSession(keep, t0); !errors.Is(err, sql.ErrNoRows) {
-		t.Errorf("DeleteSessions(nil) kept a session (err=%v)", err)
+		t.Errorf("SetPassword(nil) kept a session (err=%v)", err)
 	}
 }
 
@@ -395,17 +395,85 @@ func TestPurgeSessionsRemovesOnlyExpiredOnes(t *testing.T) {
 	}
 }
 
-func TestSetPasswordHash(t *testing.T) {
+func TestSetPassword(t *testing.T) {
 	database, _ := openTestDB(t)
 	u := mustUser(t, database, "hank", models.RoleUser)
-	if err := database.SetPasswordHash(u.ID, "new-hash"); err != nil {
+	if err := database.SetPassword(u.ID, "new-hash", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, hash, _ := database.GetUserCredentials("hank"); hash != "new-hash" {
 		t.Errorf("hash = %q, want new-hash", hash)
 	}
-	if err := database.SetPasswordHash(9999, "x"); !errors.Is(err, sql.ErrNoRows) {
-		t.Errorf("SetPasswordHash for an unknown user: err=%v, want sql.ErrNoRows", err)
+	if err := database.SetPassword(9999, "x", nil); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("SetPassword for an unknown user: err=%v, want sql.ErrNoRows", err)
+	}
+}
+
+// An upgrade of the hash of a password that was changed meanwhile must not
+// bring the old password back.
+func TestUpgradePasswordHashLeavesANewerPasswordAlone(t *testing.T) {
+	database, _ := openTestDB(t)
+	u := mustUser(t, database, "ivan", models.RoleUser)
+	if err := database.UpgradePasswordHash(u.ID, "hash-of-ivan", "stronger-hash-of-ivan"); err != nil {
+		t.Fatal(err)
+	}
+	if _, hash, _ := database.GetUserCredentials("ivan"); hash != "stronger-hash-of-ivan" {
+		t.Errorf("hash = %q, want the upgraded one", hash)
+	}
+	if err := database.SetPassword(u.ID, "hash-of-new-password", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.UpgradePasswordHash(u.ID, "stronger-hash-of-ivan", "rehash-of-old-password"); !errors.Is(err, ErrPasswordChanged) {
+		t.Errorf("UpgradePasswordHash after a change: err=%v, want ErrPasswordChanged", err)
+	}
+	if _, hash, _ := database.GetUserCredentials("ivan"); hash != "hash-of-new-password" {
+		t.Errorf("hash = %q, want the new password's", hash)
+	}
+}
+
+// A sign-in that checked the old password stores nothing once the password has
+// changed: no session, no challenge.
+func TestASignInThatCheckedTheOldPasswordStoresNothing(t *testing.T) {
+	e := newMFAEnv(t)
+	plain := mustUser(t, e.db, "june", models.RoleUser)
+	if err := e.db.SetPassword(plain.ID, "hash-of-june-2", nil); err != nil {
+		t.Fatal(err)
+	}
+	s := NewSession{TokenHash: tokenHash("late"), UserID: plain.ID, CreatedAt: e.now, ExpiresAt: e.now.Add(time.Hour)}
+	if ok, err := e.db.CreatePasswordSession(s, "hash-of-june"); ok || !errors.Is(err, ErrPasswordChanged) {
+		t.Errorf("CreatePasswordSession with the old hash = %v, %v, want false and ErrPasswordChanged", ok, err)
+	}
+	if _, _, err := e.db.GetSession(tokenHash("late"), e.now); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("a session was stored for the old password (err=%v)", err)
+	}
+
+	e.enroll()
+	if err := e.db.SetPassword(e.user.ID, "hash-of-alice-2", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.CreateMFAChallenge(tokenHash("late-chal"), e.user.ID, "hash-of-alice", e.now); !errors.Is(err, ErrPasswordChanged) {
+		t.Errorf("CreateMFAChallenge with the old hash: err=%v, want ErrPasswordChanged", err)
+	}
+	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("late-chal"), e.code(), e.now, e.open, e.anySession()); !errors.Is(err, ErrMFAChallengeInvalid) {
+		t.Errorf("the refused challenge can be answered: err=%v", err)
+	}
+}
+
+// A sign-in waiting for its code when the password changes is over: the code
+// no longer gets it a session.
+func TestSetPasswordEndsTheSignInsWaitingForACode(t *testing.T) {
+	e := newMFAEnv(t)
+	e.enroll()
+	chal := e.challengeFor("waiting")
+	if err := e.db.SetPassword(e.user.ID, "hash-of-alice-2", nil); err != nil {
+		t.Fatal(err)
+	}
+	session := e.anySession()
+	if _, _, err := e.db.VerifyMFAChallenge(chal, e.code(), e.now, e.open, session); !errors.Is(err, ErrMFAChallengeInvalid) {
+		t.Errorf("VerifyMFAChallenge after a new password: err=%v, want ErrMFAChallengeInvalid", err)
+	}
+	if _, _, err := e.db.GetSession(session.TokenHash, e.now); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("the waiting sign-in got a session after the password changed (err=%v)", err)
 	}
 }
 

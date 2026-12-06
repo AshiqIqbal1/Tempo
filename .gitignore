@@ -35,3 +35,7 @@ frontend/.flutter-plugins*
 # Generated
 *.apk
 *.aab
+
+# Python
+__pycache__/
+*.pyc

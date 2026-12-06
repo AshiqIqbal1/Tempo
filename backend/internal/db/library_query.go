@@ -59,7 +59,7 @@ func (f TrackFilter) where() (string, []any) {
 		args = append(args, f.YearMin)
 	}
 	if f.YearMax > 0 {
-		conds = append(conds, "t.year <= ?")
+		conds = append(conds, "t.year > 0 AND t.year <= ?")
 		args = append(args, f.YearMax)
 	}
 	return strings.Join(conds, " AND "), args

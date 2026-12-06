@@ -33,7 +33,7 @@ func (e *mfaEnv) newSession(name string) NewSession {
 func (e *mfaEnv) challengeFor(name string) []byte {
 	e.t.Helper()
 	h := tokenHash(name)
-	if _, err := e.db.CreateMFAChallenge(h, e.user.ID, e.now); err != nil {
+	if _, err := e.db.CreateMFAChallenge(h, e.user.ID, "hash-of-alice", e.now); err != nil {
 		e.t.Fatal(err)
 	}
 	return h

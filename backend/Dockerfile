@@ -30,6 +30,6 @@ EXPOSE 8081
 
 # busybox wget, so no curl is needed. /health is the one route that needs no sign-in.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD wget -q -O /dev/null http://127.0.0.1:8081/health || exit 1
+    CMD wget -q -O /dev/null http://127.0.0.1:${TEMPO_PORT:-8081}/health || exit 1
 
 ENTRYPOINT ["tempo"]

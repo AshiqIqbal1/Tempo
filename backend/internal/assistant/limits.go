@@ -3,6 +3,7 @@ package assistant
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 	_ "time/tzdata" // the Pacific zone must exist on a server image without one
@@ -102,8 +103,10 @@ func newLimiter(l Limits, now func() time.Time) *limiter {
 
 // Admit lets one message of the user in, or refuses it with a *Error that says
 // when to try again. A refused message uses nothing up. The release function
-// frees the in-flight slot, and calling it twice frees it once.
-func (l *limiter) Admit(userID int64) (func(), error) {
+// frees the in-flight slot, and calling it twice frees it once. The refund
+// function also gives the message back to the user's allowance, for a message
+// that was refused after it was admitted; it too counts once.
+func (l *limiter) Admit(userID int64) (release, refund func(), err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -116,7 +119,7 @@ func (l *limiter) Admit(userID int64) (func(), error) {
 	u.prune(now)
 
 	if u.inFlight >= l.limits.InFlight {
-		return nil, &Error{
+		return nil, nil, &Error{
 			Status: http.StatusTooManyRequests, Code: "rate_limited", Retryable: true,
 			RetryAfter: 3 * time.Second,
 			Message:    fmt.Sprintf("You already have %d messages being answered. Wait for one to finish.", u.inFlight),
@@ -125,7 +128,7 @@ func (l *limiter) Admit(userID int64) (func(), error) {
 	if n := l.limits.PerMinute; len(u.times) >= n {
 		first := u.times[len(u.times)-n]
 		if wait := first.Add(time.Minute).Sub(now); wait > 0 {
-			return nil, &Error{
+			return nil, nil, &Error{
 				Status: http.StatusTooManyRequests, Code: "rate_limited", Retryable: true,
 				RetryAfter: wait,
 				Message:    fmt.Sprintf("That is more than %d messages a minute. Try again in a moment.", n),
@@ -134,7 +137,7 @@ func (l *limiter) Admit(userID int64) (func(), error) {
 	}
 	if n := l.limits.PerDay; len(u.times) >= n {
 		first := u.times[len(u.times)-n]
-		return nil, &Error{
+		return nil, nil, &Error{
 			Status: http.StatusTooManyRequests, Code: "rate_limited", Retryable: false,
 			RetryAfter: first.Add(24 * time.Hour).Sub(now),
 			Message:    fmt.Sprintf("You have used your %d assistant messages for the day.", n),
@@ -144,13 +147,19 @@ func (l *limiter) Admit(userID int64) (func(), error) {
 	u.times = append(u.times, now)
 	u.inFlight++
 	var once sync.Once
-	return func() {
+	finish := func(giveBack bool) {
 		once.Do(func() {
 			l.mu.Lock()
 			defer l.mu.Unlock()
 			u.inFlight--
+			if giveBack {
+				if i := slices.Index(u.times, now); i >= 0 {
+					u.times = slices.Delete(u.times, i, i+1)
+				}
+			}
 		})
-	}, nil
+	}
+	return func() { finish(false) }, func() { finish(true) }, nil
 }
 
 // LeftToday is how many more messages the user may send in the next 24 hours.

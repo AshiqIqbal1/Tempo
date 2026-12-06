@@ -178,7 +178,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('An album'), findsOneWidget);
 
-      ProviderScope.containerOf(gate).read(authProvider.notifier).expire();
+      final auth = ProviderScope.containerOf(gate).read(authProvider.notifier);
+      auth.expire(auth.token!);
       await settleScreen(tester);
       await tester.pump(const Duration(milliseconds: 500));
 

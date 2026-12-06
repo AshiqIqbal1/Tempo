@@ -19,6 +19,11 @@ var (
 		code:    "conflict",
 		message: "This is the last enabled administrator account, so it cannot be deleted or disabled.",
 	}
+	errOwnPassword = &apiError{
+		status:  http.StatusForbidden,
+		code:    "forbidden",
+		message: "Change your own password with your current password, in POST /me/password.",
+	}
 )
 
 // validRole returns role, or the default user role when it is empty.
@@ -76,7 +81,8 @@ func (a *Router) createUser(w http.ResponseWriter, r *http.Request) error {
 }
 
 // updateUser disables or enables an account, or sets a new password for it,
-// which ends its sessions.
+// which ends its sessions and its sign-ins waiting for a code. An admin's own
+// password is refused here: it needs the current one, in changePassword.
 func (a *Router) updateUser(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r, "id", "User")
 	if err != nil {
@@ -93,6 +99,9 @@ func (a *Router) updateUser(w http.ResponseWriter, r *http.Request) error {
 		return badRequest(`The request must set "disabled" or "password".`)
 	}
 	if body.Password != nil {
+		if id == principalFrom(r).user.ID {
+			return errOwnPassword
+		}
 		if err := auth.ValidatePassword(*body.Password); err != nil {
 			return inputError(err)
 		}
@@ -118,10 +127,7 @@ func (a *Router) updateUser(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return internalError(err)
 		}
-		if err := a.store.SetPasswordHash(id, hash); err != nil {
-			return internalError(err)
-		}
-		if err := a.store.DeleteSessions(id, nil); err != nil {
+		if err := a.store.SetPassword(id, hash, nil); err != nil {
 			return internalError(err)
 		}
 	}

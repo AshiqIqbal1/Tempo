@@ -23,6 +23,7 @@ type job struct {
 	// Guarded by Manager.mu.
 	waiters int
 	idle    *time.Timer
+	onDisk  int64 // bytes of reserve already written
 
 	mu      sync.Mutex
 	tmpPath string

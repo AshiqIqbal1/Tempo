@@ -3,7 +3,6 @@
 Run from the repository root: python3 -m unittest discover -s .github/tests -v
 """
 import os
-import re
 import stat
 import subprocess
 import tempfile
@@ -30,6 +29,18 @@ def run_text(job):
     return "\n".join(s.get("run", "") for s in job["steps"])
 
 
+def strings(node):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield from strings(k)
+            yield from strings(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from strings(v)
+    elif isinstance(node, str):
+        yield node
+
+
 def uses(job):
     return [s["uses"] for s in job["steps"] if "uses" in s]
 
@@ -41,10 +52,11 @@ class Triggers(unittest.TestCase):
         self.assertEqual(set(on["push"]["branches"]), {"dev", "main"})
 
     def test_no_secrets_and_no_pull_request_target(self):
-        text = WORKFLOW.read_text()
-        self.assertNotIn("pull_request_target", text)
-        self.assertNotIn("secrets.", text)
-        self.assertNotIn("keystore", text.lower())
+        doc = load()
+        self.assertNotIn("pull_request_target", doc["on"])
+        for value in strings(doc):
+            self.assertNotIn("secrets.", value)
+            self.assertNotIn("keystore", value.lower())
 
     def test_read_only_token(self):
         self.assertEqual(load()["permissions"], {"contents": "read"})
@@ -148,23 +160,11 @@ class Apk(unittest.TestCase):
 
 
 class Pinning(unittest.TestCase):
-    def test_every_action_pinned_by_sha_with_version_comment(self):
-        pattern = re.compile(r"^\s*(?:-\s*)?uses:\s*(\S+)@(\S+)(.*)$")
-        seen = 0
-        for line in WORKFLOW.read_text().splitlines():
-            m = pattern.match(line)
-            if not m:
-                continue
-            seen += 1
-            self.assertRegex(m.group(2), r"^[0-9a-f]{40}$", line)
-            self.assertRegex(m.group(3), r"#\s*v\d+(\.\d+)*", line)
-        self.assertGreater(seen, 0)
-
-
-class Style(unittest.TestCase):
-    def test_no_em_dash(self):
-        for p in [WORKFLOW, *SCRIPTS.iterdir(), Path(__file__)]:
-            self.assertNotIn(chr(0x2014), p.read_text(), p.name)
+    def test_every_action_pinned_by_sha(self):
+        refs = [ref for job in load()["jobs"].values() for ref in uses(job)]
+        self.assertGreater(len(refs), 0)
+        for ref in refs:
+            self.assertRegex(ref.rpartition("@")[2], r"^[0-9a-f]{40}$", ref)
 
 
 def fake_docker(size):

@@ -2,6 +2,7 @@ package assistant_test
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -269,5 +270,33 @@ func TestStoreLibraryClosestTakesTextItCannotSearchAsNothingClose(t *testing.T) 
 		if got, err := lib.Closest(context.Background(), text, 5); err != nil || len(got) != 0 {
 			t.Errorf("Closest(%q) = %+v, %v; want nothing and no error", text, got, err)
 		}
+	}
+}
+
+func TestStoreLibraryAlbumCountsEveryTrackOfALongAlbum(t *testing.T) {
+	store, err := db.New(filepath.Join(t.TempDir(), "tempo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	var first int64
+	for i := 0; i < 150; i++ {
+		id, _, err := store.InsertTrack(db.NewTrack{Track: models.Track{
+			Title: fmt.Sprintf("Part %d", i+1), Artist: "Choir", Album: "Complete Works", Duration: 60,
+			Path: fmt.Sprintf("/music/works/%03d.mp3", i),
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = id
+		}
+	}
+	res, err := assistant.NewStoreLibrary(store).Album(context.Background(), assistant.AlbumParams{AlbumID: first})
+	if err != nil || res.Album == nil {
+		t.Fatalf("Album = %+v, %v", res, err)
+	}
+	if res.Album.TrackCount != 150 {
+		t.Errorf("track_count = %d, want all 150 tracks of the album", res.Album.TrackCount)
 	}
 }

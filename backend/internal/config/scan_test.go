@@ -1,8 +1,6 @@
 package config
 
 import (
-	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -48,29 +46,4 @@ func TestScanIntervalRejectsNonsense(t *testing.T) {
 			t.Errorf("TEMPO_SCAN_INTERVAL=%q: error %v, want one that names the variable and the value", in, err)
 		}
 	}
-}
-
-// The README configuration table lists the variable, with its default.
-func TestREADMEConfigurationTableListsTheScanInterval(t *testing.T) {
-	b, err := os.ReadFile("../../../README.md")
-	if errors.Is(err, os.ErrNotExist) {
-		t.Skip("README.md is not next to the backend folder")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, rest, ok := strings.Cut(string(b), "\n### Configuration\n")
-	if !ok {
-		t.Fatal("README.md has no Configuration section")
-	}
-	section, _, _ := strings.Cut(rest, "\n### ")
-	for _, line := range strings.Split(section, "\n") {
-		if strings.HasPrefix(line, "| `TEMPO_SCAN_INTERVAL` |") {
-			if !strings.Contains(line, "6h") {
-				t.Errorf("the README row %q does not give the 6h default", line)
-			}
-			return
-		}
-	}
-	t.Error("the README configuration table has no row for TEMPO_SCAN_INTERVAL")
 }

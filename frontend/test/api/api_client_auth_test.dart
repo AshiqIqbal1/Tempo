@@ -22,7 +22,7 @@ void main() {
 
   ApiClient client({
     String? Function()? token,
-    void Function()? onSessionExpired,
+    void Function(String token)? onSessionExpired,
   }) => ApiClient(
     httpClient: MockClient((request) async {
       sent.add(request);
@@ -83,11 +83,12 @@ void main() {
       );
     });
 
-    test('is reported once and thrown as SessionExpiredException', () async {
-      var reported = 0;
+    test('is reported once, with the token the request carried, and thrown '
+        'as SessionExpiredException', () async {
+      final reportedTokens = <String>[];
       final api = client(
         token: () => 'tok',
-        onSessionExpired: () => reported++,
+        onSessionExpired: reportedTokens.add,
       );
       await expectLater(
         api.getJson('/tracks'),
@@ -99,14 +100,14 @@ void main() {
           ),
         ),
       );
-      expect(reported, 1);
+      expect(reportedTokens, ['tok']);
     });
 
     test('is caught on POST and DELETE as well', () async {
       var reported = 0;
       final api = client(
         token: () => 'tok',
-        onSessionExpired: () => reported++,
+        onSessionExpired: (_) => reported++,
       );
       await expectLater(
         api.postJson('/playlists', {'name': 'x'}),
@@ -121,7 +122,7 @@ void main() {
 
     test('is not a sign-out when no token was sent', () async {
       var reported = 0;
-      final api = client(onSessionExpired: () => reported++);
+      final api = client(onSessionExpired: (_) => reported++);
       await expectLater(
         api.getJson('/tracks'),
         throwsA(isA<HttpStatusException>()),
@@ -139,7 +140,7 @@ void main() {
         var reported = 0;
         final api = client(
           token: () => 'tok',
-          onSessionExpired: () => reported++,
+          onSessionExpired: (_) => reported++,
         );
         await expectLater(
           api.postJson('/api/v1/login', {'username': 'a'}),

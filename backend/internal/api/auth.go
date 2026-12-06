@@ -208,9 +208,13 @@ func (a *Router) issueSession(w http.ResponseWriter, r *http.Request, status int
 // nothing else. The session is stored only while the account does not have
 // two-step verification on, checked at the moment of the insert, because the
 // password check takes long enough for the account to turn it on meanwhile. It
-// reports false, and has replied nothing, when the account has it on now.
-func (a *Router) issuePasswordSession(w http.ResponseWriter, r *http.Request, user models.User, deviceName string) (bool, error) {
-	return a.issueSessionWith(w, r, http.StatusOK, user, deviceName, a.store.CreatePasswordSession)
+// reports false, and has replied nothing, when the account has it on now. When
+// the password is no longer the one checked against passwordHash it stores
+// nothing and the sign-in fails as for a wrong password.
+func (a *Router) issuePasswordSession(w http.ResponseWriter, r *http.Request, user models.User, passwordHash, deviceName string) (bool, error) {
+	return a.issueSessionWith(w, r, http.StatusOK, user, deviceName, func(s db.NewSession) (bool, error) {
+		return a.store.CreatePasswordSession(s, passwordHash)
+	})
 }
 
 func (a *Router) issueSessionWith(w http.ResponseWriter, r *http.Request, status int, user models.User, deviceName string,
@@ -221,6 +225,9 @@ func (a *Router) issueSessionWith(w http.ResponseWriter, r *http.Request, status
 	}
 	si.row.UserID = user.ID
 	stored, err := create(si.row)
+	if errors.Is(err, db.ErrPasswordChanged) {
+		return false, a.signInFailed(r)
+	}
 	if err != nil {
 		return false, internalError(err)
 	}
@@ -441,11 +448,21 @@ func (a *Router) login(w http.ResponseWriter, r *http.Request) error {
 		return a.signInFailed(r)
 	}
 	att.refund()
-	if stale {
-		a.rehash(r, user.ID, body.Password)
+	if err := a.passwordStep(w, r, user, hash, device); err != nil {
+		return err
 	}
+	if stale {
+		a.rehash(r, user.ID, hash, body.Password)
+	}
+	return nil
+}
+
+// passwordStep ends a sign-in whose password checked out against passwordHash:
+// with a session, or, for an account with two-step verification on, with the
+// challenge for its code.
+func (a *Router) passwordStep(w http.ResponseWriter, r *http.Request, user models.User, passwordHash, device string) error {
 	if !user.MFAEnabled {
-		issued, err := a.issuePasswordSession(w, r, user, device)
+		issued, err := a.issuePasswordSession(w, r, user, passwordHash, device)
 		if err != nil || issued {
 			return err
 		}
@@ -453,7 +470,7 @@ func (a *Router) login(w http.ResponseWriter, r *http.Request) error {
 		// the password was being checked. The password is not enough any more.
 	}
 	// The password is the first step only: no session until the code.
-	return a.mfaChallengeFor(w, r, user, device)
+	return a.mfaChallengeFor(w, r, user, passwordHash, device)
 }
 
 func (a *Router) signInFailed(r *http.Request) error {
@@ -461,14 +478,15 @@ func (a *Router) signInFailed(r *http.Request) error {
 	return errInvalidCredentials
 }
 
-// rehash stores a new hash of a password that just verified against a hash
-// made with older parameters. It is best effort.
-func (a *Router) rehash(r *http.Request, userID int64, password string) {
+// rehash stores a new hash of a password that just verified against oldHash, a
+// hash made with older parameters, unless the password changed since. It is
+// best effort.
+func (a *Router) rehash(r *http.Request, userID int64, oldHash, password string) {
 	hash, err := a.hasher.Hash(r.Context(), password)
 	if err == nil {
-		err = a.store.SetPasswordHash(userID, hash)
+		err = a.store.UpgradePasswordHash(userID, oldHash, hash)
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, db.ErrPasswordChanged) {
 		a.logger.Warn("could not upgrade a password hash", "request_id", infoFrom(r).id, "error", err)
 	}
 }
@@ -566,10 +584,7 @@ func (a *Router) changePassword(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return internalError(err)
 	}
-	if err := a.store.SetPasswordHash(p.user.ID, newHash); err != nil {
-		return internalError(err)
-	}
-	if err := a.store.DeleteSessions(p.user.ID, p.tokenHash); err != nil {
+	if err := a.store.SetPassword(p.user.ID, newHash, p.tokenHash); err != nil {
 		return internalError(err)
 	}
 	w.WriteHeader(http.StatusNoContent)

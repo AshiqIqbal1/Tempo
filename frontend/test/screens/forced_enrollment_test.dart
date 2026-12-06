@@ -359,7 +359,8 @@ void main() {
       // The next refused call, from anywhere in the app, is the signal.
       final context = tester.element(_library);
       final container = ProviderScope.containerOf(context);
-      container.read(authProvider.notifier).requireEnrollment();
+      final auth = container.read(authProvider.notifier);
+      auth.requireEnrollment(auth.token!);
       await settleScreen(tester);
       expect(_forced, findsOneWidget);
       expect(_library, findsNothing);
@@ -380,9 +381,10 @@ void main() {
       await settleScreen(tester);
       expect(find.text('An album page'), findsOneWidget);
       _server.policy = true;
-      ProviderScope.containerOf(
+      final auth = ProviderScope.containerOf(
         tester.element(find.text('An album page')),
-      ).read(authProvider.notifier).requireEnrollment();
+      ).read(authProvider.notifier);
+      auth.requireEnrollment(auth.token!);
       await settleScreen(tester, rounds: 14);
       expect(find.text('An album page'), findsNothing);
       expect(_forced, findsOneWidget);

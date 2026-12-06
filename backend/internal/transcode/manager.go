@@ -104,6 +104,7 @@ type Manager struct {
 	lru      *list.List // front is the most recently served
 	bytes    int64      // size of finished entries
 	reserved int64      // estimated size of in-flight transcodes
+	onDisk   int64      // bytes of reserved, already written to temporary files
 	failed   map[key]time.Time
 
 	// Test hooks.
@@ -423,7 +424,7 @@ func (m *Manager) reclaimLocked() {
 // room for need bytes plus in-flight work and the MinFreeBytes reserve, so the
 // cache never fills the disk it shares with the database.
 func (m *Manager) ensureDiskLocked(need int64) error {
-	want := uint64(need + m.reserved + m.cfg.MinFreeBytes)
+	want := uint64(need + m.reserved - m.onDisk + m.cfg.MinFreeBytes)
 	for {
 		free, err := m.diskFree(m.cfg.CacheDir)
 		if err != nil {
@@ -610,6 +611,16 @@ func (e *ffmpegError) Error() string {
 
 func (e *ffmpegError) Unwrap() error { return e.err }
 
+// wrote counts n more bytes of j on disk, up to its reservation, so that free
+// space already taken by them is not asked for a second time.
+func (m *Manager) wrote(j *job, n int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := min(n, j.reserve-j.onDisk)
+	j.onDisk += c
+	m.onDisk += c
+}
+
 // transcode runs ffmpeg into a new temporary file in the cache directory and
 // returns the output size. ffmpeg writes to a pipe and this process writes
 // the file, so readers always know exactly how many bytes are on disk.
@@ -652,6 +663,7 @@ func (m *Manager) transcode(j *job) (int64, error) {
 			}
 			written += int64(n)
 			j.add(int64(n))
+			m.wrote(j, int64(n))
 		}
 		if rerr != nil {
 			break
@@ -690,6 +702,7 @@ func (m *Manager) complete(j *job, size int64, took time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reserved -= j.reserve
+	m.onDisk -= j.onDisk
 	if m.jobs[j.key] == j {
 		delete(m.jobs, j.key)
 	}
@@ -738,6 +751,7 @@ func (m *Manager) fail(j *job, err error) {
 
 	m.mu.Lock()
 	m.reserved -= j.reserve
+	m.onDisk -= j.onDisk
 	if m.jobs[j.key] == j {
 		delete(m.jobs, j.key)
 	}

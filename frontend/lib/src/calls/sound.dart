@@ -240,3 +240,13 @@ final Map<String, String> _canonical = {
 
 /// [word], or the first word of its group when it is in one (see `_groups`).
 String canonicalWord(String word) => _canonical[word] ?? word;
+
+/// The family groups: the first four of `_groups`. Their short words (ma, pa,
+/// ibu, bapak, nan) are also titles and family names, so they stand for a
+/// mother or a father only as a whole name, never as one word of a longer one.
+final Set<String> _familyWords = {for (final g in _groups.take(4)) ...g};
+
+/// [canonicalWord] for a word of a name of [count] words: a family word in a
+/// longer name is only itself.
+String canonicalNameWord(String word, int count) =>
+    count > 1 && _familyWords.contains(word) ? word : canonicalWord(word);
