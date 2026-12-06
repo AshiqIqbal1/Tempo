@@ -6,6 +6,7 @@ import (
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/config"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/mfa"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 )
 
 // prepareMFA finds the key that seals authenticator secrets and runs the check
@@ -24,4 +25,33 @@ func prepareMFA(cfg config.Config, store mfa.KeyUsage, logger *slog.Logger) (*mf
 		return nil, err
 	}
 	return keys, nil
+}
+
+// userLister is what logAdminPolicy needs of the database.
+type userLister interface {
+	ListUsers() ([]models.UserListItem, error)
+}
+
+// logAdminPolicy tells the operator, once, at startup, that two-step verification
+// is required for administrators, and how many admins who can sign in have not
+// set it up yet: each of them can set it up and do nothing else until they have.
+// It names nobody. With the policy off it logs nothing, so a server that does not
+// use it behaves exactly as before.
+func logAdminPolicy(cfg config.Config, store userLister, logger *slog.Logger) {
+	if !cfg.MFARequireAdmin {
+		return
+	}
+	users, err := store.ListUsers()
+	if err != nil {
+		logger.Warn("two-step verification is required for administrators, but the accounts could not be counted", "error", err)
+		return
+	}
+	without := 0
+	for _, u := range users {
+		if u.Role == models.RoleAdmin && !u.Disabled && !u.MFAEnabled {
+			without++
+		}
+	}
+	logger.Info("two-step verification is required for administrators: an admin who has not set it up can only set it up until they do",
+		"admins_without_it", without)
 }

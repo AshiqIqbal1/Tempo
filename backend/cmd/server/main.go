@@ -92,6 +92,7 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	logAdminPolicy(cfg, database, logger)
 
 	// Covers stored before cover colours existed get theirs in the background.
 	// It writes to the database, so it stops (with ctx) and is waited for before
@@ -187,6 +188,8 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 		SetupCode:      setupCode,
 		TrustedProxies: cfg.TrustedProxies,
 		MFAKeys:        mfaKeys,
+
+		RequireAdminMFA: cfg.MFARequireAdmin,
 	})
 
 	ln, err := net.Listen("tcp", cfg.Addr())

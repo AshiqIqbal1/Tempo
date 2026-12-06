@@ -278,7 +278,7 @@ func TestUsersCarryWhetherTwoStepVerificationIsOn(t *testing.T) {
 	}
 	check("on", true)
 	e.advance(1)
-	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, tok); err != nil {
+	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, tok, false); err != nil {
 		t.Fatal(err)
 	}
 	check("off again", false)

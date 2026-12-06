@@ -159,7 +159,7 @@ func TestDisableEndsTheOtherSessionsOfTheAccountAndNoOneElses(t *testing.T) {
 	bob := mustUser(t, e.db, "bob", models.RoleUser)
 	phone, tablet := e.session(e.user, "phone"), e.session(e.user, "tablet")
 	bobs := e.session(bob, "bobs")
-	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, phone); err != nil {
+	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, phone, false); err != nil {
 		t.Fatal(err)
 	}
 	if !e.alive(phone) || e.alive(tablet) || !e.alive(bobs) {
@@ -175,7 +175,7 @@ func TestADisableThatCannotEndTheSessionsChangesNothing(t *testing.T) {
 	repair := e.sessionsCannotGo()
 
 	code := e.code()
-	err := e.db.DisableMFA(e.user.ID, code, e.now, e.open, phone)
+	err := e.db.DisableMFA(e.user.ID, code, e.now, e.open, phone, false)
 	if err == nil || errors.Is(err, ErrMFAInvalidCode) {
 		t.Fatalf("disable with sessions that cannot be ended: %v, want a failure that is not a wrong code", err)
 	}
@@ -190,7 +190,7 @@ func TestADisableThatCannotEndTheSessionsChangesNothing(t *testing.T) {
 	}
 
 	repair()
-	if err := e.db.DisableMFA(e.user.ID, code, e.now, e.open, phone); err != nil {
+	if err := e.db.DisableMFA(e.user.ID, code, e.now, e.open, phone, false); err != nil {
 		t.Fatalf("the same code once sessions can be ended: %v", err)
 	}
 	if e.alive(tablet) {
@@ -202,7 +202,7 @@ func TestADisableThatDoesNotHappenEndsNoSessions(t *testing.T) {
 	e := newMFAEnv(t)
 	e.enroll()
 	phone, tablet := e.session(e.user, "phone"), e.session(e.user, "tablet")
-	if err := e.db.DisableMFA(e.user.ID, e.wrong(), e.now, e.open, phone); !errors.Is(err, ErrMFAInvalidCode) {
+	if err := e.db.DisableMFA(e.user.ID, e.wrong(), e.now, e.open, phone, false); !errors.Is(err, ErrMFAInvalidCode) {
 		t.Fatalf("wrong code: %v", err)
 	}
 	if !e.alive(phone) || !e.alive(tablet) {
@@ -244,7 +244,7 @@ func TestAPasswordOnlySessionIsWrittenOnlyWhileTwoStepIsOff(t *testing.T) {
 		t.Errorf("an account without it was refused because another account has it")
 	}
 	e.advance(1)
-	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, nil); err != nil {
+	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if !insert(e.user, "after-off") || !e.alive(tokenHash("after-off")) {

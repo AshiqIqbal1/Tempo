@@ -148,7 +148,7 @@ func TestTheWholeFlowWithRealSealingTOTPAndBackupCodes(t *testing.T) {
 		t.Errorf("an old backup code still works after regeneration: %v", err)
 	}
 	fresh, _ := mfa.ParseCode(newCodes[0])
-	if err := f.db.DisableMFA(f.user.ID, fresh, f.now, f.ring, nil); err != nil {
+	if err := f.db.DisableMFA(f.user.ID, fresh, f.now, f.ring, nil, false); err != nil {
 		t.Fatalf("disable with a new backup code: %v", err)
 	}
 	if st, _ := f.db.GetMFAStatus(f.user.ID, f.now); st != (db.MFAStatus{}) {

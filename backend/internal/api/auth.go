@@ -144,8 +144,13 @@ func bearerToken(r *http.Request) (string, bool) {
 // requireSession runs h only for a request with a live session. It answers 401
 // with code unauthorized when there is no token and session_expired when the
 // token is unknown, revoked or expired, before anything else about the
-// request is read.
-func (a *Router) requireSession(h handlerFunc) handlerFunc {
+// request is read. pattern is the route h is registered for.
+//
+// It is also where two-step verification is required for admins: an admin whom
+// the policy restricts gets 403 mfa_enrollment_required unless the route is one of
+// restrictedAdminRoutes. The role and whether two-step verification is on were
+// read with the session, so the decision is made on one consistent read.
+func (a *Router) requireSession(pattern string, h handlerFunc) handlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		token, ok := bearerToken(r)
 		if !ok {
@@ -164,6 +169,10 @@ func (a *Router) requireSession(h handlerFunc) handlerFunc {
 			if err := a.store.TouchSession(hash, now, now.Add(sessionTTL)); err != nil {
 				a.logger.Warn("could not record session use", "request_id", infoFrom(r).id, "error", err)
 			}
+		}
+		user = a.withPolicy(user)
+		if user.MFAEnrollmentRequired && !restrictedAdminRoutes[pattern] {
+			return errMFAEnrollmentRequired
 		}
 		ctx := context.WithValue(r.Context(), principalKey{}, &principal{user: user, tokenHash: hash})
 		return h(w, r.WithContext(ctx))
@@ -223,7 +232,9 @@ func (a *Router) issueSessionWith(w http.ResponseWriter, r *http.Request, status
 		return false, nil
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return true, writeJSON(w, r, status, sessionBody{Token: token, ExpiresAt: expires, User: user})
+	// The reply says whether the policy restricts this account right now, so the
+	// app can go straight to setting up two-step verification.
+	return true, writeJSON(w, r, status, sessionBody{Token: token, ExpiresAt: expires, User: a.withPolicy(user)})
 }
 
 // ---- rate limiting ----

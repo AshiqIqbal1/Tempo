@@ -116,6 +116,12 @@ type User struct {
 	// MFAEnabled says whether the account has two-step verification on. A setup
 	// that was started and not confirmed does not count.
 	MFAEnabled bool `json:"mfa_enabled"`
+	// MFAEnrollmentRequired is set, and only then present in the JSON, for an
+	// admin whom the server's policy requires to use two-step verification and
+	// who has not set it up: until they have, the server answers 403
+	// mfa_enrollment_required to everything but setting it up, /me and /logout.
+	// The database never holds it; the API works it out for every user it sends.
+	MFAEnrollmentRequired bool `json:"mfa_enrollment_required,omitempty"`
 }
 
 // UserListItem is a User with what an admin needs to see before deleting it:

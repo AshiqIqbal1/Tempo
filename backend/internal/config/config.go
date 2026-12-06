@@ -53,6 +53,12 @@ type Config struct {
 	// then the server uses a key file of its own in the data folder (see package
 	// mfa). It is checked here, so a bad key stops the server at startup.
 	MFAKey Secret
+	// MFARequireAdmin is TEMPO_MFA_REQUIRE_ADMIN: administrators must use
+	// two-step verification. An admin who has not set it up can set it up and do
+	// nothing else until they have. It is read once at startup, so it holds for
+	// the life of the process, and it is off unless set. A value that is not a
+	// yes or a no stops the server: a typo must not leave the policy off unseen.
+	MFARequireAdmin bool
 }
 
 // Addr is the listen address for the configured port on all interfaces.
@@ -152,7 +158,27 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	cfg.MFAKey = mfaKey
 
+	if v := strings.TrimSpace(getenv("TEMPO_MFA_REQUIRE_ADMIN")); v != "" {
+		on, err := parseYesNo("TEMPO_MFA_REQUIRE_ADMIN", v)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		cfg.MFARequireAdmin = on
+	}
+
 	return cfg, errors.Join(errs...)
+}
+
+// parseYesNo reads a switch: true, 1, yes or on, or false, 0, no or off, in any
+// case. Anything else is an error that names the variable and what it accepts.
+func parseYesNo(name, v string) (bool, error) {
+	switch strings.ToLower(v) {
+	case "true", "1", "yes", "on":
+		return true, nil
+	case "false", "0", "no", "off":
+		return false, nil
+	}
+	return false, fmt.Errorf("%s %q is not valid: use true or false", name, v)
 }
 
 // loadMFAKey reads TEMPO_MFA_KEY or TEMPO_MFA_KEY_FILE and checks that it is a

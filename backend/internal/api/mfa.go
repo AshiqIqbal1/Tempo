@@ -192,6 +192,8 @@ func (a *Router) mfaError(r *http.Request, userID int64, err error) error {
 		return errInvalidCode
 	case errors.Is(err, db.ErrMFAUnavailable):
 		return mfaUnavailable(err)
+	case errors.Is(err, db.ErrMFARequiredByPolicy):
+		return errMFARequiredByPolicy
 	case errors.Is(err, db.ErrMFAAlreadyEnabled):
 		return errMFAAlreadyEnabled
 	case errors.Is(err, db.ErrMFANotEnabled):
@@ -244,6 +246,9 @@ type mfaStatusBody struct {
 	Enabled              bool       `json:"enabled"`
 	EnabledAt            *time.Time `json:"enabled_at"`
 	BackupCodesRemaining int        `json:"backup_codes_remaining"`
+	// Required says the server requires this account to use two-step verification
+	// (an admin, while the operator's policy is on), so it cannot be turned off.
+	Required bool `json:"required"`
 }
 
 func (a *Router) mfaStatus(w http.ResponseWriter, r *http.Request) error {
@@ -253,6 +258,7 @@ func (a *Router) mfaStatus(w http.ResponseWriter, r *http.Request) error {
 		return internalError(err)
 	}
 	body := mfaStatusBody{Enabled: st.Enabled, BackupCodesRemaining: st.BackupCodesRemaining}
+	body.Required = a.mfaRequiredFor(p.user)
 	if st.Enabled {
 		enabledAt := st.EnabledAt.UTC()
 		body.EnabledAt = &enabledAt
@@ -390,13 +396,21 @@ func (a *Router) mfaBackupCodes(w http.ResponseWriter, r *http.Request) error {
 // mfaDisable turns two-step verification off, after the password and a code (a
 // TOTP code or a backup code). The secret and the backup codes are deleted, and
 // every other session ends.
+//
+// While the operator requires two-step verification for admins, an admin gets
+// 403 mfa_required_by_policy, before the password and the code are looked at, so
+// the refusal counts for nothing and spends nothing. The store makes the same
+// refusal again on the role it reads in its own transaction.
 func (a *Router) mfaDisable(w http.ResponseWriter, r *http.Request) error {
+	p := principalFrom(r)
+	if a.mfaRequiredFor(p.user) {
+		return errMFARequiredByPolicy
+	}
 	code, err := a.stepUp(w, r)
 	if err != nil {
 		return err
 	}
-	p := principalFrom(r)
-	if err := a.store.DisableMFA(p.user.ID, code, a.now(), a.mfaOpener(), p.tokenHash); err != nil {
+	if err := a.store.DisableMFA(p.user.ID, code, a.now(), a.mfaOpener(), p.tokenHash, a.requireAdminMFA); err != nil {
 		return a.mfaError(r, p.user.ID, err)
 	}
 	a.logger.Info("two-step verification turned off", "request_id", infoFrom(r).id, "user_id", p.user.ID)

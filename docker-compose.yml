@@ -35,6 +35,9 @@ services:
       TEMPO_ASSISTANT_BASE_URL: ${TEMPO_ASSISTANT_BASE_URL:-}
       TEMPO_ASSISTANT_MODEL: ${TEMPO_ASSISTANT_MODEL:-}
       TEMPO_ASSISTANT_DAILY_CALL_LIMIT: ${TEMPO_ASSISTANT_DAILY_CALL_LIMIT:-}
+      # Set to true to require two-step verification of administrators, see "Two-step
+      # verification" in the README. An empty value means off.
+      TEMPO_MFA_REQUIRE_ADMIN: ${TEMPO_MFA_REQUIRE_ADMIN:-}
     depends_on:
       tempo-init:
         condition: service_completed_successfully

@@ -100,11 +100,12 @@ type Store interface {
 
 	StartMFAEnrollment(userID int64, sealed []byte, keyID string, now time.Time) error
 	ConfirmMFAEnrollment(userID int64, code db.MFACode, backupHashes [][]byte, now time.Time, open db.MFAOpener, keepSession []byte) error
-	DisableMFA(userID int64, code db.MFACode, now time.Time, open db.MFAOpener, keepSession []byte) error
+	DisableMFA(userID int64, code db.MFACode, now time.Time, open db.MFAOpener, keepSession []byte, refuseAdmin bool) error
 	RegenerateMFABackupCodes(userID int64, code db.MFACode, hashes [][]byte, now time.Time, open db.MFAOpener) error
 	GetMFAStatus(userID int64, now time.Time) (db.MFAStatus, error)
 	CreateMFAChallenge(tokenHash []byte, userID int64, now time.Time) (time.Time, error)
 	VerifyMFAChallenge(tokenHash []byte, code db.MFACode, now time.Time, open db.MFAOpener) (int64, db.MFAMethod, error)
+	ResetMFAAs(actor db.AdminActor, targetID int64, now time.Time) (bool, error)
 }
 
 // Scans runs library scans, one at a time. *scanner.Manager implements it.
@@ -168,6 +169,11 @@ type Options struct {
 	// it cannot sign in (503 mfa_unavailable): a missing key never turns the
 	// second step off.
 	MFAKeys *mfa.Keys
+	// RequireAdminMFA makes two-step verification required for admins: an admin
+	// who has not set it up gets 403 mfa_enrollment_required from every route but
+	// the setup routes, GET /me and POST /logout. It is checked on every request,
+	// so it applies to sessions that were open before it was turned on.
+	RequireAdminMFA bool
 }
 
 // Router is the API's http.Handler.
@@ -197,8 +203,10 @@ type Router struct {
 	// trustedProxies are the peers whose X-Forwarded-For names the client.
 	trustedProxies []netip.Prefix
 	mfaKeys        *mfa.Keys
-	routes         []string // every registered pattern; the tests check each one is protected
-	adminRoutes    []string // the patterns only admins may call
+	// requireAdminMFA is the operator's policy, constant for the life of the router.
+	requireAdminMFA bool
+	routes          []string // every registered pattern; the tests check each one is protected
+	adminRoutes     []string // the patterns only admins may call
 }
 
 // handlerFunc is an HTTP handler that reports failure by returning an error,
@@ -230,6 +238,8 @@ func NewRouter(opts Options) *Router {
 		setup:          &setupGate{code: opts.SetupCode},
 		trustedProxies: opts.TrustedProxies,
 		mfaKeys:        opts.MFAKeys,
+
+		requireAdminMFA: opts.RequireAdminMFA,
 	}
 	if a.hasher == nil {
 		a.hasher = auth.NewDefaultHasher()
@@ -346,6 +356,8 @@ func NewRouter(opts Options) *Router {
 	a.adminBoth("POST /users", a.createUser)
 	a.adminBoth("PATCH /users/{id}", a.updateUser)
 	a.adminBoth("DELETE /users/{id}", a.deleteUser)
+	// New in /api/v1 only: an administrator ends someone's two-step verification.
+	a.adminV1("POST /users/{id}/mfa/reset", a.mfaReset)
 	a.adminBoth("GET /invites", a.listInvites)
 	a.adminBoth("POST /invites", a.createInvite)
 	a.adminBoth("DELETE /invites/{id}", a.deleteInvite)
@@ -395,7 +407,7 @@ func (a *Router) adminBoth(pattern string, h handlerFunc) {
 
 // handle registers a route that needs a signed-in user. It is the default: a
 // route is only open if it is registered with public.
-func (a *Router) handle(pattern string, h handlerFunc) { a.add(pattern, a.requireSession(h)) }
+func (a *Router) handle(pattern string, h handlerFunc) { a.add(pattern, a.requireSession(pattern, h)) }
 
 // public registers a route that works without a session.
 func (a *Router) public(pattern string, h handlerFunc) { a.add(pattern, h) }
@@ -403,7 +415,7 @@ func (a *Router) public(pattern string, h handlerFunc) { a.add(pattern, h) }
 // admin registers a route that needs a signed-in admin.
 func (a *Router) admin(pattern string, h handlerFunc) {
 	a.adminRoutes = append(a.adminRoutes, pattern)
-	a.add(pattern, a.requireSession(a.requireAdmin(h)))
+	a.add(pattern, a.requireSession(pattern, a.requireAdmin(h)))
 }
 
 func (a *Router) add(pattern string, h handlerFunc) {

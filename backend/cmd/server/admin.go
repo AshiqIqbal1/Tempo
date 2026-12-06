@@ -108,7 +108,7 @@ func resetPasswordCommand(args []string, env adminIO) int {
 	}
 
 	// A password reset needs no key, so a bad key setting must not stop it.
-	database, code := openAdminDatabase(env, withoutMFAKey(env.getenv))
+	database, _, code := openAdminDatabase(env, withoutMFAKey(env.getenv))
 	if database == nil {
 		return code
 	}
@@ -157,7 +157,7 @@ func resetMFACommand(args []string, env adminIO) int {
 	// The key settings are hidden from the configuration check: a lost key is
 	// what this command is for, and a TEMPO_MFA_KEY_FILE that points at the
 	// deleted file must not stop it.
-	database, code := openAdminDatabase(env, withoutMFAKey(env.getenv))
+	database, cfg, code := openAdminDatabase(env, withoutMFAKey(env.getenv))
 	if database == nil {
 		return code
 	}
@@ -169,7 +169,7 @@ func resetMFACommand(args []string, env adminIO) int {
 	case *unlock:
 		return unlockMFA(env, database, username)
 	}
-	return resetOneMFA(env, database, username)
+	return resetOneMFA(env, database, username, cfg.MFARequireAdmin)
 }
 
 // adminAccount finds the account an admin command names. On failure it prints
@@ -187,7 +187,9 @@ func adminAccount(env adminIO, database *db.DB, username string) (models.User, i
 	return user, 0
 }
 
-func resetOneMFA(env adminIO, database *db.DB, username string) int {
+// resetOneMFA resets one account. requireAdmin is the server's policy: for an
+// admin it adds the line that says they must set it up again before anything else.
+func resetOneMFA(env adminIO, database *db.DB, username string, requireAdmin bool) int {
 	user, code := adminAccount(env, database, username)
 	if code != 0 {
 		return code
@@ -202,6 +204,9 @@ func resetOneMFA(env adminIO, database *db.DB, username string) int {
 		return 0
 	}
 	fmt.Fprintf(env.stdout, "Two-step verification was reset for %s. Every session of that account was ended, and it can sign in with its password alone and set it up again.\n", user.Username)
+	if requireAdmin && user.Role == models.RoleAdmin {
+		fmt.Fprintf(env.stdout, "Two-step verification is required for administrators on this server, so %s has to set it up again before using anything else.\n", user.Username)
+	}
 	fmt.Fprintf(env.stdout, "If this was done because of a lock from codes the person did not send, someone has their password: run `tempo admin reset-password %s` too.\n", user.Username)
 	return 0
 }
@@ -340,18 +345,18 @@ func withoutMFAKey(getenv func(string) string) func(string) string {
 // openAdminDatabase loads the configuration and opens the database for an admin
 // command. On failure it prints the reason and returns a nil database and the
 // exit status.
-func openAdminDatabase(env adminIO, getenv func(string) string) (*db.DB, int) {
+func openAdminDatabase(env adminIO, getenv func(string) string) (*db.DB, config.Config, int) {
 	cfg, err := config.Load(getenv)
 	if err != nil {
 		fmt.Fprintf(env.stderr, "tempo: invalid configuration:\n  - %s\n", strings.ReplaceAll(err.Error(), "\n", "\n  - "))
-		return nil, 2
+		return nil, cfg, 2
 	}
 	database, err := db.New(cfg.DBPath)
 	if err != nil {
 		fmt.Fprintf(env.stderr, "tempo: open database %q: %v\n", cfg.DBPath, err)
-		return nil, 1
+		return nil, cfg, 1
 	}
-	return database, 0
+	return database, cfg, 0
 }
 
 // newPassword reads the new password from the named file, or from the first
