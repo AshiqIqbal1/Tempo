@@ -1,6 +1,7 @@
 import 'package:tempo/src/api/api_client.dart';
 import 'package:tempo/src/api/api_exception.dart';
 import 'package:tempo/src/assistant/events.dart';
+import 'package:tempo/src/assistant/history.dart';
 import 'package:tempo/src/assistant/request.dart';
 import 'package:tempo/src/assistant/status.dart';
 import 'package:tempo/src/assistant/voice_command.dart';
@@ -31,6 +32,12 @@ abstract class AssistantBackend {
   /// text is for the assistant. It never uses the model, so it is quick and has
   /// no daily limit.
   Future<VoiceResolution?> resolveVoice(String text);
+
+  /// The person's earlier chats, newest first.
+  Future<List<ChatSummary>> chats();
+
+  /// One earlier chat with its words, to open it and carry on.
+  Future<StoredChat> storedChat(int id);
 }
 
 /// [AssistantBackend] over the session's [ApiClient].
@@ -70,4 +77,19 @@ class AssistantApi implements AssistantBackend {
       VoiceResolution.tryParse(
         await _api.postJson('/api/v1/voice/resolve', {'text': text}),
       );
+
+  @override
+  Future<List<ChatSummary>> chats() async {
+    final json = await _api.getJson('$_base/chats');
+    final items = json is Map<String, dynamic> ? json['items'] : null;
+    if (items is! List) throw const BadResponseException();
+    return [for (final item in items) ?ChatSummary.tryParse(item)];
+  }
+
+  @override
+  Future<StoredChat> storedChat(int id) async {
+    final chat = StoredChat.tryParse(await _api.getJson('$_base/chats/$id'));
+    if (chat == null) throw const BadResponseException();
+    return chat;
+  }
 }

@@ -17,6 +17,11 @@ type LibraryQuery interface {
 	// Search finds tracks. Total is the number of matches, Tracks at most Limit
 	// of them.
 	Search(ctx context.Context, p SearchParams) (SearchResult, error)
+	// Closest returns the tracks that come nearest to text, at most limit of
+	// them and best first, for when a search found nothing: any word of text may
+	// match, loosely. It is a guess at what was meant, never a match, and the
+	// caller must say so. Text that cannot be searched has no close tracks.
+	Closest(ctx context.Context, text string, limit int) ([]Track, error)
 	// Album finds an album by id or title. A title that fits several albums
 	// returns them as Candidates, with no tracks.
 	Album(ctx context.Context, p AlbumParams) (AlbumResult, error)

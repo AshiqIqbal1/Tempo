@@ -58,3 +58,29 @@ type AssistantContext struct {
 	// model has seen stay valid after the window has moved on.
 	ToolSummaries []string
 }
+
+// AssistantChatSummary is one chat in a user's history: enough to list it and
+// to tell it from the others.
+type AssistantChatSummary struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+	// UpdatedAt is when the chat last got a turn, in UTC.
+	UpdatedAt time.Time `json:"updated_at"`
+	// Turns is how many things the user asked in it.
+	Turns int `json:"turns"`
+}
+
+// AssistantChatMessage is one side of a turn. Only the words are kept: the cards
+// and actions of a turn are not stored and so do not come back.
+type AssistantChatMessage struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+// AssistantChat is a whole chat read back from storage, its words in order.
+type AssistantChat struct {
+	ID       int64                  `json:"id"`
+	Title    string                 `json:"title"`
+	Turns    int                    `json:"turns"`
+	Messages []AssistantChatMessage `json:"messages"`
+}

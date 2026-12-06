@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tempo/src/api/api_exception.dart';
@@ -6,6 +7,7 @@ import 'package:tempo/src/assistant/backend.dart';
 import 'package:tempo/src/assistant/chat_state.dart';
 import 'package:tempo/src/assistant/command_runner.dart';
 import 'package:tempo/src/assistant/events.dart';
+import 'package:tempo/src/assistant/history.dart';
 import 'package:tempo/src/assistant/local_commands.dart';
 import 'package:tempo/src/assistant/playback.dart';
 import 'package:tempo/src/assistant/providers.dart';
@@ -28,6 +30,10 @@ class ChatController extends Notifier<ChatState> {
   int _nextMessageId = 1;
   int _localCommands = 0;
   int _voiceCommands = 0;
+
+  // Counts the times the thread was replaced (New chat, an earlier chat
+  // opened), so a turn that was stopped for it cannot write into the new one.
+  int _thread = 0;
 
   // Takes back a change to a playlist, by the id of the command that made it.
   // A change to the player is taken back by the executor.
@@ -135,11 +141,58 @@ class ChatController extends Notifier<ChatState> {
     _call?.cancel();
   }
 
-  /// Starts an empty chat.
+  /// Starts an empty chat. There is nothing left to undo in it, so the
+  /// player's own Undo goes too.
   void newChat() {
     cancel();
+    _thread++;
     _undoers.clear();
+    ref.read(actionExecutorProvider).forgetUndo();
+    _lastText = null;
     state = ChatState(offline: state.offline, limit: state.limit);
+  }
+
+  // ---- history ----
+
+  /// The person's earlier chats, newest first. Throws when the server cannot
+  /// be asked.
+  Future<List<ChatSummary>> listChats() => _backend.chats();
+
+  /// Opens the earlier chat [id] in the thread, to carry on from. Returns
+  /// false, with the thread as it was, when it cannot be read.
+  ///
+  /// The server keeps the words only, so the thread has no cards, and nothing
+  /// of the old chat can be undone. A turn that is running is stopped. Offline
+  /// and the limit belong to the person, not the chat, and stay.
+  Future<bool> openChat(int id) async {
+    final StoredChat chat;
+    try {
+      chat = await _backend.storedChat(id);
+    } on Object {
+      return false;
+    }
+    if (_disposed) return false;
+    cancel();
+    _thread++;
+    _undoers.clear();
+    ref.read(actionExecutorProvider).forgetUndo();
+    _lastText = null;
+    state = ChatState(
+      messages: [
+        for (final m in chat.messages)
+          // A turn that only played music has no words to show.
+          if (m.text.trim().isNotEmpty)
+            ChatMessage(id: _nextMessageId++, role: m.role, text: m.text),
+      ],
+      // A turn that was running ends by itself a moment after the cancel, and
+      // clears this then.
+      busy: state.busy,
+      conversationId: chat.id,
+      turns: chat.turns,
+      offline: state.offline,
+      limit: state.limit,
+    );
+    return true;
   }
 
   Future<TurnResult> _refuse(ChatError error) async {
@@ -217,7 +270,11 @@ class ChatController extends Notifier<ChatState> {
       ChatMessage(id: replyId, role: ChatRole.assistant, finished: false),
     );
     VoiceRun run;
+    CardsBlock? started;
     try {
+      // Asked before the runner moves the player: it decides on the same
+      // answer.
+      started = _startedMusic(found, hadQueue: _player.snapshot().hasQueue);
       run = await ref
           .read(voiceCommandRunnerProvider)
           .run(
@@ -246,11 +303,13 @@ class ChatController extends Notifier<ChatState> {
     final undo = run.undo;
     if (undo != null) _undoers[id] = undo;
     final label = run.label;
+    final card = run.startedPlayback ? started : null;
     _edit(
       replyId,
       (m) => m.copyWith(
         text: run.line,
         finished: true,
+        cards: card == null ? null : [card],
         actions: [
           if (label != null) ActionNote(actionId: id, label: label, ok: run.ok),
         ],
@@ -267,6 +326,23 @@ class ChatController extends Notifier<ChatState> {
       reply: run.line,
       startedPlayback: run.startedPlayback,
       undoId: undoable == id ? id : null,
+    );
+  }
+
+  /// The songs a command starts, for the Now playing card under its reply, or
+  /// null when it starts none.
+  ///
+  /// The runner replaces the queue when the command says so, and also when
+  /// nothing is queued, whatever the command says. Play next and Add to queue
+  /// with something already queued only line the songs up behind it, and the
+  /// reply shows them as a note.
+  CardsBlock? _startedMusic(VoiceResolution found, {required bool hadQueue}) {
+    if (!found.action.hasTracks || found.tracks.isEmpty) return null;
+    if (found.mode != PlayMode.replace && hadQueue) return null;
+    return CardsBlock(
+      kind: CardsKind.played,
+      items: found.tracks,
+      total: max(found.total, found.tracks.length),
     );
   }
 
@@ -288,12 +364,13 @@ class ChatController extends Notifier<ChatState> {
     void Function(String text, String? tool)? onStatus,
   ) async {
     final executor = ref.read(actionExecutorProvider);
+    final thread = _thread;
     final replyId = _nextMessageId++;
     _addMessage(
       ChatMessage(
         id: replyId,
         role: ChatRole.assistant,
-        step: 'Thinking',
+        steps: const ['Thinking'],
         finished: false,
       ),
     );
@@ -399,6 +476,30 @@ class ChatController extends Notifier<ChatState> {
               );
             }
             onBoundary?.call();
+          case ChoicesEvent():
+            replyStarted();
+            _edit(
+              replyId,
+              (m) => m.copyWith(
+                choices: ChoicesBlock(
+                  question: event.question,
+                  items: event.items,
+                ),
+              ),
+            );
+            onBoundary?.call();
+          case MissingEvent():
+            replyStarted();
+            _edit(
+              replyId,
+              (m) => m.copyWith(
+                missing: MissingBlock(
+                  query: event.query,
+                  closest: event.closest,
+                ),
+              ),
+            );
+            onBoundary?.call();
           case ConfirmEvent():
             replyStarted();
             _edit(
@@ -419,13 +520,16 @@ class ChatController extends Notifier<ChatState> {
             onBoundary?.call();
           case DoneEvent():
             finished = true;
-            state = state.copyWith(
-              conversationId: event.conversationId > 0
-                  ? event.conversationId
-                  : null,
-              turns: event.turns,
-              offline: false,
-            );
+            // The thread may have been replaced while this turn was stopping.
+            if (thread == _thread) {
+              state = state.copyWith(
+                conversationId: event.conversationId > 0
+                    ? event.conversationId
+                    : null,
+                turns: event.turns,
+                offline: false,
+              );
+            }
             onBoundary?.call();
           case ErrorEvent():
             error = _fromEvent(event);

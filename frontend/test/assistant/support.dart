@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:tempo/src/assistant/backend.dart';
 import 'package:tempo/src/assistant/events.dart';
+import 'package:tempo/src/assistant/history.dart';
 import 'package:tempo/src/assistant/request.dart';
 import 'package:tempo/src/assistant/status.dart';
 import 'package:tempo/src/assistant/voice_command.dart';
@@ -139,6 +140,13 @@ class FakeAssistantBackend implements AssistantBackend {
   /// The sentences the command reader was asked about.
   final List<String> resolved = [];
 
+  /// What chats() lists, or throws when it is an exception.
+  Object chatList = const <ChatSummary>[];
+
+  /// What storedChat(id) returns, by id, or throws when it is an exception.
+  final Map<int, Object> storedChats = {};
+  final List<int> openedChats = [];
+
   final List<ChatRequest> requests = [];
   final List<FakeChat> calls = [];
 
@@ -169,6 +177,21 @@ class FakeAssistantBackend implements AssistantBackend {
       return answer as VoiceResolution?;
     }
     throw answer;
+  }
+
+  @override
+  Future<List<ChatSummary>> chats() async {
+    final r = chatList;
+    if (r is List<ChatSummary>) return r;
+    throw r;
+  }
+
+  @override
+  Future<StoredChat> storedChat(int id) async {
+    openedChats.add(id);
+    final r = storedChats[id];
+    if (r is StoredChat) return r;
+    throw r ?? StateError('no stored chat $id');
   }
 
   @override

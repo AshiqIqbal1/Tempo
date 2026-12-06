@@ -12,6 +12,7 @@ import 'package:tempo/src/theme/appearance_providers.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/appearance.dart';
 import 'package:tempo/src/views/assistant/assistant_settings.dart';
+import 'package:tempo/src/views/assistant_off_settings_row.dart';
 import 'package:tempo/src/views/connect_server.dart';
 import 'package:tempo/src/views/streaming_quality.dart';
 import 'package:tempo/src/widgets/equalizer.dart';
@@ -342,7 +343,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 onTap: _openAssistant,
               ),
             ],
-          ),
+          )
+        else
+          const AssistantOffSettingsGroup(),
         SettingsGroup(
           label: 'Appearance',
           cardKey: const Key('settings-group-Appearance'),

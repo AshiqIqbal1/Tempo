@@ -34,11 +34,15 @@ import 'package:tempo/src/widgets/wash.dart';
 ///
 /// The whole page sits on the Library's Deeper wash.
 class SearchView extends ConsumerStatefulWidget {
-  const SearchView({super.key, this.onAsk});
+  const SearchView({super.key, this.onAsk, this.initialQuery});
 
   /// Goes to the Assistant tab. Without it the page has no way to hand a
   /// search over, so it shows no Ask card.
   final VoidCallback? onAsk;
+
+  /// Words to fill the field with and search for as soon as the page opens,
+  /// such as when the assistant could not find a song.
+  final String? initialQuery;
 
   @override
   ConsumerState<SearchView> createState() => _SearchViewState();
@@ -52,6 +56,16 @@ class _SearchViewState extends ConsumerState<SearchView> {
   /// The query sent to the server, set once typing pauses. Results are
   /// shown only while it equals the text in the field.
   String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final start = widget.initialQuery?.trim() ?? '';
+    if (start.isNotEmpty) {
+      _controller.text = start;
+      _query = start;
+    }
+  }
 
   @override
   void dispose() {
@@ -179,7 +193,8 @@ class _SearchViewState extends ConsumerState<SearchView> {
       child: TextField(
         controller: _controller,
         focusNode: _focus,
-        autofocus: true,
+        // With words already in it the page shows what was found, not a keyboard.
+        autofocus: widget.initialQuery == null,
         onChanged: _onQueryChanged,
         style: t.body.copyWith(color: c.onInverseSurface),
         cursorColor: c.onInverseSurface,

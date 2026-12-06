@@ -26,7 +26,7 @@ const (
 	consentPath = "/api/v1/assistant/consent"
 )
 
-var assistantRoutes = []string{"POST " + chatPath, "GET " + statusPath, "GET " + consentPath}
+var assistantRoutes = []string{"POST " + chatPath, "GET " + statusPath, "GET " + consentPath, "GET " + chatsPath, "GET " + chatsPath + "/{id}"}
 
 // useAssistant switches the assistant on in the environment's router with a
 // fake model, and returns the service.

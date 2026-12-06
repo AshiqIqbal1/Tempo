@@ -35,7 +35,7 @@ If your phone and server aren't on the same network (or your WiFi has AP isolati
 - Queue view with Shuffle, Repeat and Clear, each song's length and the total time, a mini Pause and Next on the playing song, a remove button (or swipe) on each song, and a shortcut to ask the assistant for more songs
 - Add to playlist via long-press, swipe a playlist track to remove it
 - Landscape support
-- Ask tab (the assistant) in the middle of the tab bar, with chat and a voice mode, when the server has the assistant switched on
+- Ask tab (the assistant) in the middle of the tab bar, with chat, History and a voice mode; when the server has the assistant switched off the tab stays and explains how to turn it on
 - Voice commands that run without the AI, such as "play munbe vaa" or "add this to gym", with a one-tap Undo
 - Several accounts on one server, with invite codes
 - The library updates itself when you add music, and admins can rescan from Settings
@@ -277,7 +277,7 @@ docker run --rm -u 0 -v <data-volume>:/data --entrypoint chown <image> -R 10001:
 
 ## Assistant
 
-The assistant answers questions about your library and starts music ("play something by Daft Punk", "pause", "make me a playlist for a road trip"). The server runs it and the app has an Ask tab for it. It is **off until you give it a provider and a key**, and the tab is hidden until the server says it is on. While it is off nothing is sent anywhere, and `GET /api/v1/assistant/status` reports `"enabled":false`.
+The assistant answers questions about your library and starts music ("play something by Daft Punk", "pause", "make me a playlist for a road trip"). The server runs it and the app has an Ask tab for it. It is **off until you give it a provider and a key**, and until the server says it is on the tab only explains that. While it is off nothing is sent anywhere, and `GET /api/v1/assistant/status` reports `"enabled":false`.
 
 **Turn it on.** The first provider is Google's Gemini on its free tier. Get an API key from Google AI Studio, put it alone in a file, and set (in `.env` for Docker Compose, with the file mounted as in [Configuration](#configuration)):
 
@@ -363,6 +363,8 @@ The routes of the server, from its router. Routes are also reachable under `/api
 | GET | `/api/v1/assistant/status` | session | Whether the assistant is on, its model, health and your limits |
 | GET | `/api/v1/assistant/consent` | session | What is sent to the provider, for a client to show; 503 while the assistant is off |
 | POST | `/api/v1/assistant/chat` | session | One message, answered as a stream of server-sent events |
+| GET | `/api/v1/assistant/chats` | session | Your earlier assistant chats, newest first, for the History list; 503 while the assistant is off |
+| GET | `/api/v1/assistant/chats/{id}` | session | One of your earlier chats with its words in order; 404 for a chat that is not yours; 503 while the assistant is off |
 | POST | `/api/v1/voice/resolve` | session | What you said (`{"text":"play munbe vaa"}`) as an action and how sure it is, without the assistant |
 
 ## Frontend

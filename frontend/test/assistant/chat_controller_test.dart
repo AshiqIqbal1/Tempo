@@ -10,7 +10,9 @@ import 'package:tempo/src/api/api_exception.dart';
 import 'package:tempo/src/assistant/chat_controller.dart';
 import 'package:tempo/src/assistant/chat_state.dart';
 import 'package:tempo/src/assistant/events.dart';
+import 'package:tempo/src/assistant/history.dart';
 import 'package:tempo/src/assistant/providers.dart';
+import 'package:tempo/src/assistant/voice_command.dart';
 import 'package:tempo/src/data/playlist_repository.dart';
 import 'package:tempo/src/data/providers.dart';
 
@@ -19,7 +21,7 @@ import 'fake_playback.dart';
 import 'support.dart';
 
 class _Rig {
-  _Rig({PlaylistRepository? playlists}) {
+  _Rig({PlaylistRepository? playlists, AssistantTimings? timings}) {
     container = ProviderContainer(
       overrides: [
         assistantBackendProvider.overrideWithValue(backend),
@@ -27,6 +29,8 @@ class _Rig {
         assistantScopeProvider.overrideWithValue('test|ana'),
         assistantNowProvider.overrideWithValue(() => now),
         deviceOfflineProvider.overrideWith((ref) => network.stream),
+        if (timings != null)
+          assistantTimingsProvider.overrideWithValue(timings),
         if (playlists != null)
           playlistRepositoryProvider.overrideWithValue(playlists),
       ],
@@ -101,6 +105,40 @@ PlaylistRepository _playlistApi(
     ),
   );
 }
+
+StoredChat _gymChat({int id = 3, int turns = 2}) => StoredChat(
+  id: id,
+  title: 'Gym songs',
+  turns: turns,
+  messages: const [
+    StoredMessage(role: ChatRole.user, text: 'play gym songs'),
+    StoredMessage(role: ChatRole.assistant, text: 'Playing your gym playlist.'),
+    StoredMessage(role: ChatRole.user, text: 'louder'),
+    StoredMessage(role: ChatRole.assistant, text: 'Turned it up.'),
+  ],
+);
+
+AssistantChoice _choice(int id, {String reason = 'You played it last'}) =>
+    AssistantChoice(card: card(id), reason: reason);
+
+/// A command the server reads that plays [ids], as the command reader sends it.
+VoiceResolution _playing(
+  List<int> ids, {
+  VoiceAction action = VoiceAction.playAlbum,
+  PlayMode mode = PlayMode.replace,
+  int? total,
+  bool shuffle = false,
+}) => VoiceResolution(
+  action: action,
+  confident: true,
+  confidence: 100,
+  name: 'Rockstar',
+  subtitle: 'A. R. Rahman',
+  mode: mode,
+  shuffle: shuffle,
+  tracks: [for (final id in ids) card(id)],
+  total: total ?? ids.length,
+);
 
 void main() {
   late _Rig rig;
@@ -717,6 +755,792 @@ void main() {
       await send;
       rig.backend.script = (_) => _reply('Two.');
       expect((await rig.chat.send('two')).end, TurnEnd.done);
+    });
+  });
+
+  group('steps', () {
+    test('build up through a real turn and are gone when it ends', () async {
+      final send = rig.chat.send('play something calm');
+      await Future<void>.delayed(Duration.zero);
+      final call = rig.backend.last;
+      expect(rig.reply.steps, ['Thinking']);
+
+      call.emit(const StatusEvent(step: 'thinking', text: 'Thinking'));
+      await Future<void>.delayed(Duration.zero);
+      expect(rig.reply.steps, ['Thinking'], reason: 'the same step is not new');
+
+      call.emit(
+        const StatusEvent(
+          step: 'tool',
+          tool: 'search_library',
+          text: 'Searching your library',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(rig.reply.steps, ['Thinking', 'Searching your library']);
+      expect(rig.reply.step, 'Searching your library');
+
+      call.emit(
+        const StatusEvent(
+          step: 'tool',
+          tool: 'play',
+          text: 'Starting playback',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(rig.reply.steps, [
+        'Thinking',
+        'Searching your library',
+        'Starting playback',
+      ]);
+      expect(rig.reply.finished, isFalse);
+
+      await call.say('Here you go.');
+      call.emit(const DoneEvent(conversationId: 1, turns: 1));
+      await call.finish();
+      await send;
+      expect(rig.reply.steps, isEmpty);
+      expect(rig.reply.step, isNull);
+      expect(rig.reply.text, 'Here you go.');
+    });
+
+    test('a step the server sends twice in a row shows once', () async {
+      final send = rig.chat.send('hi');
+      await Future<void>.delayed(Duration.zero);
+      const search = StatusEvent(
+        step: 'tool',
+        tool: 'search_library',
+        text: 'Searching your library',
+      );
+      rig.backend.last.emit(search);
+      rig.backend.last.emit(search);
+      await Future<void>.delayed(Duration.zero);
+      expect(rig.reply.steps, ['Thinking', 'Searching your library']);
+      rig.backend.last.emit(const DoneEvent(conversationId: 1, turns: 1));
+      await rig.backend.last.finish();
+      await send;
+    });
+
+    test('are cleared when the turn fails or is stopped', () async {
+      rig.backend.script = (_) => [
+        const StatusEvent(
+          step: 'tool',
+          tool: 'search_library',
+          text: 'Searching your library',
+        ),
+        const ErrorEvent(code: 'model_error', message: 'Down.'),
+      ];
+      await rig.chat.send('one');
+      expect(rig.reply.error, isNotNull);
+      expect(rig.reply.steps, isEmpty);
+
+      rig.backend.script = null;
+      final send = rig.chat.send('two');
+      await Future<void>.delayed(Duration.zero);
+      rig.backend.last.emit(
+        const StatusEvent(
+          step: 'tool',
+          tool: 'search_library',
+          text: 'Searching your library',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(rig.reply.steps, hasLength(2));
+      rig.chat.cancel();
+      await send;
+      expect(rig.reply.steps, isEmpty);
+      expect(rig.reply.finished, isTrue);
+    });
+  });
+
+  group('choices and missing songs', () {
+    test('a question with its candidates is kept on the reply', () async {
+      rig.backend.script = (_) => _reply(
+        'Which one?',
+        after: [
+          ChoicesEvent(
+            question: 'Which Kun Faya Kun?',
+            items: [
+              _choice(1),
+              _choice(2, reason: 'Most played'),
+            ],
+          ),
+        ],
+      );
+      final result = await rig.chat.send('play kun faya kun');
+      expect(result.end, TurnEnd.done);
+      final choices = rig.reply.choices!;
+      expect(choices.question, 'Which Kun Faya Kun?');
+      expect(choices.items.map((c) => c.card.id), [1, 2]);
+      expect(choices.items.map((c) => c.reason), [
+        'You played it last',
+        'Most played',
+      ]);
+      expect(rig.reply.cards, isEmpty);
+      expect(rig.reply.missing, isNull);
+    });
+
+    test(
+      'a song that is not in the library is kept with the closest',
+      () async {
+        rig.backend.script = (_) => _reply(
+          'I could not find that.',
+          after: [
+            MissingEvent(query: 'Kun Faya Kun', closest: [card(4), card(5)]),
+          ],
+        );
+        await rig.chat.send('play kun faya kun');
+        final missing = rig.reply.missing!;
+        expect(missing.query, 'Kun Faya Kun');
+        expect(missing.closest.map((c) => c.id), [4, 5]);
+        expect(rig.reply.choices, isNull);
+      },
+    );
+
+    test('a missing song may have nothing close to it', () async {
+      rig.backend.script = (_) => _reply(
+        'Not here.',
+        after: const [MissingEvent(query: 'Nothing', closest: [])],
+      );
+      await rig.chat.send('play nothing');
+      expect(rig.reply.missing!.closest, isEmpty);
+    });
+
+    test('they are a place where speech may flush, like cards', () async {
+      var boundaries = 0;
+      rig.backend.script = (_) => [
+        ChoicesEvent(question: '', items: [_choice(1), _choice(2)]),
+        const MissingEvent(query: 'x', closest: []),
+        const DoneEvent(conversationId: 1, turns: 1),
+      ];
+      await rig.chat.send('x', onBoundary: () => boundaries++);
+      expect(boundaries, 3, reason: 'choices, missing and done');
+    });
+
+    for (final (name, event) in <(String, AssistantEvent)>[
+      ('a choice', ChoicesEvent(question: '', items: [_choice(1), _choice(2)])),
+      ('a missing song', const MissingEvent(query: 'x', closest: [])),
+    ]) {
+      test('$name counts as the reply starting', () async {
+        final r = _Rig(
+          timings: const AssistantTimings(
+            command: Duration(milliseconds: 60),
+            firstReply: Duration(milliseconds: 150),
+          ),
+        );
+        addTearDown(r.dispose);
+        final send = r.chat.send('play kun faya kun');
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        r.backend.last.emit(event);
+        // Past the wait for a first reply, which a step alone would not beat.
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        r.backend.last.emit(const DoneEvent(conversationId: 1, turns: 1));
+        await r.backend.last.finish();
+        final result = await send;
+        expect(result.end, TurnEnd.done);
+        expect(r.reply.error, isNull);
+      });
+    }
+
+    test('a step alone does not, and the turn is dropped as slow', () async {
+      final r = _Rig(
+        timings: const AssistantTimings(
+          command: Duration(milliseconds: 60),
+          firstReply: Duration(milliseconds: 100),
+        ),
+      );
+      addTearDown(r.dispose);
+      final send = r.chat.send('play kun faya kun');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      r.backend.last.emit(
+        const StatusEvent(
+          step: 'tool',
+          tool: 'search_library',
+          text: 'Searching your library',
+        ),
+      );
+      final result = await send;
+      expect(result.end, TurnEnd.failed);
+      expect(result.error!.code, 'assistant_slow');
+    });
+  });
+
+  group('a command that starts music', () {
+    test('gives its reply a Now playing card with the song', () async {
+      rig.backend.resolver = (_) => songResolution();
+      final result = await rig.chat.send('play munbe vaa');
+
+      expect(result.end, TurnEnd.command);
+      final block = rig.reply.cards.single;
+      expect(block.kind, CardsKind.played);
+      expect(block.items.map((c) => c.id), [7]);
+      expect(block.items.single.title, 'Munbe Vaa');
+      expect(block.total, 1);
+      expect(rig.reply.text, 'Playing Munbe Vaa by A. R. Rahman.');
+      expect(rig.reply.actions.single.label, 'Playing Munbe Vaa');
+      expect(rig.state.undoableId, 'voice-1');
+      expect(rig.reply.finished, isTrue);
+    });
+
+    test('lists every song it started and how many there are in all', () async {
+      rig.backend.resolver = (_) => _playing([7, 8, 9], total: 12);
+      await rig.chat.send('play rockstar');
+      final block = rig.reply.cards.single;
+      expect(block.kind, CardsKind.played);
+      expect(block.items.map((c) => c.id), [7, 8, 9]);
+      expect(block.total, 12);
+    });
+
+    test('a shuffled start has its card too', () async {
+      rig.backend.resolver = (_) => _playing([7, 8, 9], shuffle: true);
+      await rig.chat.send('shuffle rockstar');
+      expect(rig.reply.cards.single.items, hasLength(3));
+      expect(rig.player.shuffle, isTrue);
+    });
+
+    test('a guess has one as well, and still says it is a guess', () async {
+      rig.backend.resolver = (_) =>
+          songResolution(confident: false, confidence: 70);
+      await rig.chat.send('play moonbay vaa');
+      expect(rig.reply.cards.single.items.single.id, 7);
+      expect(rig.reply.text, startsWith('I think you meant'));
+    });
+
+    test('Undo still works from the card, and the song stays listed', () async {
+      rig.player.startWith([trackModel(1), trackModel(2)]);
+      rig.backend.resolver = (_) => songResolution();
+      await rig.chat.send('play munbe vaa');
+      await rig.chat.undo('voice-1');
+      expect(rig.player.queue.map((t) => t.id), [1, 2]);
+      expect(rig.reply.actions.single.undone, isTrue);
+      expect(rig.reply.cards.single.items.single.id, 7);
+    });
+
+    test('play next with a queue only queues, so there is no card', () async {
+      rig.player.startWith([trackModel(1), trackModel(2)]);
+      rig.backend.resolver = (_) =>
+          _playing([7], action: VoiceAction.playNext, mode: PlayMode.next);
+      await rig.chat.send('play munbe vaa next');
+      expect(rig.player.queue.map((t) => t.id), [1, 7, 2]);
+      expect(rig.reply.cards, isEmpty);
+      expect(rig.reply.actions.single.label, 'Rockstar plays next');
+      expect(rig.state.undoableId, 'voice-1');
+    });
+
+    test('add to the queue with a queue has no card', () async {
+      rig.player.startWith([trackModel(1)]);
+      rig.backend.resolver = (_) => _playing(
+        [8, 9],
+        action: VoiceAction.addToQueue,
+        mode: PlayMode.append,
+      );
+      await rig.chat.send('queue rockstar');
+      expect(rig.reply.cards, isEmpty);
+    });
+
+    test(
+      'play next with nothing queued starts the song, so it has one',
+      () async {
+        rig.backend.resolver = (_) =>
+            _playing([7], action: VoiceAction.playNext, mode: PlayMode.next);
+        await rig.chat.send('play munbe vaa next');
+        expect(rig.player.playing, isTrue);
+        expect(rig.reply.cards.single.items.single.id, 7);
+      },
+    );
+
+    test('a start that failed has no card', () async {
+      rig.backend.resolver = (_) => songResolution();
+      rig.player.failWith = StateError('no audio');
+      final result = await rig.chat.send('play munbe vaa');
+      expect(result.startedPlayback, isFalse);
+      expect(rig.reply.cards, isEmpty);
+      expect(rig.reply.actions.single.ok, isFalse);
+    });
+
+    test('commands that start nothing have no card', () async {
+      rig.player.startWith([trackModel(1), trackModel(2)]);
+      rig.backend.resolver = (_) => const VoiceResolution(
+        action: VoiceAction.whatIsPlaying,
+        confident: true,
+      );
+      await rig.chat.send("what's playing");
+      expect(rig.reply.cards, isEmpty);
+
+      rig.backend.resolver = (_) => const VoiceResolution(
+        action: VoiceAction.clearQueue,
+        confident: true,
+      );
+      await rig.chat.send('clear the queue');
+      expect(rig.reply.cards, isEmpty);
+    });
+
+    test('pause, skip and shuffle on the phone have no card', () async {
+      rig.player.startWith([trackModel(1), trackModel(2), trackModel(3)]);
+      for (final words in ['pause', 'next', 'previous', 'shuffle']) {
+        await rig.chat.send(words);
+        expect(rig.reply.cards, isEmpty, reason: words);
+        expect(rig.reply.actions, hasLength(1), reason: words);
+      }
+    });
+
+    test('a command cut off before it started has no card', () async {
+      rig.backend.resolver = (_) => songResolution();
+      final result = await rig.chat.send(
+        'play munbe vaa',
+        onAnnounce: (_) async {
+          rig.chat.cancel();
+          return false;
+        },
+      );
+      expect(result.end, TurnEnd.canceled);
+      expect(rig.reply.cards, isEmpty);
+      expect(rig.player.queue, isEmpty);
+    });
+  });
+
+  group('the latest Undo', () {
+    Future<void> playSeven() async {
+      rig.backend.script = (_) => _reply(
+        'Done.',
+        before: [
+          _play('a1', [7]),
+        ],
+      );
+      await rig.chat.send('play seven');
+      expect(rig.state.undoableId, 'a1');
+    }
+
+    test('stays through replies that do nothing to the player', () async {
+      await playSeven();
+
+      rig.backend.script = (_) => _reply('Hello.');
+      await rig.chat.send('how are you');
+      expect(rig.state.undoableId, 'a1', reason: 'a plain answer');
+
+      rig.backend.script = (_) => _reply(
+        'Found these.',
+        before: [
+          CardsEvent(kind: CardsKind.results, items: [card(1)], total: 1),
+        ],
+      );
+      await rig.chat.send('find rock');
+      expect(rig.state.undoableId, 'a1', reason: 'a search');
+
+      rig.backend.script = (_) => [
+        const ErrorEvent(code: 'model_error', message: 'Down.'),
+      ];
+      await rig.chat.send('boom');
+      expect(rig.state.undoableId, 'a1', reason: 'a failed turn');
+
+      rig.backend.script = (_) => _reply(
+        'Which?',
+        after: [
+          ChoicesEvent(question: '', items: [_choice(1), _choice(2)]),
+        ],
+      );
+      await rig.chat.send('play kun');
+      expect(rig.state.undoableId, 'a1', reason: 'a question');
+
+      rig.backend.script = null;
+      final send = rig.chat.send('stop me');
+      await Future<void>.delayed(Duration.zero);
+      rig.chat.cancel();
+      await send;
+      expect(rig.state.undoableId, 'a1', reason: 'a stopped turn');
+
+      rig.backend.chatError = NetworkException(Uri.parse('http://x'));
+      await rig.chat.send('offline now');
+      expect(rig.state.undoableId, 'a1', reason: 'an unreachable server');
+
+      await rig.chat.recheck();
+      await rig.chat.listChats();
+      expect(rig.state.undoableId, 'a1', reason: 'asking the server');
+    });
+
+    test('stays through a command that is only a question', () async {
+      await playSeven();
+      rig.backend.resolver = (_) => const VoiceResolution(
+        action: VoiceAction.whatIsPlaying,
+        confident: true,
+      );
+      await rig.chat.send("what's playing");
+      expect(rig.state.undoableId, 'a1');
+      expect(rig.player.queue.map((t) => t.id), [7]);
+
+      await rig.chat.undo('a1');
+      expect(rig.state.undoableId, isNull);
+    });
+
+    test('stays through saving or discarding a draft', () async {
+      final log = <String>[];
+      final r = _Rig(playlists: _playlistApi(log));
+      addTearDown(r.dispose);
+      r.backend.script = (_) => _reply(
+        'Draft.',
+        before: [
+          _play('a1', [7]),
+          ConfirmEvent(draftId: 'd1', name: 'Mix', tracks: [card(1)], count: 1),
+        ],
+      );
+      await r.chat.send('play and draft');
+      await r.chat.saveDraft(r.reply.id, 'd1');
+      r.chat.discardDraft(r.reply.id, 'd1');
+      expect(r.state.undoableId, 'a1');
+    });
+
+    test('goes to a newer action, which becomes the one to undo', () async {
+      await playSeven();
+      await rig.chat.send('pause');
+      expect(rig.state.undoableId, 'local-1');
+
+      rig.backend.script = (_) => _reply(
+        'Playing.',
+        before: [
+          _play('a2', [8]),
+        ],
+      );
+      await rig.chat.send('play eight');
+      expect(rig.state.undoableId, 'a2');
+    });
+
+    test('is gone once it has been used', () async {
+      await playSeven();
+      await rig.chat.undo('a1');
+      expect(rig.state.undoableId, isNull);
+    });
+
+    test("is gone after New chat, in the player's own record too", () async {
+      await playSeven();
+      rig.chat.newChat();
+      expect(rig.state.undoableId, isNull);
+
+      // A command that does nothing to the player used to read the old Undo
+      // back from the executor.
+      rig.backend.resolver = (_) => const VoiceResolution(
+        action: VoiceAction.whatIsPlaying,
+        confident: true,
+      );
+      await rig.chat.send("what's playing");
+      expect(rig.state.undoableId, isNull);
+      expect(rig.container.read(actionExecutorProvider).undoableId, isNull);
+    });
+  });
+
+  group('recheck', () {
+    test(
+      'sets the limit when the day is used up, and clears Offline',
+      () async {
+        final reset = DateTime.utc(2026, 12, 5, 8);
+        rig.backend.chatError = NetworkException(Uri.parse('http://x'));
+        await rig.chat.send('hi');
+        expect(rig.state.offline, isTrue);
+
+        rig.backend.statusResult = onStatus(
+          health: 'quota_exhausted',
+          resetAt: reset,
+          left: 0,
+        );
+        await rig.chat.recheck();
+
+        expect(rig.state.offline, isFalse);
+        expect(rig.state.limit, isNotNull);
+        expect(rig.state.limit!.resetAt, reset);
+        expect(rig.state.freeTextBlocked, isTrue);
+      },
+    );
+
+    test('clears the limit once the server says the day is open', () async {
+      rig.backend.chatError = const HttpStatusException(
+        429,
+        'Used up.',
+        null,
+        'quota_exhausted',
+        Duration(hours: 2),
+      );
+      await rig.chat.send('hi');
+      expect(rig.state.limit, isNotNull);
+
+      rig.backend.statusResult = onStatus();
+      await rig.chat.recheck();
+
+      expect(rig.state.limit, isNull);
+      expect(rig.state.freeTextBlocked, isFalse);
+      expect(rig.backend.statusCalls, 1);
+    });
+
+    test('an unreachable server keeps the limit it knew', () async {
+      rig.backend.chatError = const HttpStatusException(
+        429,
+        'Used up.',
+        null,
+        'quota_exhausted',
+        Duration(hours: 2),
+      );
+      await rig.chat.send('hi');
+      rig.backend.statusResult = NetworkException(Uri.parse('http://x'));
+      await rig.chat.recheck();
+      expect(rig.state.offline, isTrue);
+      expect(rig.state.limit, isNotNull);
+    });
+
+    test('a server that answers with an error is reachable', () async {
+      rig.network.add(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(rig.state.offline, isTrue);
+      rig.backend.statusResult = const HttpStatusException(503);
+      await rig.chat.recheck();
+      expect(rig.state.offline, isFalse);
+    });
+  });
+
+  group('opening an earlier chat', () {
+    test('puts its words in the thread and carries on from it', () async {
+      rig.backend.script = (_) => _reply('One.', conversation: 12);
+      await rig.chat.send('first');
+      rig.backend.storedChats[3] = _gymChat();
+
+      final opened = await rig.chat.openChat(3);
+
+      expect(opened, isTrue);
+      expect(rig.backend.openedChats, [3]);
+      expect(rig.state.messages.map((m) => m.role), [
+        ChatRole.user,
+        ChatRole.assistant,
+        ChatRole.user,
+        ChatRole.assistant,
+      ]);
+      expect(rig.state.messages.map((m) => m.text), [
+        'play gym songs',
+        'Playing your gym playlist.',
+        'louder',
+        'Turned it up.',
+      ]);
+      for (final m in rig.state.messages) {
+        expect(m.finished, isTrue);
+        expect(m.cards, isEmpty);
+        expect(m.actions, isEmpty);
+        expect(m.drafts, isEmpty);
+        expect(m.steps, isEmpty);
+        expect(m.choices, isNull);
+        expect(m.missing, isNull);
+        expect(m.error, isNull);
+      }
+      expect(rig.state.conversationId, 3);
+      expect(rig.state.turns, 2);
+      expect(rig.state.busy, isFalse);
+
+      rig.backend.script = (_) => _reply('Louder.', conversation: 3, turns: 3);
+      await rig.chat.send('and a bit more');
+      expect(rig.backend.requests.last.conversationId, 3);
+      expect(rig.state.turns, 3);
+    });
+
+    test('gives the messages ids of their own, in order', () async {
+      rig.backend.script = (_) => _reply('One.');
+      await rig.chat.send('first');
+      final before = rig.state.messages.map((m) => m.id).toSet();
+      rig.backend.storedChats[3] = _gymChat();
+      await rig.chat.openChat(3);
+      final ids = rig.state.messages.map((m) => m.id).toList();
+      expect(ids.toSet(), hasLength(4));
+      expect(ids.toSet().intersection(before), isEmpty);
+      expect([...ids]..sort(), ids);
+
+      rig.backend.script = (_) => _reply('Two.');
+      await rig.chat.send('more');
+      final all = rig.state.messages.map((m) => m.id).toList();
+      expect(all.toSet(), hasLength(6));
+    });
+
+    test('leaves out a stored message with no words', () async {
+      rig.backend.storedChats[4] = const StoredChat(
+        id: 4,
+        title: 'Music only',
+        turns: 1,
+        messages: [
+          StoredMessage(role: ChatRole.user, text: 'play jazz'),
+          StoredMessage(role: ChatRole.assistant, text: '  '),
+        ],
+      );
+      await rig.chat.openChat(4);
+      expect(rig.state.messages.map((m) => m.text), ['play jazz']);
+    });
+
+    test('a long chat suggests a new one', () async {
+      rig.backend.storedChats[3] = _gymChat(turns: 12);
+      await rig.chat.openChat(3);
+      expect(rig.state.suggestNewChat, isTrue);
+    });
+
+    test('has nothing to undo, from the player or a playlist', () async {
+      final log = <String>[];
+      final r = _Rig(playlists: _playlistApi(log));
+      addTearDown(r.dispose);
+      r.player.startWith([trackModel(1), trackModel(2)]);
+      r.backend.resolver = (_) => const VoiceResolution(
+        action: VoiceAction.addToPlaylist,
+        confident: true,
+        name: 'Gym',
+        playlistId: 4,
+      );
+      await r.chat.send('add this to gym');
+      expect(r.state.undoableId, 'voice-1');
+      r.backend.resolver = null;
+      r.backend.script = (_) => _reply(
+        'Done.',
+        before: [
+          _play('a1', [7]),
+        ],
+      );
+      await r.chat.send('play seven');
+      expect(r.state.undoableId, 'a1');
+
+      r.backend.storedChats[3] = _gymChat();
+      await r.chat.openChat(3);
+
+      expect(r.state.undoableId, isNull);
+      expect(r.container.read(actionExecutorProvider).undoableId, isNull);
+      r.player.calls.clear();
+      await r.chat.undo('a1');
+      await r.chat.undo('voice-1');
+      expect(r.player.calls, isEmpty, reason: 'the player is left alone');
+      expect(
+        log.where((l) => l.startsWith('DELETE')),
+        isEmpty,
+        reason: 'the playlist is left alone',
+      );
+    });
+
+    test('stops a turn that is running', () async {
+      final send = rig.chat.send('tell me a story');
+      await Future<void>.delayed(Duration.zero);
+      await rig.backend.last.say('Once upon a time');
+      rig.backend.storedChats[3] = _gymChat();
+
+      final opened = await rig.chat.openChat(3);
+      final result = await send;
+
+      expect(opened, isTrue);
+      expect(result.end, TurnEnd.canceled);
+      expect(rig.backend.last.canceled, isTrue);
+      expect(rig.state.busy, isFalse);
+      expect(rig.state.messages.map((m) => m.text), [
+        'play gym songs',
+        'Playing your gym playlist.',
+        'louder',
+        'Turned it up.',
+      ]);
+      expect(rig.state.conversationId, 3);
+    });
+
+    test('a turn that ends as the chat opens does not rename it', () async {
+      final send = rig.chat.send('tell me a story');
+      await Future<void>.delayed(Duration.zero);
+      // Its end is already on the way when the other chat is opened.
+      rig.backend.last.emit(const DoneEvent(conversationId: 99, turns: 5));
+      rig.backend.storedChats[3] = _gymChat();
+      await rig.chat.openChat(3);
+      await send;
+      expect(rig.state.conversationId, 3);
+      expect(rig.state.turns, 2);
+    });
+
+    test('nor does one that ends as New chat is tapped', () async {
+      final send = rig.chat.send('tell me a story');
+      await Future<void>.delayed(Duration.zero);
+      rig.backend.last.emit(const DoneEvent(conversationId: 99, turns: 5));
+      rig.chat.newChat();
+      await send;
+      expect(rig.state.conversationId, isNull);
+      expect(rig.state.turns, 0);
+      expect(rig.state.messages, isEmpty);
+    });
+
+    test('keeps Offline and the limit as they were', () async {
+      rig.backend.chatError = const HttpStatusException(
+        429,
+        'Used up.',
+        null,
+        'quota_exhausted',
+        Duration(hours: 2),
+      );
+      await rig.chat.send('hi');
+      rig.network.add(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(rig.state.offline, isTrue);
+      expect(rig.state.limit, isNotNull);
+      rig.backend.storedChats[3] = _gymChat();
+
+      await rig.chat.openChat(3);
+
+      expect(rig.state.offline, isTrue);
+      expect(rig.state.limit, isNotNull);
+    });
+
+    test('Retry does not send what was asked in the chat before', () async {
+      rig.backend.script = (_) => [
+        const ErrorEvent(
+          code: 'model_error',
+          message: 'Down.',
+          retryable: true,
+        ),
+      ];
+      await rig.chat.send('play jazz');
+      rig.backend.storedChats[3] = _gymChat();
+      await rig.chat.openChat(3);
+      expect(await rig.chat.retry(), isNull);
+      expect(rig.backend.requests, hasLength(1));
+    });
+
+    test('one that cannot be read gives false and changes nothing', () async {
+      rig.backend.script = (_) => _reply('One.', conversation: 12);
+      await rig.chat.send('first');
+      final before = rig.state;
+      rig.backend.storedChats[9] = const HttpStatusException(
+        404,
+        'No such chat.',
+        null,
+        'not_found',
+      );
+      rig.backend.storedChats[8] = NetworkException(Uri.parse('http://x'));
+
+      expect(await rig.chat.openChat(9), isFalse, reason: 'not found');
+      expect(await rig.chat.openChat(8), isFalse, reason: 'no network');
+      expect(await rig.chat.openChat(7), isFalse, reason: 'anything else');
+
+      expect(rig.state.messages, same(before.messages));
+      expect(rig.state.conversationId, 12);
+      expect(rig.state.turns, before.turns);
+      expect(rig.state.undoableId, before.undoableId);
+    });
+
+    test('a failed read leaves a running turn running', () async {
+      final send = rig.chat.send('tell me a story');
+      await Future<void>.delayed(Duration.zero);
+      expect(await rig.chat.openChat(9), isFalse);
+      expect(rig.state.busy, isTrue);
+      expect(rig.backend.last.canceled, isFalse);
+      rig.backend.last.emit(const DoneEvent(conversationId: 1, turns: 1));
+      await rig.backend.last.finish();
+      expect((await send).end, TurnEnd.done);
+    });
+
+    test('the list of chats comes from the server as it is', () async {
+      rig.backend.chatList = [
+        ChatSummary(
+          id: 3,
+          title: 'Gym songs',
+          updatedAt: DateTime.utc(2026, 12, 5),
+          turns: 2,
+        ),
+      ];
+      final chats = await rig.chat.listChats();
+      expect(chats.single.id, 3);
+      expect(chats.single.title, 'Gym songs');
+
+      rig.backend.chatList = NetworkException(Uri.parse('http://x'));
+      await expectLater(rig.chat.listChats(), throwsA(isA<NetworkException>()));
     });
   });
 

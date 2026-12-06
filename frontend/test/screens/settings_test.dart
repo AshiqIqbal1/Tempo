@@ -126,7 +126,13 @@ void main() {
   group('Equalizer row', () {
     _test('says Off until it is switched on', (tester) async {
       await _open(tester);
-      expect(find.text('Off'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('settings-row-equalizer')),
+          matching: find.text('Off'),
+        ),
+        findsOneWidget,
+      );
     });
 
     _test('says On and the preset when it is on', (tester) async {

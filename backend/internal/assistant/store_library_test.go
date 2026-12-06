@@ -233,3 +233,41 @@ func TestStoreLibrarySearchIgnoresAccentsAndTypos(t *testing.T) {
 		t.Errorf("Search(nothing) = %+v, %v; want no matches", res, err)
 	}
 }
+
+// When a search finds nothing, the closest tracks are the ones that share a
+// word with it, as tracks of the library with their ids and album ids.
+func TestStoreLibraryClosestFindsTracksThatShareAWord(t *testing.T) {
+	lib, ids := seededStoreLibrary(t)
+	ctx := context.Background()
+
+	res, err := lib.Search(ctx, assistant.SearchParams{Query: "Come Together Kun Faya Kun", Sort: "relevance", Limit: 10})
+	if err != nil || res.Total != 0 {
+		t.Fatalf("the exact search finds %+v, %v: the test needs a query it cannot answer", res, err)
+	}
+	got, err := lib.Closest(ctx, "Come Together Kun Faya Kun", 5)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("Closest = %+v, %v; want the two Come Together tracks", got, err)
+	}
+	for _, tr := range got {
+		if tr.Title != "Come Together" || tr.Artist != "The Beatles" || tr.AlbumID == 0 {
+			t.Errorf("track = %+v, want Come Together with an album id", tr)
+		}
+	}
+	if got[0].ID != ids[0] && got[0].ID != ids[2] {
+		t.Errorf("ids = %d and %d, want the two Come Together ids %d and %d", got[0].ID, got[1].ID, ids[0], ids[2])
+	}
+	if none, err := lib.Closest(ctx, "Kun Faya Kun", 5); err != nil || len(none) != 0 {
+		t.Errorf("Closest(unrelated) = %+v, %v; want none", none, err)
+	}
+}
+
+// Text that cannot be searched has no close matches. It is not an error: the
+// model is told nothing is close.
+func TestStoreLibraryClosestTakesTextItCannotSearchAsNothingClose(t *testing.T) {
+	lib, _ := seededStoreLibrary(t)
+	for _, text := range []string{"come\x00together", "come\xfftogether"} {
+		if got, err := lib.Closest(context.Background(), text, 5); err != nil || len(got) != 0 {
+			t.Errorf("Closest(%q) = %+v, %v; want nothing and no error", text, got, err)
+		}
+	}
+}

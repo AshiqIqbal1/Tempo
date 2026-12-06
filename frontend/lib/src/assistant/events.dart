@@ -54,6 +54,50 @@ class AssistantCard {
       : const [];
 }
 
+/// One thing the assistant asks the person to pick between: a song, or an album
+/// by the first of its songs, and why it might be the one.
+class AssistantChoice {
+  const AssistantChoice({
+    required this.card,
+    required this.reason,
+    this.album = false,
+    this.tracks = const [],
+  });
+
+  /// The song, or for an album its first song, which also gives the cover.
+  final AssistantCard card;
+
+  /// Why this one may be what was meant: "You played it last".
+  final String reason;
+
+  /// The choice is a whole album: its songs are in [tracks].
+  final bool album;
+
+  /// What Play plays for an album. Empty for a song.
+  final List<AssistantCard> tracks;
+
+  /// What Play hands to the player.
+  List<AssistantCard> get playable =>
+      album && tracks.isNotEmpty ? tracks : [card];
+
+  static AssistantChoice? tryParse(Object? json) {
+    if (json is! Map<String, dynamic>) return null;
+    final card = AssistantCard.tryParse(json);
+    if (card == null) return null;
+    final reason = json['reason'];
+    return AssistantChoice(
+      card: card,
+      reason: reason is String ? reason.trim() : '',
+      album: json['kind'] == 'album',
+      tracks: AssistantCard.parseList(json['tracks']),
+    );
+  }
+
+  static List<AssistantChoice> parseList(Object? json) => json is List
+      ? [for (final item in json) ?AssistantChoice.tryParse(item)]
+      : const [];
+}
+
 /// One event of the chat stream.
 sealed class AssistantEvent {
   const AssistantEvent();
@@ -97,6 +141,26 @@ final class CardsEvent extends AssistantEvent {
 
   /// How many the lookup found, which may be more than [items] holds.
   final int total;
+}
+
+/// The assistant is not sure which song or album was meant, and asks the
+/// person to pick one.
+final class ChoicesEvent extends AssistantEvent {
+  const ChoicesEvent({required this.question, required this.items});
+
+  /// The question, in words; empty when the reply already asks it.
+  final String question;
+  final List<AssistantChoice> items;
+}
+
+/// What was asked for is not in the library. [closest] are the nearest
+/// matches the library does have, possibly none.
+final class MissingEvent extends AssistantEvent {
+  const MissingEvent({required this.query, required this.closest});
+
+  /// What was looked for, as the assistant searched it.
+  final String query;
+  final List<AssistantCard> closest;
 }
 
 /// The assistant asks the app to act. The app owns the queue and does each
@@ -249,6 +313,18 @@ AssistantEvent? parseAssistantEvent(SseFrame frame) {
         kind: json['kind'] == 'played' ? CardsKind.played : CardsKind.results,
         items: AssistantCard.parseList(json['items']),
         total: readInt(json, 'total') ?? 0,
+      );
+    case 'choices':
+      final items = AssistantChoice.parseList(json['items']);
+      if (items.isEmpty) return null;
+      return ChoicesEvent(
+        question: readString(json, 'question', ''),
+        items: items,
+      );
+    case 'missing':
+      return MissingEvent(
+        query: readString(json, 'query', ''),
+        closest: AssistantCard.parseList(json['closest']),
       );
     case 'action':
       return _parseAction(json);

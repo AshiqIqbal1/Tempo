@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:tempo/src/api/api_client.dart';
 import 'package:tempo/src/api/api_exception.dart';
 import 'package:tempo/src/assistant/backend.dart';
+import 'package:tempo/src/assistant/chat_state.dart';
 import 'package:tempo/src/assistant/events.dart';
 import 'package:tempo/src/assistant/request.dart';
 
@@ -216,6 +217,192 @@ void main() {
       var dropped = false;
       await aborted!.then((_) => dropped = true);
       expect(dropped, isTrue);
+    });
+  });
+
+  group('earlier chats', () {
+    test('chats reads GET /api/v1/assistant/chats, newest first', () async {
+      final sent = <http.BaseRequest>[];
+      final api = _api(
+        (_, _) async => _json({
+          'items': [
+            {
+              'id': 3,
+              'title': 'Gym songs',
+              'updated_at': '2026-12-05T08:30:00Z',
+              'turns': 4,
+            },
+            {
+              'id': 2,
+              'title': 'Sad songs',
+              'updated_at': '2026-12-04T21:00:00+00:00',
+              'turns': 1,
+            },
+          ],
+        }),
+        sent,
+      );
+      final chats = await api.chats();
+      expect(sent.single.method, 'GET');
+      expect(sent.single.url.path, '/api/v1/assistant/chats');
+      expect(sent.single.headers['Authorization'], 'Bearer tok');
+      expect(chats.map((c) => c.id), [3, 2]);
+      expect(chats.first.title, 'Gym songs');
+      expect(chats.first.turns, 4);
+      expect(chats.first.updatedAt, DateTime.utc(2026, 12, 5, 8, 30));
+      expect(chats.last.updatedAt, DateTime.utc(2026, 12, 4, 21));
+    });
+
+    test('no chats is an empty list', () async {
+      final api = _api((_, _) async => _json({'items': []}), []);
+      expect(await api.chats(), isEmpty);
+    });
+
+    test('a chat that cannot be read is skipped, the rest are kept', () async {
+      final api = _api(
+        (_, _) async => _json({
+          'items': [
+            {'title': 'no id', 'updated_at': '2026-12-05T08:30:00Z'},
+            {'id': 4, 'title': 'No time'},
+            {'id': 5, 'title': 'Bad time', 'updated_at': 'yesterday'},
+            'not a chat',
+            {
+              'id': 6,
+              'title': 'Fine',
+              'updated_at': '2026-12-05T08:30:00Z',
+              'turns': 2,
+            },
+          ],
+        }),
+        [],
+      );
+      expect((await api.chats()).map((c) => c.id), [6]);
+    });
+
+    test('an answer that is not a list of chats is a bad response', () async {
+      await expectLater(
+        _api((_, _) async => _json([1, 2]), []).chats(),
+        throwsA(isA<BadResponseException>()),
+      );
+      await expectLater(
+        _api((_, _) async => _json({'items': 'nope'}), []).chats(),
+        throwsA(isA<BadResponseException>()),
+      );
+      await expectLater(
+        _api((_, _) async => _json({}), []).chats(),
+        throwsA(isA<BadResponseException>()),
+      );
+    });
+
+    test('a refusal on the list is thrown with its status', () async {
+      final api = _api(
+        (_, _) async => _json({
+          'error': {'code': 'assistant_unavailable', 'message': 'Off.'},
+        }, 503),
+        [],
+      );
+      await expectLater(
+        api.chats(),
+        throwsA(
+          isA<HttpStatusException>()
+              .having((e) => e.statusCode, 'status', 503)
+              .having((e) => e.code, 'code', 'assistant_unavailable'),
+        ),
+      );
+    });
+
+    test('storedChat reads GET /api/v1/assistant/chats/{id}', () async {
+      final sent = <http.BaseRequest>[];
+      final api = _api(
+        (_, _) async => _json({
+          'id': 3,
+          'title': 'Gym songs',
+          'turns': 2,
+          'messages': [
+            {'role': 'user', 'text': 'play gym songs'},
+            {'role': 'assistant', 'text': 'Playing your gym playlist.'},
+            {'role': 'user', 'text': 'louder'},
+            {'role': 'assistant', 'text': 'Turned it up.'},
+          ],
+        }),
+        sent,
+      );
+      final chat = await api.storedChat(3);
+      expect(sent.single.method, 'GET');
+      expect(sent.single.url.path, '/api/v1/assistant/chats/3');
+      expect(sent.single.headers['Authorization'], 'Bearer tok');
+      expect(chat.id, 3);
+      expect(chat.title, 'Gym songs');
+      expect(chat.turns, 2);
+      expect(chat.messages.map((m) => m.role), [
+        ChatRole.user,
+        ChatRole.assistant,
+        ChatRole.user,
+        ChatRole.assistant,
+      ]);
+      expect(chat.messages.map((m) => m.text), [
+        'play gym songs',
+        'Playing your gym playlist.',
+        'louder',
+        'Turned it up.',
+      ]);
+    });
+
+    test('a message with an unknown role or no words is skipped', () async {
+      final api = _api(
+        (_, _) async => _json({
+          'id': 3,
+          'title': 'Gym songs',
+          'turns': 1,
+          'messages': [
+            {'role': 'system', 'text': 'be nice'},
+            {'role': 'user'},
+            'nope',
+            {'role': 'user', 'text': 'hi'},
+          ],
+        }),
+        [],
+      );
+      final chat = await api.storedChat(3);
+      expect(chat.messages.map((m) => m.text), ['hi']);
+    });
+
+    test('a chat with no messages key is empty', () async {
+      final api = _api(
+        (_, _) async => _json({'id': 3, 'title': 'Empty', 'turns': 0}),
+        [],
+      );
+      expect((await api.storedChat(3)).messages, isEmpty);
+    });
+
+    test('a chat that is not there is a 404 with its code', () async {
+      final sent = <http.BaseRequest>[];
+      final api = _api(
+        (_, _) async => _json({
+          'error': {'code': 'not_found', 'message': 'No such chat.'},
+        }, 404),
+        sent,
+      );
+      await expectLater(
+        api.storedChat(99),
+        throwsA(
+          isA<HttpStatusException>()
+              .having((e) => e.statusCode, 'status', 404)
+              .having((e) => e.code, 'code', 'not_found'),
+        ),
+      );
+      expect(sent.single.url.path, '/api/v1/assistant/chats/99');
+    });
+
+    test('an answer that is not a chat is a bad response', () async {
+      await expectLater(
+        _api((_, _) async => _json([1]), []).storedChat(3),
+        throwsA(isA<BadResponseException>()),
+      );
+      await expectLater(
+        _api((_, _) async => _json({'title': 'no id'}), []).storedChat(3),
+        throwsA(isA<BadResponseException>()),
+      );
     });
   });
 }

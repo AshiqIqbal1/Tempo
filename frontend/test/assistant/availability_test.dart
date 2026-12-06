@@ -31,7 +31,7 @@ Future<AssistantAvailability> _settled(ProviderContainer c) async {
 }
 
 void main() {
-  test('the tab is hidden until the server says the assistant is on', () async {
+  test('the assistant reads as off until the server says it is on', () async {
     final backend = FakeAssistantBackend()..statusResult = onStatus();
     final c = _container(backend, MemoryAssistantStorage());
     c.listen(assistantAvailabilityProvider, (_, _) {});
@@ -43,17 +43,14 @@ void main() {
     expect(a.status!.isOn, isTrue);
   });
 
-  test(
-    'the tab stays hidden when the assistant is off or not set up',
-    () async {
-      final backend = FakeAssistantBackend()..statusResult = offStatus;
-      final a = await _settled(_container(backend, MemoryAssistantStorage()));
-      expect(a.visible, isFalse);
-      expect(a.loaded, isTrue);
-    },
-  );
+  test('the assistant reads as off when it is off or not set up', () async {
+    final backend = FakeAssistantBackend()..statusResult = offStatus;
+    final a = await _settled(_container(backend, MemoryAssistantStorage()));
+    expect(a.visible, isFalse);
+    expect(a.loaded, isTrue);
+  });
 
-  test('a server without the assistant hides the tab', () async {
+  test('a server without the assistant reads as off', () async {
     final backend = FakeAssistantBackend()
       ..statusResult = const HttpStatusException(404);
     final a = await _settled(_container(backend, MemoryAssistantStorage()));
@@ -61,7 +58,7 @@ void main() {
   });
 
   test(
-    'a used up day keeps the tab, with the status for the reset time',
+    'a used up day still reads as on, with the status for the reset time',
     () async {
       final reset = DateTime.utc(2026, 12, 5, 8);
       final backend = FakeAssistantBackend()
@@ -78,7 +75,7 @@ void main() {
     await _settled(_container(FakeAssistantBackend(), storage));
     expect(storage.readAvailable('srv|ana'), isTrue);
 
-    // Next launch, offline: the tab is there at once and stays.
+    // Next launch, offline: it reads as on at once and stays on.
     final offline = FakeAssistantBackend()
       ..statusResult = NetworkException(Uri.parse('http://x'));
     final c = _container(offline, storage);
@@ -93,14 +90,14 @@ void main() {
     expect(a.loaded, isTrue);
   });
 
-  test('a first launch with no server to reach shows no tab', () async {
+  test('a first launch with no server to reach reads as off', () async {
     final offline = FakeAssistantBackend()
       ..statusResult = NetworkException(Uri.parse('http://x'));
     final a = await _settled(_container(offline, MemoryAssistantStorage()));
     expect(a.visible, isFalse);
   });
 
-  test('an assistant switched off later takes the tab away', () async {
+  test('an assistant switched off later reads as off', () async {
     final storage = MemoryAssistantStorage();
     await _settled(_container(FakeAssistantBackend(), storage));
     final off = FakeAssistantBackend()..statusResult = offStatus;

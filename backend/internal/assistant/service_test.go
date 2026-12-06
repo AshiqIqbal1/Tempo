@@ -322,7 +322,7 @@ func TestToolArgumentsAreValidated(t *testing.T) {
 	}
 }
 
-func TestToolDefinitionsAreTheEightToolsAndNothingDangerous(t *testing.T) {
+func TestToolDefinitionsAreTheNineToolsAndNothingDangerous(t *testing.T) {
 	for _, caps := range []assistant.Capabilities{{}, {Genre: true, History: true}} {
 		defs := assistant.ToolDefs(caps)
 		var names []string
@@ -349,7 +349,7 @@ func TestToolDefinitionsAreTheEightToolsAndNothingDangerous(t *testing.T) {
 			}
 		}
 		slices.Sort(names)
-		want := []string{"control_playback", "get_album", "get_listening_history", "get_now_playing", "list_facets", "play", "propose_playlist", "search_library"}
+		want := []string{"control_playback", "get_album", "get_listening_history", "get_now_playing", "list_facets", "offer_choices", "play", "propose_playlist", "search_library"}
 		if !slices.Equal(names, want) {
 			t.Errorf("tools = %v, want %v", names, want)
 		}
