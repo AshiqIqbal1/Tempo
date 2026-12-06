@@ -9,6 +9,7 @@ import 'package:tempo/src/assistant/dictation.dart';
 import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/assistant/assistant_orb.dart';
+import 'package:tempo/src/views/assistant/chat_call_cards.dart';
 import 'package:tempo/src/views/assistant/chat_composer.dart';
 import 'package:tempo/src/views/assistant/chat_empty.dart';
 import 'package:tempo/src/views/assistant/chat_header.dart';
@@ -33,7 +34,8 @@ class ChatPage extends ConsumerStatefulWidget {
   ConsumerState<ChatPage> createState() => _ChatPageState();
 }
 
-class _ChatPageState extends ConsumerState<ChatPage> {
+class _ChatPageState extends ConsumerState<ChatPage>
+    with WidgetsBindingObserver {
   final _text = TextEditingController();
   final _focus = FocusNode();
   Timer? _limitTimer;
@@ -42,6 +44,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Ask the server how the day stands, so a used up limit shows now and not
     // only after a message has failed.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -84,8 +87,22 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     });
   }
 
+  /// A question about a call does not wait while the phone is locked or
+  /// another app is open: nothing dials on the way back.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.paused &&
+        state != AppLifecycleState.hidden) {
+      return;
+    }
+    if (ref.read(chatControllerProvider).callPrompt != null) {
+      _chat.cancelCall();
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _limitTimer?.cancel();
     _text.dispose();
     _focus.dispose();
@@ -103,6 +120,24 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     _text.clear();
     _dictation.clear();
     await _chat.send(text);
+  }
+
+  late final CallActions _callActions = CallActions(
+    onConfirm: (id) => unawaited(_chat.confirmCall(id)),
+    onContinue: (id) => unawaited(_chat.continueCall(id)),
+    onChoose: (id, index) => unawaited(_chat.chooseCall(id, index)),
+    onCancel: _chat.cancelCall,
+    onOpenSettings: (id) => unawaited(_chat.openCallSettings(id)),
+  );
+
+  /// "Call " in the box, ready for a name. It sends nothing.
+  void _composeCall() {
+    const start = 'Call ';
+    _text.value = const TextEditingValue(
+      text: start,
+      selection: TextSelection.collapsed(offset: start.length),
+    );
+    _focus.requestFocus();
   }
 
   Future<void> _play(List<dynamic> cards, int index) async {
@@ -223,6 +258,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                 ? dictation.text
                                 : null,
                             onAsk: (text) => unawaited(_submit(text)),
+                            onCompose: _composeCall,
                           )
                         : ListView.builder(
                             reverse: true,
@@ -273,6 +309,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                 onUseSearch: widget.onUseSearch,
                                 onCommand: (text) =>
                                     unawaited(_chat.send(text)),
+                                callPrompt:
+                                    chat.callPrompt?.messageId == message.id
+                                    ? chat.callPrompt
+                                    : null,
+                                callActions: _callActions,
                               );
                             },
                           ),
