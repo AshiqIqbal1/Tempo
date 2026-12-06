@@ -373,7 +373,8 @@ func (r *Resolver) fromIndex(ctx context.Context, interps []interp) (*index, err
 	var rows []Row
 	have := map[int64]bool{}
 	for _, in := range interps {
-		words := strings.Join(in.q.words, " ")
+		// The words as written: the index knows "Mr.", not the "mister" it is said as.
+		words := strings.Join(in.q.plain, " ")
 		if words == "" || seen[words] {
 			continue
 		}

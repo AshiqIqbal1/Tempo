@@ -52,6 +52,14 @@ The three numbers are constants at the top of `backend/internal/voice/voice.go`:
 
 The search index (the same trigram index the search uses) finds every track that has the words in it, and those names are scored. If that settles it, that is the answer. Otherwise the server compares every name in the library by spelling (edits, with a short name allowed none) and by sound (a loose phonetic key made for names from Tamil, Hindi or Arabic written in English letters). The names are read once and kept until the library changes, so only the first such lookup after a scan reads them.
 
+Before any comparison, both what was said and the library's name are written the way they are spoken. `Mr.`, `Mrs.`, `Dr.`, `Jr.`, `Sr.` and `vs.` become mister, missus, doctor, junior, senior and versus (whole words only), and `&` becomes and, so the song `Aye Mr. Minor!` is the same name as "aye mister minor" or "aye mr minor". A name that had an abbreviation is also compared as it is written, and the better score counts, so spelling a word out only ever adds a match.
+
+A second phonetic key ignores an h that starts a word before a vowel, so "hey", "ay", "aye" and "eye" have one sound, as do "hai" and "ai". Two names whose second keys are equal score 95, the same as any other same-sound pair. The second key is only compared for being equal: the first key keeps the h and the edits it allows. A recognizer that writes "hey mister minor" for `Aye Mr. Minor!` scores 95, a clear match, where the two spellings were too far apart to score at all before.
+
+The keys are built from spelling rules and have no word list or language model behind them, so an English name and a Tamil name written in English letters are treated the same way. English sound-alike codes such as Soundex and Metaphone were not used: they drop vowels and assume English spelling, and in a transliterated Tamil title the vowels are what tell names apart.
+
+A sentence needs its verb to reach any of this. `hey mister minor` on its own is not a command (see above) and goes to the assistant; `play hey mister minor` is the song.
+
 ## Timing
 
 Matching adds almost no delay: with the index it takes well under a millisecond, and the full comparison took about 30 ms on a library of 20,000 tracks. Every request writes one log line, `voice resolve`, with the stage that decided it (`none`, `index` or `scan`), the intent, the action, the scores, how many names were scored and the milliseconds spent reading the sentence, searching the index, comparing names and fetching tracks. The log holds no word of what was said and no name from the library.

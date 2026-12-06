@@ -2,6 +2,7 @@ package voice
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -26,29 +27,68 @@ import (
 
 // text is a name or a phrase prepared for comparison.
 type text struct {
-	words  []string // the letters and digits of each word, folded
+	plain  []string // the letters and digits of each word, folded, as written
+	words  []string // plain with each abbreviation spelled out (see spokenForms)
 	squash string   // the words joined with nothing between them
 	wkeys  []string // wordKey of each word
 	key    string   // phoneticKey of the words: the wkeys joined
+	soft   string   // the same, with softWordKey of each word
+	// asWritten is the same text with its abbreviations left as they are, or nil
+	// when it has none. A comparison also tries it, so that spelling a word out
+	// can add a match and never take one away ("mrbrightside", or "r brightside"
+	// for "Mr. Brightside", which the spoken form "misterbrightside" is far from).
+	asWritten *text
 }
 
 var articleThe = "the"
 
+// spokenForms are the words a library writes short and a person says in full:
+// the title "Mr. Minor" is said "mister minor", and a recognizer may write either.
+// Both sides of a comparison are read in the spoken form, so that they meet. Only
+// a whole word is changed, and only the abbreviations that are never also an
+// ordinary word.
+var spokenForms = map[string]string{
+	"mr": "mister", "mrs": "missus", "dr": "doctor", "jr": "junior", "sr": "senior", "vs": "versus",
+}
+
 // newText prepares s: it ignores case, accents, apostrophes, punctuation and
-// spacing, reads & as "and", and leaves out a leading "the" ("The Beatles" is
-// "Beatles", and the other way round).
+// spacing, reads & as "and", spells out abbreviations such as "Mr." and "Dr." the
+// way they are said, and leaves out a leading "the" ("The Beatles" is "Beatles",
+// and the other way round).
 func newText(s string) *text {
 	folded := strings.ReplaceAll(db.Fold(s), "&", " and ")
-	t := &text{words: strings.FieldsFunc(folded, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })}
-	if len(t.words) > 1 && t.words[0] == articleThe {
-		t.words = t.words[1:]
+	plain := strings.FieldsFunc(folded, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	if len(plain) > 1 && plain[0] == articleThe {
+		plain = plain[1:]
 	}
-	t.squash = strings.Join(t.words, "")
-	t.wkeys = make([]string, len(t.words))
-	for i, w := range t.words {
+	written := textOf(plain, plain)
+	var spoken []string
+	for i, w := range plain {
+		if full, ok := spokenForms[w]; ok {
+			if spoken == nil {
+				spoken = slices.Clone(plain)
+			}
+			spoken[i] = full
+		}
+	}
+	if spoken == nil {
+		return written
+	}
+	t := textOf(plain, spoken)
+	t.asWritten = written
+	return t
+}
+
+// textOf prepares the words of a text, given as they were written and as they
+// are read.
+func textOf(plain, words []string) *text {
+	t := &text{plain: plain, words: words, squash: strings.Join(words, ""), wkeys: make([]string, len(words))}
+	soft := make([]string, len(words))
+	for i, w := range words {
 		t.wkeys[i] = wordKey(w)
+		soft[i] = softWordKey(w)
 	}
-	t.key = strings.Join(t.wkeys, "")
+	t.key, t.soft = strings.Join(t.wkeys, ""), strings.Join(soft, "")
 	return t
 }
 
@@ -145,8 +185,25 @@ const (
 	scoreSimilarMargin = 70 // a word must be at least this close to count as heard
 )
 
-// score compares two prepared texts.
+// score compares two prepared texts: as they are read, and, when either had an
+// abbreviation spelled out, as they were written. The better of the two counts.
 func score(q, n *text) int {
+	best := readScore(q, n)
+	if q.asWritten != nil || n.asWritten != nil {
+		best = max(best, readScore(orSelf(q.asWritten, q), orSelf(n.asWritten, n)))
+	}
+	return best
+}
+
+func orSelf(a, b *text) *text {
+	if a != nil {
+		return a
+	}
+	return b
+}
+
+// readScore compares two prepared texts, each in the one reading.
+func readScore(q, n *text) int {
 	if q.squash == n.squash {
 		return 100
 	}
@@ -155,6 +212,9 @@ func score(q, n *text) int {
 		best = max(best, scorePhonetic)
 	} else if s := editScore(q.key, n.key); s > 0 {
 		best = max(best, s*scorePhonetic/100)
+	}
+	if q.soft == n.soft && len(q.soft) >= 3 {
+		best = max(best, scorePhonetic) // the same sound but for an h that is not said
 	}
 	best = max(best, wordsScore(q, n))
 	return min(best, 99)
