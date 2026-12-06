@@ -15,6 +15,7 @@ import 'package:tempo/src/views/assistant/assistant_settings.dart';
 import 'package:tempo/src/views/assistant_off_settings_row.dart';
 import 'package:tempo/src/views/connect_server.dart';
 import 'package:tempo/src/views/streaming_quality.dart';
+import 'package:tempo/src/views/two_step.dart';
 import 'package:tempo/src/widgets/equalizer.dart';
 import 'package:tempo/src/widgets/settings_group.dart';
 import 'package:tempo/src/widgets/state_views.dart';
@@ -71,6 +72,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const AssistantSettingsPage()),
     );
+  }
+
+  void _openTwoStep() {
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const TwoStepPage()));
   }
 
   void _openAppearance() {
@@ -404,6 +411,13 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 icon: Icons.person_outline_rounded,
                 title: 'Signed in as ${session.username}',
                 subtitle: session.isAdmin ? 'Administrator' : 'Member',
+              ),
+              SettingsRow(
+                key: const Key('settings-row-two-step'),
+                icon: Icons.verified_user_outlined,
+                title: 'Two-step verification',
+                subtitle: 'A code from an authenticator app at sign-in',
+                onTap: _openTwoStep,
               ),
               SettingsRow(
                 key: const Key('settings-row-sign-out'),

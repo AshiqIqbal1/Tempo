@@ -4,6 +4,7 @@ import 'package:tempo/src/api/media_urls.dart';
 import 'package:tempo/src/api/server_probe.dart';
 import 'package:tempo/src/auth/auth.dart';
 import 'package:tempo/src/auth/auth_repository.dart';
+import 'package:tempo/src/auth/mfa_repository.dart';
 import 'package:tempo/src/data/library_repository.dart';
 import 'package:tempo/src/data/playlist_repository.dart';
 import 'package:tempo/src/models/artist_photos.dart';
@@ -53,6 +54,10 @@ final authRepositoryProvider = Provider<AuthRepository>(
     ref.watch(httpClientProvider),
     ref.watch(currentServerProvider),
   ),
+);
+
+final mfaRepositoryProvider = Provider<MfaRepository>(
+  (ref) => MfaRepository(ref.watch(apiClientProvider)),
 );
 
 final serverProbeProvider = Provider<ServerProbe>(
