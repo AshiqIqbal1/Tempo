@@ -1,9 +1,10 @@
-# Calls: the phrase reader and the contact matcher
+# Calls: the phrase reader, the contact matcher and the call runner
 
-Pure Dart, no Android code, no UI, no state. This is the logic behind "call
-Mum" in the assistant (task S1 of the call plan). Nothing here reads contacts
-from the phone or touches a screen: the caller reads the contacts once per
-command, hands them in, and shows what comes back.
+Pure Dart, no Android code and no UI. This is the logic behind "call Mum" in
+the assistant: the phrase reader and the matcher (task S1 of the call plan)
+and the runner that arranges a call (task S3). The phone is only touched
+through the two ports (`contacts_port.dart`, `dialer_port.dart`); the chat
+controller shows what the runner answers.
 
 Import `calls.dart`.
 
@@ -17,6 +18,10 @@ Import `calls.dart`.
 | `phone_number.dart` | `checkNumber` cleans a number to digits and a leading plus, refuses phone codes, and flags international calls. |
 | `fold.dart`, `sound.dart`, `name_score.dart` | Name folding (case, accents, emoji, hidden marks, full width and mathematical "fancy" letters), sound keys and scoring. The sound-alike idea is the server's song matcher (`backend/internal/voice/phonetic.go` and `match.go`) ported to Dart. The Go code is untouched. |
 | `contact.dart` | `CallContact` and `ContactPhone`: name, nickname, numbers with label and primary flag, and nothing else. |
+| `call_runner.dart` | `CallRunner`: one call from a read sentence to the dialer. Checks the phone can call and the Contacts permission, reads and matches, asks, and hands off. See "The runner". |
+| `call_prompt.dart` | `CallPrompt` (`CallConfirm`, `CallChoose`, `CallExplain`, `CallContactsOff`): the question that waits, with who, which label and which number. `CallOutcome`. Every sentence the app says about a call. |
+| `call_answer.dart` | `readCallAnswer`: a clear yes, a clear no, or anything else. |
+| `region_code.dart` | `callingCodeForRegion`: the phone's home region ("AU") as the calling code the number cleaner wants ("61"). |
 
 ## What the reader understands
 
@@ -123,16 +128,69 @@ code is known.
 or offered. When the only number with the asked label was refused, the answer
 is `NoDialableNumber`, not "no such label".
 
+## The runner
+
+`ChatController.send` reads a sentence with `readCallPhrase` after the on-phone
+commands and before anything goes to the server. A call sentence is handed to
+`CallRunner.start`, and the controller never sends it on, whether or not
+anyone has that name.
+
+1. Digits are refused at once ("I can only call people in your contacts.").
+   "call" with no name asks "Who should I call?" (`CallWho`), and the next thing
+   said is the name, matched on the phone like any other.
+2. The phone must have a phone app ("This phone can't place calls."), checked
+   before Contacts is touched.
+3. The Contacts permission is read on every command, never remembered. Not
+   allowed and never refused: `CallExplain` ("To call someone I need to look in
+   your contacts. They stay on this phone."), and `continueCall` asks Android.
+   Refused, or "don't ask again": `CallContactsOff` with Open settings, and not
+   asked again in the same run of the app. Taken back while the contacts are
+   read: back to this step.
+4. The contacts are read once, with a time limit, and matched in memory. Nobody
+   found: "I couldn't find X in your contacts." One person: `CallConfirm` ("Call
+   Mum, mobile?"; a guess says "I heard ... I think you mean ..."; an international
+   number says so). Several people, or several numbers: `CallChoose`, up to four
+   cards with a masked number. A person with no number that can be dialed is left
+   out, and a phone code is refused.
+5. `confirm` pauses the music if it plays, then opens the dialer with the number.
+   If the dialer will not open the music is started again. Cancel pauses
+   nothing and dials nothing. The question is cleared before anything else happens, so a
+   double tap hands off once, and an old question cannot answer a new one.
+
+A reply to a question that waits is handled on the phone and never sent on,
+because a name in it must not reach the server. A yes is only `yes`, `yeah`,
+`yep`, `yup`, `yes please`, `yeah please`, `go ahead`, `do it` or `call`, on its
+own; "right", "okay", "sure" and "correct" are not a yes. A no is `no`, `nope`,
+`nah`, `cancel`, `never mind`, `no thanks` and the like ("stop" is not one, it
+can be a command for the music). A choice can be said as a place ("the second
+one", "last", "2") or words of the name or label ("baker", "work"), and is
+still asked as "Call ...?". Anything else that is not a clear answer drops the
+question with a plain line ("I didn't catch that, so I've dropped the call.
+Say call and a name to try again.") and its words go nowhere. Only a message
+that is clearly a new request (an on-phone command, another call sentence, or
+one that starts with a request word such as "play", "add" or "what") drops the
+question and goes on its way; `looksLikeNewRequest` lists those words, and a
+request missed there is dropped with the plain line and can be said again.
+
+Not done here (later tasks): the cards and the explanation sheet (S4), voice mode
+and its before-launch hook (S5), Settings and the docs (S6).
+
 ## Privacy
 
-Names and numbers stay in memory and never leave this folder. The folder has no
-logging, no I/O, no storage, no network and no `throw`, and the classes here
-print without a name or a number. `test/hygiene/calls_source_test.dart` fails if
-that changes.
+Names and numbers stay in memory. They go only to the chat controller, which
+shows the question; they are never sent to the server or the assistant, never
+logged and never stored. The folder has no logging, no I/O, no storage, no
+network and no `throw`, an error from a port is dropped rather than passed on,
+and the classes here print without a name or a number.
+`test/hygiene/calls_source_test.dart` fails if that changes, and
+`test/assistant/chat_call_test.dart` checks that the server is asked nothing in
+any call flow.
 
 ## For the Android bridge (S2)
 
 The matcher needs a list of `CallContact(id, displayName, nickname, numbers)`
 with `ContactPhone(number, label, isPrimary)`. Read nothing else from a contact.
 `label` is the label as the contacts app shows it ("Mobile", "Work", a custom
-name). Pass the home country calling code as digits, not the region name.
+name). Pass the home country calling code as digits, not the region name:
+`CallRunner` turns the bridge's two letter home region into one with
+`callingCodeForRegion`.
