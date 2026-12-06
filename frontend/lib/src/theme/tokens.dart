@@ -280,7 +280,10 @@ class TempoSizes {
 
   /// Height of the player and queue sheets as a share of the screen.
   final double playerSheetFraction = 0.95;
-  final double queueSheetFraction = 0.7;
+  final double queueSheetFraction = 0.9;
+
+  /// How far the accent wash reaches down the Queue sheet.
+  final double queueWashHeight = 360;
 
   /// Largest content width the layouts are drawn for. Wider windows centre
   /// the content instead of stretching covers.
@@ -307,6 +310,7 @@ class TempoSizes {
     artistFanSideTopRight,
     artistFanCenterTop,
     washHeight,
+    queueWashHeight,
     albumHeaderHeight,
     stateIconTile,
     buttonHeight,

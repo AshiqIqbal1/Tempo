@@ -4,6 +4,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tempo/src/assistant/ask_request.dart';
 import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/assistant/storage.dart';
 import 'package:tempo/src/audio/handler.dart';
@@ -375,6 +376,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final showAssistant = ref.watch(
       assistantAvailabilityProvider.select((a) => a.visible),
     );
+    // A question from another screen (the Queue sheet) goes to the Ask tab.
+    // It stays in the provider for the chat to take, as the tab is only built
+    // once it is opened.
+    ref.listen<String?>(assistantAskProvider, (_, prompt) {
+      if (prompt != null && showAssistant) {
+        setState(() => _selected = _Tab.assistant);
+      }
+    });
     final tabs = [
       for (final tab in _Tab.values)
         if (tab != _Tab.assistant || showAssistant) tab,
