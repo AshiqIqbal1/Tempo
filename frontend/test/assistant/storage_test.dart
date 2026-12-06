@@ -11,19 +11,22 @@ Future<PrefsAssistantStorage> _storage([
 
 void main() {
   group('AssistantSettings', () {
-    test('close voice mode after music unless told not to', () {
-      expect(const AssistantSettings().closeAfterMusic, isTrue);
+    test('speak and show captions unless told not to', () {
+      const s = AssistantSettings();
+      expect(s.spokenReplies, isTrue);
+      expect(s.captions, isTrue);
+      expect(s.voiceName, isNull);
     });
 
-    test('copy and compare the close-after-music choice', () {
+    test('copy and compare the choices', () {
       const on = AssistantSettings();
-      final off = on.copyWith(closeAfterMusic: false);
-      expect(off.closeAfterMusic, isFalse);
-      expect(off.spokenReplies, on.spokenReplies);
+      final off = on.copyWith(spokenReplies: false);
+      expect(off.spokenReplies, isFalse);
+      expect(off.captions, on.captions);
       expect(off, isNot(on));
       expect(off.hashCode, isNot(on.hashCode));
-      expect(off.copyWith(closeAfterMusic: true), on);
-      expect(on.copyWith(captions: false).closeAfterMusic, isTrue);
+      expect(off.copyWith(spokenReplies: true), on);
+      expect(on.copyWith(captions: false).spokenReplies, isTrue);
     });
   });
 
@@ -32,23 +35,7 @@ void main() {
       final s = (await _storage()).readSettings();
       expect(s.spokenReplies, isTrue);
       expect(s.captions, isTrue);
-      expect(s.closeAfterMusic, isTrue);
       expect(s.voiceName, isNull);
-    });
-
-    test('keeps the close-after-music choice under its own key', () async {
-      expect(AssistantKeys.closeAfterMusic, 'assistant.close_after_music');
-      final prefs = await _storage();
-      await prefs.writeSettings(
-        const AssistantSettings(closeAfterMusic: false),
-      );
-      expect(prefs.readSettings().closeAfterMusic, isFalse);
-      final raw = await SharedPreferences.getInstance();
-      expect(raw.getBool('assistant.close_after_music'), isFalse);
-
-      await prefs.writeSettings(const AssistantSettings());
-      expect(prefs.readSettings().closeAfterMusic, isTrue);
-      expect(raw.getBool('assistant.close_after_music'), isTrue);
     });
 
     test('round trips every choice together', () async {
@@ -56,7 +43,6 @@ void main() {
       const saved = AssistantSettings(
         spokenReplies: false,
         captions: false,
-        closeAfterMusic: false,
         voiceName: 'en-us-x-iom-local',
         voiceLocale: 'en-US',
       );
@@ -65,28 +51,33 @@ void main() {
     });
 
     test('reads a launch from before the choice existed as on', () async {
-      final prefs = await _storage({
-        AssistantKeys.spokenReplies: false,
-        AssistantKeys.captions: false,
-      });
+      final prefs = await _storage({AssistantKeys.spokenReplies: false});
       final s = prefs.readSettings();
       expect(s.spokenReplies, isFalse);
-      expect(s.captions, isFalse);
-      expect(s.closeAfterMusic, isTrue);
+      expect(s.captions, isTrue);
     });
 
     test('reads something that is not a bool as on', () async {
-      final prefs = await _storage({AssistantKeys.closeAfterMusic: 'no'});
-      expect(prefs.readSettings().closeAfterMusic, isTrue);
+      final prefs = await _storage({AssistantKeys.captions: 'no'});
+      expect(prefs.readSettings().captions, isTrue);
     });
+
+    test(
+      'the retired close-after-music key is ignored, and not written',
+      () async {
+        final prefs = await _storage({'assistant.close_after_music': false});
+        expect(prefs.readSettings(), const AssistantSettings());
+        await prefs.writeSettings(const AssistantSettings(captions: false));
+        final raw = await SharedPreferences.getInstance();
+        expect(raw.getBool('assistant.close_after_music'), isFalse);
+      },
+    );
   });
 
   test('MemoryAssistantStorage keeps the choice for the launch', () async {
     final storage = MemoryAssistantStorage();
-    expect(storage.readSettings().closeAfterMusic, isTrue);
-    await storage.writeSettings(
-      const AssistantSettings(closeAfterMusic: false),
-    );
-    expect(storage.readSettings().closeAfterMusic, isFalse);
+    expect(storage.readSettings().spokenReplies, isTrue);
+    await storage.writeSettings(const AssistantSettings(spokenReplies: false));
+    expect(storage.readSettings().spokenReplies, isFalse);
   });
 }

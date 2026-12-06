@@ -13,9 +13,6 @@ enum OrbPhase {
 enum PauseReason {
   none,
 
-  /// Eight seconds of silence.
-  silence,
-
   /// The microphone is not allowed or not there.
   micOff,
 
@@ -41,9 +38,6 @@ enum OrbEvent {
 
   /// A sentence was heard but the recognizer is unsure of it.
   needsConfirm,
-
-  /// Nobody spoke for the silence time.
-  silenceTimeout,
 
   /// The first sentence of the reply began to be spoken.
   speechStarted,
@@ -102,10 +96,6 @@ OrbState reduceOrb(OrbState s, OrbEvent e) {
     case OrbEvent.needsConfirm:
       return s.phase == OrbPhase.listening
           ? const OrbState(OrbPhase.paused, reason: PauseReason.confirm)
-          : s;
-    case OrbEvent.silenceTimeout:
-      return s.phase == OrbPhase.listening
-          ? const OrbState(OrbPhase.paused, reason: PauseReason.silence)
           : s;
     case OrbEvent.speechStarted:
       return s.phase == OrbPhase.thinking

@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tempo/src/assistant/events.dart';
 import 'package:tempo/src/assistant/orb_machine.dart';
 import 'package:tempo/src/assistant/storage.dart';
-import 'package:tempo/src/assistant/voice_controller.dart';
 import 'package:tempo/src/assistant/voice_ports.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/assistant/voice_orb.dart';
@@ -109,13 +108,12 @@ void main() {
       expect(find.textContaining('Try:', findRichText: true), findsOneWidget);
     });
 
-    testWidgets('music that was playing is paused, and the hint says so', (
-      tester,
-    ) async {
+    testWidgets('music that was playing keeps playing', (tester) async {
       ui.player.startWith([card(1).toTrack()]);
       await openVoice(tester);
-      expect(ui.player.playing, isFalse);
-      expect(_hint(tester), 'Music is paused while we talk.');
+      expect(ui.player.playing, isTrue);
+      expect(ui.player.calls, isEmpty);
+      expect(_hint(tester), 'Swipe down to go back to the chat.');
     });
 
     testWidgets('there is a handle at the top and no buttons', (tester) async {
@@ -149,13 +147,26 @@ void main() {
       expect(_hint(tester), isNotEmpty);
     });
 
-    testWidgets('the reply shows as it is said', (tester) async {
+    testWidgets('the assistant reply is shown, and not said', (tester) async {
       ui.backend.script = (_) => _reply('Here you go.');
-      ui.client.autoFinish = false;
       await openVoice(tester);
       ui.input.say('hello there');
       await settleUi(tester);
       expect(_say(tester), 'Here you go.');
+      expect(ui.client.spoken, isEmpty);
+      expect(_orb(tester).phase, OrbPhase.listening);
+    });
+
+    testWidgets('what is said is the word Playing and the title, shown as '
+        'it is said', (tester) async {
+      await tester.runAsync(TestCovers.prepare);
+      ui.client.autoFinish = false;
+      ui.backend.resolver = (_) => songResolution();
+      await openVoice(tester);
+      ui.input.say('play munbe vaa');
+      await settleUi(tester);
+      expect(_say(tester), 'Playing Munbe Vaa');
+      expect(ui.client.spoken, ['Playing Munbe Vaa']);
       expect(_orb(tester).phase, OrbPhase.speaking);
       expect(_hint(tester), 'Tap the orb to talk over me.');
     });
@@ -164,7 +175,6 @@ void main() {
       tester,
     ) async {
       ui.backend.script = (_) => _reply('Here you go.');
-      ui.client.autoFinish = false;
       await openVoice(tester);
       ui.input.say('hello there');
       await settleUi(tester);
@@ -325,19 +335,43 @@ void main() {
       await expectLeft(tester);
     });
 
-    testWidgets('the music comes back when nothing new was started', (
+    testWidgets('locking the phone leaves, and the microphone is shut', (
       tester,
     ) async {
+      await openVoice(tester);
+      expect(ui.input.listening, isTrue);
+      // What Android reports when the screen locks, in this order.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await expectLeft(tester);
+      expect(ui.input.listening, isFalse);
+    });
+
+    testWidgets('the microphone is shut when the page is left', (tester) async {
+      await openVoice(tester);
+      expect(ui.input.listening, isTrue);
+      await tester.binding.handlePopRoute();
+      await expectLeft(tester);
+      expect(ui.input.listening, isFalse);
+      final listens = ui.input.listens;
+      ui.input.heardNothing();
+      await settleUi(tester);
+      expect(ui.input.listens, listens, reason: 'it does not start again');
+    });
+
+    testWidgets('the music keeps playing when it is left', (tester) async {
       ui.player.startWith([card(1).toTrack()]);
       await openVoice(tester);
-      expect(ui.player.playing, isFalse);
       await tester.binding.handlePopRoute();
       await settleUi(tester, rounds: 12);
       expect(ui.player.playing, isTrue);
+      expect(ui.player.calls, isEmpty);
     });
 
-    testWidgets('a page that closes itself after starting music does not '
-        'restore the old one', (tester) async {
+    testWidgets('a song started by voice keeps the page open', (tester) async {
+      await tester.runAsync(TestCovers.prepare);
       ui.player.startWith([card(50).toTrack()]);
       ui.backend.script = (_) => [
         PlayAction('a1', tracks: [card(1)]),
@@ -347,59 +381,50 @@ void main() {
       await openVoice(tester);
       ui.input.say('play something');
       await settleUi(tester, rounds: 30);
-      expect(find.byType(VoicePage), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.byType(VoicePage), findsOneWidget);
       expect(ui.player.queue.map((t) => t.id), [1]);
       expect(ui.player.playing, isTrue);
     });
   });
 
   group('a command the server reads', () {
-    const timings = VoiceTimings(
-      silence: Duration(seconds: 30),
-      afterMusic: Duration(milliseconds: 600),
-    );
-
-    testWidgets('says what it picked, and that Undo is in the chat', (
+    testWidgets('plays at once, and says only Playing and the title', (
       tester,
     ) async {
-      ui.timings = timings;
+      await tester.runAsync(TestCovers.prepare);
+      ui.client.autoFinish = false;
       ui.player.startWith([card(50).toTrack()]);
       ui.backend.resolver = (_) => songResolution();
       await openVoice(tester);
       ui.input.say('play munbe vaa');
       await settleUi(tester);
 
-      expect(
-        find.byType(VoicePage),
-        findsOneWidget,
-        reason: 'it says so first',
-      );
-      expect(_say(tester), 'Playing Munbe Vaa by A. R. Rahman.');
-      expect(
-        find.textContaining('Undo is in the chat', findRichText: true),
-        findsOneWidget,
-      );
-      expect(find.byKey(const Key('voice-undo')), findsNothing);
-      expect(ui.client.spoken, ['Playing Munbe Vaa by A. R. Rahman.']);
+      expect(find.byType(VoicePage), findsOneWidget);
+      expect(_say(tester), 'Playing Munbe Vaa');
+      expect(ui.client.spoken, ['Playing Munbe Vaa']);
       expect(ui.player.queue.map((t) => t.id), [7]);
+      expect(ui.player.playing, isTrue);
       expect(_orb(tester).phase, OrbPhase.speaking);
     });
 
-    testWidgets('left alone, the page closes by itself', (tester) async {
-      ui.timings = timings;
+    testWidgets('left alone, the page stays open and listens', (tester) async {
+      await tester.runAsync(TestCovers.prepare);
       ui.backend.resolver = (_) => songResolution();
       await openVoice(tester);
       ui.input.say('play munbe vaa');
       await settleUi(tester);
-      expect(find.byType(VoicePage), findsOneWidget);
 
-      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 30));
       await settleUi(tester, rounds: 12);
-      expect(find.byType(VoicePage), findsNothing);
+      expect(find.byType(VoicePage), findsOneWidget);
+      expect(_orb(tester).phase, OrbPhase.listening);
+      expect(ui.input.listening, isTrue);
       expect(ui.player.queue.map((t) => t.id), [7]);
+      expect(_say(tester), 'Playing Munbe Vaa', reason: 'what was started');
     });
 
-    testWidgets('a slow assistant is said, and shown as a failure', (
+    testWidgets('a slow assistant is shown as a failure, not said', (
       tester,
     ) async {
       await openVoice(tester);
@@ -409,7 +434,8 @@ void main() {
 
       const message =
           'The assistant is taking too long. Try again, or ask for a song by name.';
-      expect(ui.client.spoken, [message]);
+      expect(ui.client.spoken, isEmpty);
+      expect(message, isNotEmpty);
       expect(_say(tester), "Couldn't reach the model");
       expect(
         find.textContaining('Your music is fine', findRichText: true),
@@ -442,7 +468,7 @@ void main() {
   group('the orb', () {
     testWidgets('a tap while it speaks stops the voice', (tester) async {
       ui.client.autoFinish = false;
-      ui.backend.script = (_) => _reply('One. Two. Three.');
+      ui.backend.resolver = (_) => songResolution();
       await openVoice(tester);
       ui.input.say('talk');
       await settleUi(tester);
@@ -461,7 +487,7 @@ void main() {
       addTearDown(
         tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
       );
-      ui.backend.script = (_) => _reply('Ok.');
+      ui.backend.resolver = (_) => songResolution();
       ui.client.autoFinish = false;
       await openVoice(tester);
       expect(_orb(tester).phase, OrbPhase.listening);
@@ -473,26 +499,19 @@ void main() {
       expect(tester.hasRunningAnimations, isFalse);
     });
 
-    testWidgets('eight seconds of silence pauses it, and says how to wake it', (
+    testWidgets('silence does not pause it: it goes on listening', (
       tester,
     ) async {
-      ui.timings = const VoiceTimings(
-        silence: Duration(milliseconds: 300),
-        afterMusic: Duration(milliseconds: 100),
-      );
       await openVoice(tester);
-      await tester.pump(const Duration(milliseconds: 400));
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(seconds: 10));
+        if (i.isEven) ui.input.heardNothing();
+      }
       await settleUi(tester);
-      expect(_orb(tester).phase, OrbPhase.paused);
+      expect(_orb(tester).phase, OrbPhase.listening);
       expect(_orb(tester).micOff, isFalse);
-      expect(_say(tester), 'Paused');
-      expect(
-        find.textContaining(
-          'Tap the orb when you want to talk',
-          findRichText: true,
-        ),
-        findsOneWidget,
-      );
+      expect(_say(tester), "Go ahead, I'm listening");
+      expect(ui.input.listening, isTrue);
     });
   });
 

@@ -13,8 +13,8 @@ const _speaking = OrbState(OrbPhase.speaking);
 OrbState _paused(PauseReason reason) =>
     OrbState(OrbPhase.paused, reason: reason);
 
-VoiceWords _words(VoiceState v, {bool captions = true, bool speak = true}) =>
-    voiceWords(v, captions: captions, speak: speak);
+VoiceWords _words(VoiceState v, {bool captions = true}) =>
+    voiceWords(v, captions: captions);
 
 String _text(List<VoiceSpan> spans) => spans.map((s) => s.text).join();
 
@@ -36,14 +36,7 @@ void main() {
       expect(w.headline, "Go ahead, I'm listening");
     });
 
-    test('with the music paused the hint says so', () {
-      final w = _words(
-        const VoiceState(orb: _listening, opening: false, musicPaused: true),
-      );
-      expect(w.hint, 'Music is paused while we talk.');
-    });
-
-    test('with nothing playing the hint says how to leave', () {
+    test('the hint says how to leave', () {
       final w = _words(const VoiceState(orb: _listening, opening: false));
       expect(w.hint, 'Swipe down to go back to the chat.');
     });
@@ -87,21 +80,34 @@ void main() {
       expect(w.headline, "Go ahead, I'm listening");
     });
 
-    test(
-      'with replies not spoken the answer stays until the person speaks',
-      () {
-        const done = VoiceState(
-          orb: _listening,
-          opening: false,
-          reply: 'Here are four songs.',
-        );
-        expect(
-          _text(_words(done, speak: false).reply!),
-          'Here are four songs.',
-        );
-        expect(_words(done).reply, isNull, reason: 'it was said, not shown');
-      },
-    );
+    test('the answer stays until the person speaks', () {
+      const done = VoiceState(
+        orb: _listening,
+        opening: false,
+        reply: 'Here are four songs.',
+      );
+      expect(_text(_words(done).reply!), 'Here are four songs.');
+    });
+
+    test('with captions off the answer stays out too', () {
+      const done = VoiceState(
+        orb: _listening,
+        opening: false,
+        reply: 'Here are four songs.',
+      );
+      expect(_words(done, captions: false).reply, isNull);
+    });
+
+    test('a short answer such as Playing and a title stays under the orb', () {
+      const done = VoiceState(
+        orb: _listening,
+        opening: false,
+        reply: 'Playing Munbe Vaa',
+        heard: '',
+      );
+      expect(_text(_words(done).reply!), 'Playing Munbe Vaa');
+      expect(_words(done).headline, isNull);
+    });
   });
 
   group('thinking', () {
@@ -138,10 +144,9 @@ void main() {
       expect(thinkingHeadline('something new'), 'Thinking');
     });
 
-    test('with replies not spoken the reply shows as it is written', () {
+    test('the reply shows as it is written', () {
       final w = _words(
         const VoiceState(orb: _thinking, opening: false, reply: 'Here are'),
-        speak: false,
       );
       expect(_text(w.reply!), 'Here are');
       expect(w.headline, isNull);
@@ -215,9 +220,9 @@ void main() {
   });
 
   group('paused', () {
-    test('after silence it says it is paused and how to wake it', () {
+    test('with no reason it says it is paused and how to wake it', () {
       final w = _words(
-        VoiceState(orb: _paused(PauseReason.silence), opening: false),
+        VoiceState(orb: _paused(PauseReason.none), opening: false),
       );
       expect(w.phase, OrbPhase.paused);
       expect(w.dim, isFalse);
@@ -246,27 +251,6 @@ void main() {
       expect(w.phase, OrbPhase.paused);
       expect(w.headline, 'play moon gil tottam');
       expect(w.sub, contains('Say yes'));
-      expect(w.hint, 'Swipe down to go back to the chat.');
-    });
-
-    test('waiting to close after music is drawn as speaking, with the line '
-        'that says Undo is in the chat', () {
-      final w = _words(
-        VoiceState(
-          orb: _paused(PauseReason.silence),
-          opening: false,
-          willClose: true,
-          reply: 'Playing Munbe Vaa.',
-          upFirst: trackModel(7, title: 'Munbe Vaa'),
-        ),
-      );
-      expect(w.phase, OrbPhase.speaking);
-      expect(w.reply, [
-        const VoiceSpan('Playing '),
-        const VoiceSpan('Munbe Vaa', bold: true),
-        const VoiceSpan('.'),
-      ]);
-      expect(w.sub, contains('Undo is in the chat'));
       expect(w.hint, 'Swipe down to go back to the chat.');
     });
   });
