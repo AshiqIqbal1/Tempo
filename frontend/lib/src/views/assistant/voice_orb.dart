@@ -1,27 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:tempo/src/assistant/orb_machine.dart';
 import 'package:tempo/src/theme/theme.dart';
-
-/// The colour of the orb in [phase], from the cover [accent]. Each state has
-/// its own, so the state reads without any movement (Remove animations).
-Color orbColor(OrbPhase phase, Color accent) {
-  final hsl = HSLColor.fromColor(accent);
-  switch (phase) {
-    case OrbPhase.listening:
-      return accent;
-    case OrbPhase.paused:
-      return Color.lerp(accent, const Color(0xFF3A3A44), 0.75)!;
-    case OrbPhase.thinking:
-      return hsl
-          .withHue((hsl.hue + 40) % 360)
-          .withLightness((hsl.lightness - 0.08).clamp(0.0, 1.0))
-          .toColor();
-    case OrbPhase.speaking:
-      return hsl
-          .withLightness((hsl.lightness + 0.16).clamp(0.0, 1.0))
-          .toColor();
-  }
-}
+import 'package:tempo/src/views/assistant/voice_orb_painter.dart';
 
 String orbLabel(OrbPhase phase) => switch (phase) {
   OrbPhase.paused => 'Paused',
@@ -30,29 +11,64 @@ String orbLabel(OrbPhase phase) => switch (phase) {
   OrbPhase.speaking => 'Speaking',
 };
 
-/// The voice mode orb: a gradient ball tinted from the cover accent.
+/// The look of the orb for what the voice controller is doing.
+OrbLook orbLookOf(
+  OrbPhase phase, {
+  bool hearing = false,
+  bool micOff = false,
+}) => switch (phase) {
+  OrbPhase.paused => micOff ? OrbLook.dim : OrbLook.pause,
+  OrbPhase.listening => hearing ? OrbLook.hear : OrbLook.listen,
+  OrbPhase.thinking => OrbLook.think,
+  OrbPhase.speaking => OrbLook.speak,
+};
+
+/// The voice mode orb, as drawn on the original design board: a ball of soft
+/// moving colour with a bright gloss at the top left, a halo, and a thin
+/// wavy ring floating clear of it, all in the cover [accent].
 ///
-/// With motion it breathes (faster while thinking) and swells with the voice
-/// while listening. With Remove animations on, or Motion off in Appearance,
-/// it is a still ball whose colour changes with the state.
+/// One ticker drives everything and the painters repaint on it, so the widget
+/// tree does not rebuild per frame. With Remove animations on, or Motion off
+/// in Appearance, it is a still orb: the ring is drawn once, k is .8 (.62
+/// paused), the level .3, and the paused and mic-off filters still tell the
+/// state.
+///
+/// The orb paints outside its box (the halo and the ring reach 75% of [size]
+/// from the centre, the glow further), so do not clip it.
 class VoiceOrb extends StatefulWidget {
   const VoiceOrb({
     super.key,
     required this.phase,
     required this.accent,
     this.level = 0,
+    this.hearing = false,
+    this.micOff = false,
+    this.size = 250,
+    this.small = false,
     this.onTap,
   });
 
   final OrbPhase phase;
+
+  /// The cover colour, as it is (the design's --o1). It glides to a new one
+  /// over 1.1 s.
   final Color accent;
 
-  /// How loud the person is, 0 to 1. Only used while listening.
+  /// How loud the person is, 0 to 1. Only used while listening and [hearing].
   final double level;
-  final VoidCallback? onTap;
 
-  static const double baseSize = 168;
-  static const double boxSize = 280;
+  /// Listening, and words are coming in: the board's "Hearing you" look.
+  final bool hearing;
+
+  /// With [phase] paused: the board's grey "idle dim" look.
+  final bool micOff;
+
+  /// The orb box, the design's --sz. The core is [size] x k wide.
+  final double size;
+
+  /// Chat sizes: a stronger ring, so it shows at a few dozen dp.
+  final bool small;
+  final VoidCallback? onTap;
 
   @override
   State<VoiceOrb> createState() => _VoiceOrbState();
@@ -60,59 +76,77 @@ class VoiceOrb extends StatefulWidget {
 
 class _VoiceOrbState extends State<VoiceOrb>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _breath = AnimationController(vsync: this);
+  late final OrbSim _sim = OrbSim(widget.accent);
+  late final Ticker _ticker = createTicker(_tick);
+  Duration _last = Duration.zero;
+  bool _motion = true;
 
-  Duration get _period => switch (widget.phase) {
-    OrbPhase.thinking => const Duration(milliseconds: 900),
-    OrbPhase.speaking => const Duration(milliseconds: 1400),
-    OrbPhase.listening => const Duration(milliseconds: 2600),
-    OrbPhase.paused => const Duration(milliseconds: 4000),
-  };
+  OrbLook get _look =>
+      orbLookOf(widget.phase, hearing: widget.hearing, micOff: widget.micOff);
 
-  void _sync(bool motion) {
-    if (!motion || widget.phase == OrbPhase.paused) {
-      _breath.stop();
-      return;
+  void _tick(Duration elapsed) {
+    final dt = (elapsed - _last).inMicroseconds / 1000;
+    _last = elapsed;
+    _sim.advance(dt < 0 ? 0 : dt);
+  }
+
+  void _sync() {
+    _sim
+      ..look = _look
+      ..small = widget.small
+      ..level = widget.level;
+    _sim.setAccent(widget.accent, glide: _motion);
+    if (_motion) {
+      if (!_ticker.isActive) {
+        _last = Duration.zero;
+        _ticker.start();
+      }
+      _sim.repaint();
+    } else {
+      if (_ticker.isActive) _ticker.stop();
+      _sim.settle();
     }
-    _breath.duration = _period;
-    if (!_breath.isAnimating) _breath.repeat(reverse: true);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // The first frame already has its numbers, so nothing pops in.
+    _sim
+      ..look = _look
+      ..small = widget.small
+      ..level = widget.level
+      ..advance(0);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _sync(context.motionEnabled);
+    _motion = context.motionEnabled;
+    _sync();
   }
 
   @override
   void didUpdateWidget(VoiceOrb old) {
     super.didUpdateWidget(old);
-    if (old.phase != widget.phase) {
-      _breath.stop();
-      _sync(context.motionEnabled);
-    }
+    _sync();
   }
 
   @override
   void dispose() {
-    _breath.dispose();
+    _ticker.dispose();
+    _sim.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final motion = context.motionEnabled;
-    final color = orbColor(widget.phase, widget.accent);
-    final level = widget.phase == OrbPhase.listening
-        ? widget.level.clamp(0.0, 1.0)
-        : 0.0;
-    final size = VoiceOrb.baseSize * (motion ? 1 + 0.22 * level : 1);
-    final glide = context.motion(const Duration(milliseconds: 220));
     final hint = switch (widget.phase) {
       OrbPhase.paused => 'Tap to talk',
       OrbPhase.listening => '',
       OrbPhase.thinking || OrbPhase.speaking => 'Tap to interrupt',
     };
+    final box = Size.square(widget.size);
 
     return Semantics(
       button: widget.onTap != null,
@@ -124,67 +158,33 @@ class _VoiceOrbState extends State<VoiceOrb>
         key: const Key('voice-orb'),
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
-        child: SizedBox.square(
-          dimension: VoiceOrb.boxSize,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              // The glow around the ball. It is the only part that breathes,
-              // so the ball itself stays the size of the voice.
-              AnimatedBuilder(
-                animation: _breath,
-                builder: (context, _) {
-                  final t = motion
-                      ? Curves.easeInOut.transform(_breath.value)
-                      : 0.0;
-                  return Transform.scale(
-                    scale: 1 + 0.10 * t,
-                    child: AnimatedContainer(
-                      key: const Key('voice-orb-halo'),
-                      duration: glide,
-                      width: VoiceOrb.boxSize * 0.92,
-                      height: VoiceOrb.boxSize * 0.92,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: RadialGradient(
-                          colors: [
-                            color.withValues(alpha: 0.30),
-                            color.withValues(alpha: 0.0),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-              AnimatedContainer(
-                key: const Key('voice-orb-core'),
-                duration: glide,
-                curve: Curves.easeOut,
-                width: size,
-                height: size,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: RadialGradient(
-                      center: const Alignment(-0.3, -0.4),
-                      radius: 0.95,
-                      colors: [
-                        color,
-                        Color.lerp(color, const Color(0xFF000000), 0.5)!,
-                      ],
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: color.withValues(alpha: 0.35),
-                        blurRadius: 40,
-                        spreadRadius: 2,
-                      ),
-                    ],
-                  ),
+        child: SizedBox.fromSize(
+          size: box,
+          child: RepaintBoundary(
+            child: Stack(
+              clipBehavior: Clip.none,
+              fit: StackFit.expand,
+              children: [
+                CustomPaint(
+                  key: const Key('voice-orb-halo'),
+                  size: box,
+                  willChange: true,
+                  painter: VoiceOrbPainter(sim: _sim, layer: OrbLayer.halo),
                 ),
-              ),
-            ],
+                CustomPaint(
+                  key: const Key('voice-orb-ring'),
+                  size: box,
+                  willChange: true,
+                  painter: VoiceOrbPainter(sim: _sim, layer: OrbLayer.ring),
+                ),
+                CustomPaint(
+                  key: const Key('voice-orb-core'),
+                  size: box,
+                  willChange: true,
+                  painter: VoiceOrbPainter(sim: _sim, layer: OrbLayer.core),
+                ),
+              ],
+            ),
           ),
         ),
       ),
