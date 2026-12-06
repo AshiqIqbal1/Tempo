@@ -65,7 +65,7 @@ void main() {
     expect(requests.where((u) => u.path == '/artists/tracks'), isEmpty);
   }, handler: server);
 
-  clientTestWidgets('Play All on an album queues its tracks in order', (
+  clientTestWidgets('Play on an album queues its tracks in order', (
     tester,
   ) async {
     final handler = FakeHandler();
@@ -73,7 +73,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Homogénic'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(PlayFab));
+    await tester.tap(find.widgetWithText(PillButton, 'Play'));
     await tester.pumpAndSettle();
     expect(handler.loaded.single.map((t) => t.id), [10, 11]);
   }, handler: server);

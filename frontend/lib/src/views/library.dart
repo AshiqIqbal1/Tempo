@@ -851,7 +851,11 @@ class _AlbumCard extends StatelessWidget {
           borderRadius: TempoTokens.radius.cardAll,
           onTap: () => _open(
             context,
-            AlbumDetailView(album: album.title, artist: album.artist),
+            AlbumDetailView(
+              album: album.title,
+              artist: album.artist,
+              year: album.year,
+            ),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1350,7 +1354,8 @@ class _AlbumTile extends StatelessWidget {
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => AlbumDetailView(album: name, artist: artist),
+            builder: (_) =>
+                AlbumDetailView(album: name, artist: artist, year: album.year),
           ),
         ),
         child: Column(

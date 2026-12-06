@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:tempo/src/api/media_urls.dart';
@@ -304,6 +305,14 @@ class TempoAudioHandler extends BaseAudioHandler
     }
     unawaited(_player.play());
     unawaited(_restoreEqualizer());
+  }
+
+  /// Plays [tracks] mixed up: it starts on a random one and turns shuffle on,
+  /// so the rest follow in a shuffled order. [random] is for tests.
+  Future<void> loadShuffled(List<TrackModel> tracks, [Random? random]) async {
+    if (tracks.isEmpty) return;
+    await loadQueue(tracks, (random ?? Random()).nextInt(tracks.length));
+    await setShuffleEnabled(true);
   }
 
   /// Ids of tracks that came back from the last launch and have not played

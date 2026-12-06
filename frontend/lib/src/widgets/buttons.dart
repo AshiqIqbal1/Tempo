@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:tempo/src/theme/theme.dart';
 
-/// A pill button: accent-filled when [primary], outlined otherwise.
+/// A pill button: accent-filled when [primary], outlined otherwise, or
+/// filled with the panel colour when [tonal].
 class PillButton extends StatelessWidget {
   const PillButton({
     super.key,
@@ -10,6 +11,8 @@ class PillButton extends StatelessWidget {
     this.icon,
     this.primary = true,
     this.wide = false,
+    this.tonal = false,
+    this.height,
   });
 
   final String label;
@@ -17,6 +20,13 @@ class PillButton extends StatelessWidget {
   final IconData? icon;
   final bool primary;
   final bool wide;
+
+  /// A quiet pill: the panel colour with the page's text on it. It beats
+  /// [primary], so the pair "Play" and "Shuffle" is one accent and one tonal.
+  final bool tonal;
+
+  /// A minimum height other than the standard button's.
+  final double? height;
 
   @override
   Widget build(BuildContext context) {
@@ -32,9 +42,34 @@ class PillButton extends StatelessWidget {
         ),
       ],
     );
-    final button = primary
-        ? FilledButton(onPressed: onPressed, child: content)
-        : OutlinedButton(onPressed: onPressed, child: content);
+    final size = height == null ? null : Size(0, height!);
+    final Widget button;
+    if (tonal) {
+      final c = context.colors;
+      button = FilledButton(
+        onPressed: onPressed,
+        style: FilledButton.styleFrom(
+          backgroundColor: c.surface2,
+          foregroundColor: c.text,
+          minimumSize: size,
+        ),
+        child: content,
+      );
+    } else if (primary) {
+      button = FilledButton(
+        onPressed: onPressed,
+        style: size == null ? null : FilledButton.styleFrom(minimumSize: size),
+        child: content,
+      );
+    } else {
+      button = OutlinedButton(
+        onPressed: onPressed,
+        style: size == null
+            ? null
+            : OutlinedButton.styleFrom(minimumSize: size),
+        child: content,
+      );
+    }
     return wide ? SizedBox(width: double.infinity, child: button) : button;
   }
 }
