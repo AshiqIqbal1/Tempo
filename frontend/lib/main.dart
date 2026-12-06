@@ -431,7 +431,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            MiniPlayer(onAsk: _openAssistant),
+            // The Ask page has its own Now playing card, and the chat box
+            // gets the whole bottom. Playback goes on while this is hidden.
+            if (_selected != _Tab.assistant) MiniPlayer(onAsk: _openAssistant),
             TempoNavBar(
               selectedIndex: _selected.index,
               onSelected: (i) => _open(tabs[i]),

@@ -212,4 +212,76 @@ void main() {
       }
     });
   });
+
+  group('the Ask page has the bottom to itself', () {
+    final mini = find.byKey(const Key('mini-card'));
+    final input = find.byKey(const Key('assistant-input'));
+
+    Future<void> openTab(WidgetTester tester, IconData icon) async {
+      await tester.tap(
+        find.descendant(of: navBar, matching: find.byIcon(icon)),
+      );
+      await settleScreen(tester);
+    }
+
+    shellTest('no mini player on Ask while a song plays, back on the rest', (
+      tester,
+      ui,
+    ) async {
+      final handler = FakeHandler()..nowPlaying(track(7, title: 'Nenjukkule'));
+      await openShell(tester, ui, handler: handler);
+      handler.markPlaying(true);
+      await tester.pump();
+      expect(mini, findsOneWidget);
+
+      await openTab(tester, Icons.auto_awesome_outlined);
+      expect(mini, findsNothing);
+      expect(find.byType(MiniPlayer), findsNothing);
+
+      for (final icon in [
+        Icons.search_rounded,
+        Icons.queue_music_outlined,
+        Icons.settings_outlined,
+        Icons.library_music_outlined,
+      ]) {
+        await openTab(tester, icon);
+        expect(mini, findsOneWidget, reason: '$icon');
+      }
+    });
+
+    shellTest('playback keeps going and the mini player returns as it was', (
+      tester,
+      ui,
+    ) async {
+      final handler = FakeHandler()..nowPlaying(track(7, title: 'Nenjukkule'));
+      await openShell(tester, ui, handler: handler);
+      handler.markPlaying(true);
+      await tester.pump();
+
+      await openTab(tester, Icons.auto_awesome_outlined);
+      await openTab(tester, Icons.search_rounded);
+      expect(mini, findsOneWidget);
+      expect(
+        find.descendant(of: mini, matching: find.text('Nenjukkule')),
+        findsOneWidget,
+      );
+      expect(handler.playbackState.value.playing, isTrue);
+    });
+
+    shellTest('the chat box sits right above the bar, with no gap', (
+      tester,
+      ui,
+    ) async {
+      final handler = FakeHandler()..nowPlaying(track(7, title: 'Nenjukkule'));
+      await openShell(tester, ui, handler: handler);
+      handler.markPlaying(true);
+      await tester.pump();
+
+      await openTab(tester, Icons.auto_awesome_outlined);
+      expect(input, findsOneWidget);
+      final gap = tester.getTopLeft(navBar).dy - tester.getBottomLeft(input).dy;
+      // Only the composer's own padding, well under a mini player's height.
+      expect(gap, lessThan(48));
+    });
+  });
 }
