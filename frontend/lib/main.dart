@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tempo/src/assistant/ask_request.dart';
+import 'package:tempo/src/assistant/handoff.dart';
 import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/assistant/storage.dart';
 import 'package:tempo/src/audio/handler.dart';
@@ -15,6 +16,7 @@ import 'package:tempo/src/audio/stream_quality.dart';
 import 'package:tempo/src/audio/stream_quality_providers.dart';
 import 'package:tempo/src/auth/auth.dart';
 import 'package:tempo/src/auth/session_store.dart';
+import 'package:tempo/src/data/recent_searches.dart';
 import 'package:tempo/src/links/connect_link.dart';
 import 'package:tempo/src/services/server_config.dart';
 import 'package:tempo/src/services/service.dart';
@@ -74,6 +76,9 @@ Future<void> main() async {
         sharedPreferencesProvider.overrideWithValue(prefs),
         sessionStoreProvider.overrideWithValue(sessionStore),
         queueStoreProvider.overrideWithValue(PrefsQueueStore(prefs)),
+        recentSearchesStoreProvider.overrideWithValue(
+          PrefsRecentSearchesStore(prefs),
+        ),
         initialSessionProvider.overrideWithValue(startup.session),
         deepLinkSourceProvider.overrideWithValue(links),
         appearanceStorageProvider.overrideWithValue(
@@ -327,14 +332,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         active: active,
         root: (_) => const Library(),
       ),
-      _Tab.search => const SearchView(),
+      _Tab.search => SearchView(
+        onAsk: () => setState(() => _selected = _Tab.assistant),
+      ),
       _Tab.playlists => TabNavigator(
         active: active,
         root: (_) => const PlaylistsView(),
       ),
       _Tab.assistant => AssistantPage(
         onUseSearch: () => setState(() => _selected = _Tab.search),
-        onLeave: () => setState(() => _selected = _Tab.library),
+        onLeave: () {
+          // A search handed over before the person said no is dropped, so it
+          // is not sent if they say yes much later.
+          ref.read(assistantHandoffProvider.notifier).take();
+          setState(() => _selected = _Tab.library);
+        },
       ),
       _Tab.settings => TabNavigator(
         active: active,

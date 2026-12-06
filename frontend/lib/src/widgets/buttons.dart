@@ -82,7 +82,8 @@ class PlayFab extends StatelessWidget {
     this.icon = Icons.play_arrow_rounded,
     this.semanticLabel = 'Play',
     this.light = false,
-  });
+    this.size,
+  }) : assert(size == null || size > 0);
 
   final VoidCallback? onPressed;
   final IconData icon;
@@ -92,10 +93,16 @@ class PlayFab extends StatelessWidget {
   /// of the accent.
   final bool light;
 
+  /// The width and height of the circle. Defaults to the usual button,
+  /// [TempoSizes.fab]; the icon grows and shrinks with it.
+  final double? size;
+
   @override
   Widget build(BuildContext context) {
     final accent = context.accent;
-    final size = TempoTokens.size.fab;
+    final fab = TempoTokens.size.fab;
+    final size = this.size ?? fab;
+    final glyph = TempoTokens.size.iconMedium * size / fab;
     final fill = light ? context.colors.white : accent.color;
     final ink = light ? context.colors.onAccentDark : accent.onColor;
     return Semantics(
@@ -111,7 +118,7 @@ class PlayFab extends StatelessWidget {
           onTap: onPressed,
           child: SizedBox.square(
             dimension: size,
-            child: Icon(icon, color: ink, size: TempoTokens.size.iconMedium),
+            child: Icon(icon, color: ink, size: glyph),
           ),
         ),
       ),
