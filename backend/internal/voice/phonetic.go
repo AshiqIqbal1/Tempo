@@ -28,6 +28,19 @@ func phoneticKey(t *text) string {
 	return b.String()
 }
 
+// softWordKey is wordKey of a word without the h that starts it before a vowel:
+// "hey" is "ay", "hai" is "ai", and a Tamil word written with that h ("hayyo" for
+// "ayyo") has no such sound. It is a second key, compared only for being equal,
+// so that a name and the way it was heard meet when all that differs is that h.
+// The ordinary key keeps the h, and so keeps the edits it allows, which are
+// counted from the length of the key.
+func softWordKey(w string) string {
+	if len(w) > 1 && w[0] == 'h' && (isVowel(rune(w[1])) || w[1] == 'y') {
+		w = w[1:]
+	}
+	return wordKey(w)
+}
+
 func isVowel(r rune) bool {
 	switch r {
 	case 'a', 'e', 'i', 'o', 'u':
