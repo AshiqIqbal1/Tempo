@@ -38,6 +38,7 @@ const _who = Key('assistant-off-who');
 const _whoLine = Key('assistant-off-who-line');
 const _group = Key('settings-group-Assistant');
 const _offRow = Key('settings-row-assistant-off');
+const _consentAccept = Key('assistant-consent-accept');
 
 /// A server whose first answer to "is the assistant on?" comes when the test
 /// says so, as a slow network does.
@@ -260,7 +261,7 @@ void main() {
       await _show(tester, ui, _page(), session: _admin);
 
       expect(find.byKey(_off), findsNothing);
-      expect(find.text(testConsent.text), findsOneWidget);
+      expect(find.byKey(_consentAccept), findsOneWidget);
       expect(ui.backend.consentCalls, 1);
     });
 
@@ -289,7 +290,7 @@ void main() {
       await settleUi(tester);
 
       expect(find.byKey(_off), findsNothing);
-      expect(find.text(testConsent.text), findsOneWidget);
+      expect(find.byKey(_consentAccept), findsOneWidget);
     });
   });
 
@@ -335,7 +336,7 @@ void main() {
       await settleUi(tester);
 
       expect(find.byKey(_loading), findsNothing);
-      expect(find.text(testConsent.text), findsOneWidget);
+      expect(find.byKey(_consentAccept), findsOneWidget);
     });
   });
 
@@ -403,9 +404,7 @@ void main() {
 
       expect(find.byKey(_group), findsOneWidget);
       expect(find.byKey(_offRow), findsNothing);
-      expect(find.byKey(const Key('settings-row-voice')), findsOneWidget);
-      expect(find.byKey(const Key('settings-switch-spoken')), findsOneWidget);
-      expect(find.byKey(const Key('settings-switch-captions')), findsOneWidget);
+      expect(find.byKey(const Key('settings-row-assistant')), findsOneWidget);
     });
 
     testWidgets('does not say "not set up" before the server has answered', (

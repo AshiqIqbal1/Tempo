@@ -239,7 +239,10 @@ void main() {
 
       expect(ui.backend.requests, isEmpty);
       final send = tester.widget<IconButton>(
-        find.byKey(const Key('assistant-send')),
+        find.descendant(
+          of: find.byKey(const Key('assistant-send')),
+          matching: find.byType(IconButton),
+        ),
       );
       expect(send.onPressed, isNotNull);
     });
@@ -346,13 +349,14 @@ void main() {
     );
 
     shellTest(
-      'with no Ask tab, the shell stays where it is',
+      'with no assistant, the Ask tab opens and says so, with no chat',
       (tester, ui) async {
         shell(tester).read(assistantAskProvider.notifier).ask(_prompt);
         await settleScreen(tester);
 
         expect(find.byType(ChatPage), findsNothing);
-        expect(find.byType(Library).hitTestable(), findsOneWidget);
+        expect(find.byKey(const Key('assistant-off')), findsOneWidget);
+        expect(find.byType(Library).hitTestable(), findsNothing);
       },
       make: () {
         return AssistantUi(available: null)..backend.statusResult = offStatus;

@@ -158,12 +158,13 @@ void main() {
 
   group('without the Assistant', () {
     shellTest(
-      'four tabs when the server has no assistant, in the same order',
+      'Ask stays in the middle when the server has no assistant',
       (tester, ui) async {
         await openShell(tester, ui);
         expect(slots(tester), [
           Icons.library_music_rounded,
           Icons.search_rounded,
+          Icons.auto_awesome_outlined,
           Icons.queue_music_outlined,
           Icons.settings_outlined,
         ]);
