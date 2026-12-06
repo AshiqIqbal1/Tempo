@@ -365,8 +365,8 @@ class TempoShadows {
   ];
 }
 
-/// How strongly the accent washes the top of a screen (board `wash(h, k)`
-/// and the player background), as an opacity of the accent colour.
+/// How strongly the accent washes the top of a screen (board `wash(h, k)`),
+/// as an opacity of the accent colour.
 class TempoWash {
   const TempoWash();
 
@@ -382,12 +382,6 @@ class TempoWash {
   final double deepTop = 0.5;
   final double deepMid = 0.16;
   final double deepMidStop = 0.55;
-
-  /// Player background: [playerTop] at the top, [playerMid] at
-  /// [playerMidStop], then the page colour.
-  final double playerTop = 0.58;
-  final double playerMid = 0.18;
-  final double playerMidStop = 0.6;
 
   /// Share of the accent in tinted surfaces (mini player, playing row,
   /// top-result card) mixed over a dark base.

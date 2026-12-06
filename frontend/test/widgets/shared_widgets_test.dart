@@ -401,30 +401,10 @@ void main() {
       expect(g.end, Alignment.bottomCenter);
     });
 
-    testWidgets('the player wash runs accent, dimmer accent, background', (
-      tester,
-    ) async {
-      setPhone(tester);
-      await tester.pumpWidget(
-        _app(
-          const AccentWash.player(child: SizedBox.expand()),
-          accent: const Color(0xFFFF7A64),
-        ),
-      );
-      final g = gradients(tester).single;
-      expect(g.colors.length, 3);
-      // Stronger at the top than in the middle, ending on the page colour.
-      expect(
-        Color.alphaBlend(g.colors[0], TempoTokens.colors.bg).r,
-        greaterThan(Color.alphaBlend(g.colors[1], TempoTokens.colors.bg).r),
-      );
-      expect(g.colors.last.toARGB32(), TempoTokens.colors.bg.toARGB32());
-    });
-
     testWidgets('no blur or image filter anywhere in the wash', (tester) async {
       setPhone(tester);
       await tester.pumpWidget(
-        _app(const AccentWash.player(child: SizedBox.expand())),
+        _app(const AccentWash.deep(child: SizedBox.expand())),
       );
       expect(find.byType(BackdropFilter), findsNothing);
       expect(find.byType(ImageFiltered), findsNothing);
