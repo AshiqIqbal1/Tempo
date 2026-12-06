@@ -199,7 +199,7 @@ If the account uses two-step verification and has lost its authenticator and its
 
 Two-step verification adds a six digit code from an authenticator app (TOTP, RFC 6238) to the password, per account, with ten single-use backup codes for the day the phone is lost. It is optional: an account that does not set it up signs in exactly as before.
 
-**Setting it up.** The app asks for the code when you sign in to an account that has it, but setting it up has no screen in the app. Use the API with your session token (`TOKEN` below, from [Signing in](#accounts-and-multiple-users)), once, from any computer:
+**Setting it up.** The app asks for the code when you sign in to an account that has it, and sets it up in Settings > Account > Two-step verification: your password, then the key to add to an authenticator app, then a code, then the backup codes, shown once. The same page makes new backup codes and turns it off. Other clients use the API with your session token (`TOKEN` below, from [Signing in](#accounts-and-multiple-users)), for example from a computer:
 
 ```bash
 # 1. Ask for a key. It needs your password again, and the reply is the key as text and as an otpauth:// link.

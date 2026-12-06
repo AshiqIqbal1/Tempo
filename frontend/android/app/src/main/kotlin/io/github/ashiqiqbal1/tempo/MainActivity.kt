@@ -7,5 +7,6 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         CallsChannel(this).register(flutterEngine)
+        SecureScreenChannel(this).register(flutterEngine)
     }
 }

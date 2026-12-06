@@ -105,5 +105,12 @@
             <action android:name="android.intent.action.DIAL"/>
             <data android:scheme="tel"/>
         </intent>
+        <!-- Adding a two-step verification key opens an otpauth:// link in an
+             authenticator app. The app only sends the link out, it never
+             receives one. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="otpauth"/>
+        </intent>
     </queries>
 </manifest>

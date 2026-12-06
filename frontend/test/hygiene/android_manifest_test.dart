@@ -228,6 +228,119 @@ void main() {
     });
   });
 
+  group('adding a key to an authenticator app', () {
+    XmlElement queries() => manifest.findAllElements('queries').single;
+
+    test('the otpauth link can be resolved on Android 11', () {
+      final intents = queries()
+          .findElements('intent')
+          .where(
+            (i) => i
+                .findElements('data')
+                .any((d) => attr(d, 'scheme') == 'otpauth'),
+          )
+          .toList();
+      expect(intents, hasLength(1));
+      final intent = intents.single;
+      expect(intent.findElements('action').map((a) => attr(a, 'name')), [
+        'android.intent.action.VIEW',
+      ]);
+      expect(intent.findElements('data').map((d) => attr(d, 'scheme')), [
+        'otpauth',
+      ]);
+    });
+
+    test('the queries are exactly the ones the app needs', () {
+      final seen = <String>{
+        for (final i in queries().findElements('intent'))
+          '${i.findElements('action').map((a) => attr(a, 'name')).join('+')}'
+              '|${i.findElements('data').map((d) => attr(d, 'scheme') ?? attr(d, 'mimeType')).join('+')}',
+      };
+      expect(seen, {
+        'android.intent.action.PROCESS_TEXT|text/plain',
+        'android.speech.RecognitionService|',
+        'android.intent.action.TTS_SERVICE|',
+        'android.intent.action.DIAL|tel',
+        'android.intent.action.VIEW|otpauth',
+      });
+    });
+
+    test('no new permission and no new way in for the link', () {
+      // Opening another app needs neither. The otpauth link is only ever
+      // sent out, never received, so no intent filter claims it.
+      for (final d in activity().findAllElements('data')) {
+        expect(attr(d, 'scheme'), isNot('otpauth'));
+      }
+    });
+  });
+
+  group('the screen of a secret', () {
+    test('the secure screen channel is registered by the activity', () {
+      final main = File(
+        'android/app/src/main/kotlin/io/github/ashiqiqbal1/tempo/MainActivity.kt',
+      ).readAsStringSync();
+      expect(main, contains('SecureScreenChannel'));
+      final channel = File(
+        'android/app/src/main/kotlin/io/github/ashiqiqbal1/tempo/SecureScreenChannel.kt',
+      ).readAsStringSync();
+      expect(channel, contains('FLAG_SECURE'));
+      expect(channel, contains('"tempo/secure_screen"'));
+      expect(
+        File('lib/src/auth/mfa_ports.dart').readAsStringSync(),
+        contains("MethodChannel('tempo/secure_screen')"),
+        reason: 'the Dart and native channel names must agree',
+      );
+    });
+
+    test('the native side keeps nothing and logs nothing', () {
+      final channel = File(
+        'android/app/src/main/kotlin/io/github/ashiqiqbal1/tempo/SecureScreenChannel.kt',
+      ).readAsStringSync();
+      expect(channel, isNot(contains('Log.')));
+      expect(channel, isNot(contains('println')));
+    });
+  });
+
+  group('two-step verification source', () {
+    final files = [
+      'lib/src/auth/mfa_repository.dart',
+      'lib/src/auth/mfa_ports.dart',
+      'lib/src/views/two_step.dart',
+    ];
+
+    test('the files exist', () {
+      for (final f in files) {
+        expect(File(f).existsSync(), isTrue, reason: f);
+      }
+    });
+
+    test('never log, never persist, never ask before launching', () {
+      final banned = <String, RegExp>{
+        'print': RegExp(r'\bprint\s*\('),
+        'debugPrint': RegExp(r'\bdebugPrint\s*\('),
+        'developer.log': RegExp(r'developer\s*\.\s*log\b'),
+        'dart:developer': RegExp(r'dart:developer'),
+        'shared_preferences': RegExp(r'shared_preferences'),
+        'secure storage': RegExp(r'flutter_secure_storage'),
+        'dart:io': RegExp(r'''import\s+['"]dart:io'''),
+        'canLaunchUrl': RegExp(r'canLaunchUrl|canLaunchUrlString'),
+        'the session store': RegExp(r'session_store|sessionStoreProvider'),
+      };
+      for (final f in files) {
+        final text = File(f).readAsStringSync();
+        banned.forEach((what, re) {
+          expect(re.hasMatch(text), isFalse, reason: '$f must not use $what');
+        });
+      }
+    });
+
+    test('no QR code package in v1', () {
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      expect(pubspec, isNot(contains('qr_flutter')));
+      expect(pubspec, contains('url_launcher:'));
+    });
+  });
+
   group('the calls source folder', () {
     final sources = Directory('lib/src/calls')
         .listSync(recursive: true)
