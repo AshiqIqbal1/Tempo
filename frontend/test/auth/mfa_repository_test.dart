@@ -80,6 +80,30 @@ void main() {
       expect(status.enabledAt, isNull);
     });
 
+    test('reads whether the server requires enrollment', () async {
+      answer = (_) => _json({
+        'enabled': false,
+        'enabled_at': null,
+        'backup_codes_remaining': 0,
+        'required': true,
+        'enrollment_required': true,
+      });
+      final status = await repo.status();
+      expect(status.enrollmentRequired, isTrue);
+      answer = (_) => _json({
+        'enabled': false,
+        'backup_codes_remaining': 0,
+        'required': false,
+        'enrollment_required': false,
+      });
+      expect((await repo.status()).enrollmentRequired, isFalse);
+    });
+
+    test('a server that does not say leaves enrollment unknown', () async {
+      answer = (_) => _json({'enabled': false, 'backup_codes_remaining': 0});
+      expect((await repo.status()).enrollmentRequired, isNull);
+    });
+
     test('an answer without the flag is not understood', () async {
       answer = (_) => _json({'backup_codes_remaining': 3});
       expect(repo.status(), throwsA(isA<BadResponseException>()));

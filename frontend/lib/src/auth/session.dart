@@ -4,6 +4,7 @@ class Session {
     required this.token,
     required this.username,
     required this.role,
+    this.enrollmentRequired = false,
   });
 
   /// The opaque session token the server issued. It goes in the
@@ -15,6 +16,12 @@ class Session {
   final String role;
 
   bool get isAdmin => role == 'admin';
+
+  /// The server said, in the reply that made this session, that this account
+  /// must set up two-step verification before it can use anything else. Only
+  /// ever true for an admin, and only for the launch it was said in: it is not
+  /// saved, because the server says it again on the first refused call.
+  final bool enrollmentRequired;
 
   Map<String, Object?> toJson() => {
     'token': token,

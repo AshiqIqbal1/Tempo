@@ -420,4 +420,62 @@ void main() {
       expect(e.mfaToken, isNull);
     });
   });
+
+  group('mfa_enrollment_required', () {
+    http.Response err(int status, String code, String message) => _json({
+      'error': {'code': code, 'message': message},
+    }, status);
+
+    Future<(Object?, List<String>)> call(
+      http.Response reply, {
+      String? token = 'tok',
+    }) async {
+      final fired = <String>[];
+      final client = ApiClient(
+        httpClient: MockClient((_) async => reply),
+        baseUrl: _base,
+        tokenReader: () => token,
+        onEnrollmentRequired: () => fired.add('x'),
+      );
+      Object? error;
+      try {
+        await client.getJson('/api/v1/tracks/shuffle');
+      } on Object catch (e) {
+        error = e;
+      }
+      return (error, fired);
+    }
+
+    test('a 403 with that code tells the app, and is still thrown', () async {
+      final (error, fired) = await call(
+        err(403, 'mfa_enrollment_required', 'Set it up to continue.'),
+      );
+      expect(fired, hasLength(1));
+      expect(error, isA<HttpStatusException>());
+      expect((error as HttpStatusException).code, 'mfa_enrollment_required');
+      expect(error.statusCode, 403);
+    });
+
+    test('other 403 answers do not', () async {
+      final (_, fired) = await call(err(403, 'forbidden', 'No.'));
+      expect(fired, isEmpty);
+      final (_, firedPolicy) = await call(
+        err(403, 'mfa_required_by_policy', 'No.'),
+      );
+      expect(firedPolicy, isEmpty);
+    });
+
+    test('the code on another status does not', () async {
+      final (_, fired) = await call(err(401, 'mfa_enrollment_required', 'x'));
+      expect(fired, isEmpty);
+    });
+
+    test('a call without a session does not', () async {
+      final (_, fired) = await call(
+        err(403, 'mfa_enrollment_required', 'x'),
+        token: null,
+      );
+      expect(fired, isEmpty);
+    });
+  });
 }

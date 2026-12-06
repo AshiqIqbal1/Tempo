@@ -8,11 +8,17 @@ class MfaStatus {
     required this.enabled,
     this.enabledAt,
     this.backupCodesRemaining = 0,
+    this.enrollmentRequired,
   });
 
   final bool enabled;
   final DateTime? enabledAt;
   final int backupCodesRemaining;
+
+  /// Whether the server requires this account to set up two-step verification
+  /// before using anything else. Null when the server did not say, which an
+  /// older one does not.
+  final bool? enrollmentRequired;
 }
 
 /// A new authenticator key, held in memory only while the person adds it to
@@ -48,7 +54,9 @@ class MfaRepository {
     if (reply case {'enabled': final bool enabled}) {
       final at = reply['enabled_at'];
       final left = reply['backup_codes_remaining'];
+      final required = reply['enrollment_required'];
       return MfaStatus(
+        enrollmentRequired: required is bool ? required : null,
         enabled: enabled,
         enabledAt: at is String ? DateTime.tryParse(at)?.toLocal() : null,
         backupCodesRemaining: left is int && left > 0 ? left : 0,

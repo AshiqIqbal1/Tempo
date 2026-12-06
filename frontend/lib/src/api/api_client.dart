@@ -34,6 +34,7 @@ class ApiClient {
     this.followRedirects = true,
     this.tokenReader,
     this.onSessionExpired,
+    this.onEnrollmentRequired,
   }) : _http = httpClient;
 
   static const connectTimeout = Duration(seconds: 10);
@@ -58,6 +59,11 @@ class ApiClient {
 
   /// Called when the server rejects the session token as expired.
   final void Function()? onSessionExpired;
+
+  /// Called when a request sent with a token is answered `403
+  /// mfa_enrollment_required`: the server requires this admin to set up
+  /// two-step verification before anything else. The error is still thrown.
+  final void Function()? onEnrollmentRequired;
 
   Uri resolve(String path, [Map<String, String>? query]) =>
       joinServerPath(baseUrl, path, query);
@@ -231,6 +237,11 @@ class ApiClient {
       return const SessionExpiredException();
     }
     final envelope = _envelope(response);
+    if (token != null &&
+        response.statusCode == 403 &&
+        envelope.code == 'mfa_enrollment_required') {
+      onEnrollmentRequired?.call();
+    }
     return HttpStatusException(
       response.statusCode,
       envelope.message,

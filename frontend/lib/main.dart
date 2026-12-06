@@ -31,6 +31,7 @@ import 'package:tempo/src/views/login.dart';
 import 'package:tempo/src/views/playlists.dart';
 import 'package:tempo/src/views/search.dart';
 import 'package:tempo/src/views/settings.dart';
+import 'package:tempo/src/views/two_step.dart';
 import 'package:tempo/src/widgets/accent_scope.dart';
 import 'package:tempo/src/widgets/cover.dart';
 import 'package:tempo/src/widgets/mini_player.dart';
@@ -188,7 +189,9 @@ class _SystemBars extends StatelessWidget {
 }
 
 /// Shows the connect screen until a server is saved, then the sign in screen
-/// until someone is signed in, then the app.
+/// until someone is signed in, then the app. An admin whom the server requires
+/// to set up two-step verification sees only that setup (and Sign out) until
+/// it is done.
 ///
 /// The home screen is keyed by the server URL and the user, so switching
 /// servers or accounts starts it fresh instead of showing pages loaded for
@@ -218,6 +221,13 @@ class _ServerGateState extends ConsumerState<ServerGate> {
         // The next person to sign in must not find this one's queue.
         unawaited(ref.read(queueStoreProvider)?.clear() ?? Future.value());
         _showSignIn();
+      } else if (previous is SignedIn &&
+          !previous.mustEnroll &&
+          state is SignedIn &&
+          state.mustEnroll) {
+        // An album or the player opened over the library would keep covering
+        // the setup the server now requires.
+        _showSignIn();
       }
     }, fireImmediately: true);
   }
@@ -243,6 +253,10 @@ class _ServerGateState extends ConsumerState<ServerGate> {
       SignedOut(:final message) => LoginView(
         key: ValueKey(server.toString()),
         notice: message,
+      ),
+      SignedIn(:final session, mustEnroll: true) => TwoStepPage(
+        key: ValueKey('enroll|$server|${session.username}'),
+        forced: true,
       ),
       SignedIn(:final session) => HomeScreen(
         key: ValueKey('$server|${session.username}'),
