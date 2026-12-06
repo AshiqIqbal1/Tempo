@@ -52,7 +52,7 @@ final voiceAudioProvider = Provider<VoiceAudio>(
 class VoiceTimings {
   const VoiceTimings({
     this.recognizerGrab = const Duration(milliseconds: 1500),
-    this.focusReturn = const Duration(milliseconds: 1500),
+    this.focusReturn = const Duration(milliseconds: 2500),
     this.confirmWait = const Duration(seconds: 8),
     this.quickEnd = const Duration(seconds: 1),
     this.retry = const Duration(milliseconds: 400),
@@ -66,7 +66,9 @@ class VoiceTimings {
   final Duration recognizerGrab;
 
   /// How long the audio may take to come back after the recognizer is done
-  /// before it is taken that another app has it.
+  /// before it is taken that another app has it. The recognizer's own session
+  /// was seen to keep the audio for 2 s from its start, so this outlasts that
+  /// even for a listen that ended right away.
   final Duration focusReturn;
 
   /// How long a sentence the recognizer was unsure of waits for a yes before
@@ -275,6 +277,12 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   bool _grabbed = false;
   DateTime? _grabUntil;
 
+  // A listen that waits for the recognizer to give the audio back. The
+  // recognizer takes one session at a time: asked again while the last one
+  // still holds the audio, it turns the listen away, and its audio request
+  // lands outside the window of the listen that caused it.
+  void Function()? _afterRelease;
+
   // The music is lowered while the person speaks and while the voice says
   // what it started. [_duckBase] is the volume it had, and [_duckedTo] what it
   // was lowered to, so a volume that someone else set meanwhile is left
@@ -311,6 +319,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     _focusHeld = true;
     _grabbed = false;
     _grabUntil = null;
+    _afterRelease = null;
     _listenId = 0;
     _turnId = 0;
     _quickEnds = 0;
@@ -436,24 +445,52 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   /// that gives up is asked again by [_nothingUnderstood].
   void _listen() {
     if (_left || _disposed) return;
+    final turn = _turnId;
+    if (_waitForRelease(() {
+      if (turn == _turnId && state.orb.phase == OrbPhase.listening) _listen();
+    })) {
+      return;
+    }
     final id = ++_listenId;
     _listenStarted = DateTime.now();
     _grabUntil = _listenStarted.add(_timings.recognizerGrab);
     _relisten?.cancel();
     _set(state.copyWith(heard: '', level: 0, clearPending: true));
     unawaited(
-      _input.listen(
-        onHeard: (heard) {
-          if (id == _listenId) _onHeard(heard);
-        },
-        onEnd: (end) {
-          if (id == _listenId) _onEnd();
-        },
-        onLevel: (level) {
-          if (id == _listenId) _set(state.copyWith(level: level));
-        },
-      ),
+      _input
+          .listen(
+            onHeard: (heard) {
+              if (id == _listenId) _onHeard(heard);
+            },
+            onEnd: (end) {
+              if (id == _listenId) _onEnd();
+            },
+            onLevel: (level) {
+              if (id == _listenId) _set(state.copyWith(level: level));
+            },
+          )
+          .whenComplete(() => _recognizerStarted(id)),
     );
+  }
+
+  /// The recognizer has started: its request for the audio comes now, which
+  /// on a slow start is later than the window that began with the listen.
+  void _recognizerStarted(int id) {
+    if (id != _listenId) return;
+    final until = DateTime.now().add(_timings.recognizerGrab);
+    final was = _grabUntil;
+    if (was == null || until.isAfter(was)) _grabUntil = until;
+  }
+
+  /// Holds [start] back while the recognizer's last session has not given the
+  /// audio back, and runs it when it does. Never listen on top of a session
+  /// that is still open. If the audio does not come back, another app has it,
+  /// and the wait for that is [_endListen]'s. Returns whether [start] waits.
+  bool _waitForRelease(void Function() start) {
+    if (!_grabbed || _focusHeld) return false;
+    _afterRelease = start;
+    if (!(_focusReturn?.isActive ?? false)) _startFocusReturn();
+    return true;
   }
 
   void _onHeard(SpeechHeard heard) {
@@ -516,6 +553,10 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
 
   void _onEnd() {
     _endListen();
+    // The end the app hears of is not always the end of the recognizer's
+    // session, which can hold the audio for a while after. Telling it to let
+    // go ends it now.
+    unawaited(_input.cancel());
     unawaited(_unduck());
     _nothingUnderstood();
   }
@@ -570,6 +611,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   /// question is over.
   void _listenForYes() {
     if (_left || _disposed || state.orb.reason != PauseReason.confirm) return;
+    if (_waitForRelease(_listenForYes)) return;
     final id = ++_listenId;
     _listenStarted = DateTime.now();
     _grabUntil = _listenStarted.add(_timings.recognizerGrab);
@@ -886,6 +928,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
 
   void _listenForAnswer(int gen) {
     if (_left || _disposed || gen != _callGen) return;
+    if (_waitForRelease(() => _listenForAnswer(gen))) return;
     final id = ++_listenId;
     _listenStarted = DateTime.now();
     _grabUntil = _listenStarted.add(_timings.recognizerGrab);
@@ -1176,6 +1219,9 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
         _focusHeld = true;
         _grabbed = false;
         _focusReturn?.cancel();
+        final next = _afterRelease;
+        _afterRelease = null;
+        next?.call();
       case AudioFocusChange.lostForGood:
         unawaited(_audioLost());
       case AudioFocusChange.lostForNow:
@@ -1199,6 +1245,10 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   void _endListen() {
     _listenId++;
     if (!_grabbed || _focusHeld) return;
+    _startFocusReturn();
+  }
+
+  void _startFocusReturn() {
     _focusReturn?.cancel();
     _focusReturn = Timer(_timings.focusReturn, () {
       if (!_focusHeld) unawaited(_audioLost());
@@ -1208,6 +1258,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   Future<void> _audioLost() async {
     if (_left) return;
     _focusReturn?.cancel();
+    _afterRelease = null;
     _grabbed = false;
     _turnId++;
     _callGen++;
@@ -1238,6 +1289,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     _confirm?.cancel();
     _relisten?.cancel();
     _focusReturn?.cancel();
+    _afterRelease = null;
     _callWait?.cancel();
     // Not awaited: the answer to a cancel carries nothing the next steps need.
     unawaited(_focusSub?.cancel());
