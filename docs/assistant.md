@@ -31,11 +31,29 @@ Per user: 12 messages a minute, 150 in 24 hours, 2 at once, 2,000 characters eac
 
 To the provider: the user's messages and the replies of the same conversation, a count of what the library holds, details of the tracks the assistant looks up (title, artist, album, year, genre tag, length), the names and counts of artists, genres or decades it asks to list, what is playing and queued, and the user's own listening history (the plays this server recorded for that user, never another user's) when they ask for it.
 
-Never sent: audio, cover art, file names or paths, passwords, session tokens or the API key. With Gemini's free tier Google may use what it receives to improve its products and people may read it. `GET /api/v1/assistant/consent` returns this as text and lists, for a client to show before first use; it answers 503 while the assistant is off.
+Never sent: audio, cover art, file names or paths, passwords, session tokens or the API key. Also never sent: your phone's contacts, and any call you ask for (see [Calling a contact](#calling-a-contact)). With Gemini's free tier Google may use what it receives to improve its products and people may read it. `GET /api/v1/assistant/consent` returns this as text and lists, for a client to show before first use; it answers 503 while the assistant is off.
 
 The consent answer has a short form for the first screen and the full note behind it. `summary` is two plain sentences (who gets the messages, and that music, covers, files and the account stay on the server). `warning` is what to know before typing, or null when there is none; for Gemini it says Google's free tier may use and read what it receives. `sent_short` and `not_sent_short` are one line each for the Sent and Never sent cards. `text`, `sent` and `not_sent` are the full note, shown on request. `version` is 2, because the short form changed what people are shown; the app asks again once whenever it goes up.
 
 The app keeps the voice choices in Settings, Assistant: the voice, with a sample, and two switches (speak replies, which says "Playing" and the song name, and captions in voice mode). They are stored on the phone, not on the server.
+
+## Calling a contact
+
+Say or type "call Mum" and the assistant starts a phone call to a person in the phone's own contacts. It is a normal phone call, not a call inside Tempo.
+
+- **It stays on the phone.** The name, the number and the contacts are read on the phone at the moment you ask. They are never sent to the Tempo server or to the AI model, and nothing about a call is stored on the server. The phone's speech recognizer may still use its maker's online service when you speak the name, as for any spoken sentence.
+- **It always asks first.** The app shows "Call <name>?" with the number and waits for a yes. Tap Call, or say "yes" in voice mode. Cancel, "no", silence, or anything else does nothing.
+- **It opens the dialer.** After the yes the app opens the phone's dialer with the number filled in. You press the call button there. Tempo never places the call itself.
+- **The music pauses.** At the hand-off the music is paused and stays paused, also when you ask from voice mode.
+- **Contacts permission.** The app asks for Contacts the first time you ask for a call, not before. Settings, Assistant, Contacts shows whether it is on, off or not asked yet, and Open settings goes to the phone's settings page for Tempo, the one place to change it.
+
+What it understands:
+
+- English call words only: call, phone, ring, dial, "give Mum a call", "get hold of Mum", "make a call to Mum", with fillers such as "please" or "hey tempo" around them.
+- People in your contacts only. It does not dial spoken or typed digits ("call 0412 345 678", "call nine one one").
+- An optional label: "call Mum on mobile", "call Dad at work", "call Mum's home number".
+- When several people or numbers could be meant, it shows cards and you pick one.
+- It works without a connection and when the day's model limit is used up, because the server is not involved. A typed call needs the chat box, which is off while the phone is offline or the limit is used up. Voice mode has no such block, so say it there.
 
 ## Storage
 
