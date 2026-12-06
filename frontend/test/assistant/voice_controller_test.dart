@@ -745,7 +745,11 @@ void main() {
           await r.open();
           r.input.say('play munbe vaa');
           await r.settle();
-          expect(r.state.undoId, 'voice-1', reason: 'Undo is still there');
+          expect(
+            r.container.read(chatControllerProvider).undoableId,
+            'voice-1',
+            reason: 'Undo is still there, in the chat',
+          );
 
           await Future<void>.delayed(const Duration(milliseconds: 450));
           expect(r.state.closing, isFalse);
