@@ -469,4 +469,401 @@ void main() {
       expect(field.controller!.text, isEmpty);
     });
   });
+
+  group('two-step sign in', () {
+    const mfaMessage =
+        'This account uses two-step verification. Update the Tempo app to '
+        'sign in.';
+
+    Map<String, Object?> challenge({
+      String token = 'chal-1',
+      String expires = '2099-01-01T00:05:00Z',
+    }) => {
+      ..._error('mfa_required', mfaMessage),
+      'mfa_token': token,
+      'mfa_expires_at': expires,
+    };
+
+    FakeServer enrolled() =>
+        _newServer()..json('POST', '/api/v1/login', challenge(), status: 401);
+
+    Future<MemorySessionStore> toCodeStep(
+      WidgetTester tester,
+      FakeServer server,
+    ) async {
+      final store = await _open(tester, server);
+      await _type(tester, 'login-username', 'alice');
+      await _type(tester, 'login-password', 'correct horse');
+      await _tapKey(tester, 'sign-in-submit');
+      return store;
+    }
+
+    TextField field(WidgetTester tester, String key) =>
+        tester.widget<TextField>(find.byKey(Key(key)));
+
+    testWidgets('moves to a code step on the same screen', (tester) async {
+      final server = enrolled();
+      final store = await toCodeStep(tester, server);
+
+      expect(find.text('Two-step verification'), findsOneWidget);
+      expect(find.byKey(const Key('mfa-code')), findsOneWidget);
+      expect(find.byKey(const Key('login-username')), findsNothing);
+      expect(find.byKey(const Key('login-password')), findsNothing);
+      // The old-app message is not what a current app shows.
+      expect(find.text(mfaMessage), findsNothing);
+      expect(await store.read(), isNull);
+      expect(find.byType(TempoNavBar), findsNothing);
+      expect(server.requestsTo('/api/v1/login'), hasLength(1));
+    });
+
+    testWidgets('the code field is numeric, plain and limited', (tester) async {
+      await toCodeStep(tester, enrolled());
+      final f = field(tester, 'mfa-code');
+      expect(f.keyboardType, TextInputType.number);
+      expect(f.autocorrect, isFalse);
+      expect(f.enableSuggestions, isFalse);
+      expect(f.autofillHints, contains(AutofillHints.oneTimeCode));
+    });
+
+    testWidgets('sends the code with the challenge and opens the library', (
+      tester,
+    ) async {
+      final server = enrolled()
+        ..json('POST', '/api/v1/login/mfa', _sessionBody(token: 'tok-mfa'));
+      final store = await toCodeStep(tester, server);
+
+      await _type(tester, 'mfa-code', '012345');
+      await _tapKey(tester, 'sign-in-submit');
+
+      final request = server.requestsTo('/api/v1/login/mfa').single;
+      expect(_bodyOf(request), {
+        'mfa_token': 'chal-1',
+        'code': '012345',
+        'device_name': 'Tempo for Android',
+      });
+      expect(request.headers.containsKey('authorization'), isFalse);
+      expect(find.byType(TempoNavBar), findsOneWidget);
+      expect((await store.read())?.token, 'tok-mfa');
+      // The password was sent once and never again.
+      expect(server.requestsTo('/api/v1/login'), hasLength(1));
+    });
+
+    testWidgets('the keyboard action submits the code', (tester) async {
+      final server = enrolled()
+        ..json('POST', '/api/v1/login/mfa', _sessionBody());
+      await toCodeStep(tester, server);
+      await _type(tester, 'mfa-code', '123456');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleScreen(tester);
+      expect(server.requestsTo('/api/v1/login/mfa'), hasLength(1));
+    });
+
+    testWidgets('a pasted code loses spaces and hyphens', (tester) async {
+      await toCodeStep(tester, enrolled());
+      await _type(tester, 'mfa-code', '123 456');
+      expect(field(tester, 'mfa-code').controller!.text, '123456');
+      await _type(tester, 'mfa-code', '123-456');
+      expect(field(tester, 'mfa-code').controller!.text, '123456');
+    });
+
+    testWidgets('only digits are kept, at most six', (tester) async {
+      await toCodeStep(tester, enrolled());
+      await _type(tester, 'mfa-code', 'ab12cd34ef56gh789');
+      expect(field(tester, 'mfa-code').controller!.text, '123456');
+    });
+
+    testWidgets('does not send an empty or short code', (tester) async {
+      final server = enrolled();
+      await toCodeStep(tester, server);
+      await _tapKey(tester, 'sign-in-submit');
+      expect(
+        find.text('Enter the 6-digit code from your authenticator app.'),
+        findsOneWidget,
+      );
+      await _type(tester, 'mfa-code', '12345');
+      await _tapKey(tester, 'sign-in-submit');
+      expect(server.requestsTo('/api/v1/login/mfa'), isEmpty);
+    });
+
+    testWidgets('a wrong code is shown as the server words it and can be '
+        'retried on the same challenge', (tester) async {
+      final server = enrolled()
+        ..json(
+          'POST',
+          '/api/v1/login/mfa',
+          _error(
+            'invalid_code',
+            'That code is not right. Check that your phone clock is set '
+                'automatically.',
+          ),
+          status: 401,
+        );
+      final store = await toCodeStep(tester, server);
+      await _type(tester, 'mfa-code', '000000');
+      await _tapKey(tester, 'sign-in-submit');
+
+      expect(find.textContaining('That code is not right.'), findsOneWidget);
+      expect(find.byKey(const Key('mfa-code')), findsOneWidget);
+      expect(await store.read(), isNull);
+
+      server.json('POST', '/api/v1/login/mfa', _sessionBody());
+      await _type(tester, 'mfa-code', '654321');
+      await _tapKey(tester, 'sign-in-submit');
+      final sent = server.requestsTo('/api/v1/login/mfa');
+      expect(sent, hasLength(2));
+      expect(_bodyOf(sent.last)['mfa_token'], 'chal-1');
+      expect(find.text('That code is not right.'), findsNothing);
+      expect(find.byType(TempoNavBar), findsOneWidget);
+    });
+
+    testWidgets('a lockout is shown as the server words it', (tester) async {
+      final server = enrolled()
+        ..json(
+          'POST',
+          '/api/v1/login/mfa',
+          _error(
+            'mfa_locked',
+            'Too many wrong codes. Try again in 15 minutes.',
+          ),
+          status: 429,
+          headers: {'retry-after': '900'},
+        );
+      await toCodeStep(tester, server);
+      await _type(tester, 'mfa-code', '000000');
+      await _tapKey(tester, 'sign-in-submit');
+      expect(
+        find.text('Too many wrong codes. Try again in 15 minutes.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('mfa-code')), findsOneWidget);
+    });
+
+    testWidgets('mfa_unavailable is shown as the server words it', (
+      tester,
+    ) async {
+      final server = enrolled()
+        ..json(
+          'POST',
+          '/api/v1/login/mfa',
+          _error('mfa_unavailable', 'Two-step sign in is unavailable.'),
+          status: 503,
+        );
+      await toCodeStep(tester, server);
+      await _type(tester, 'mfa-code', '123456');
+      await _tapKey(tester, 'sign-in-submit');
+      expect(find.text('Two-step sign in is unavailable.'), findsOneWidget);
+    });
+
+    testWidgets('an expired challenge returns to the password step with a '
+        'notice', (tester) async {
+      final server = enrolled()
+        ..json(
+          'POST',
+          '/api/v1/login/mfa',
+          _error('mfa_challenge_expired', 'expired'),
+          status: 401,
+        );
+      final store = await toCodeStep(tester, server);
+      await _type(tester, 'mfa-code', '123456');
+      await _tapKey(tester, 'sign-in-submit');
+
+      expect(find.byKey(const Key('mfa-code')), findsNothing);
+      expect(find.byKey(const Key('login-password')), findsOneWidget);
+      expect(
+        find.text(
+          'That sign-in timed out. Enter your password again, then use the '
+          'next code.',
+        ),
+        findsOneWidget,
+      );
+      expect(field(tester, 'login-password').controller!.text, isEmpty);
+      expect(await store.read(), isNull);
+
+      // A fresh password step asks for a fresh challenge.
+      server.json(
+        'POST',
+        '/api/v1/login',
+        challenge(token: 'chal-2'),
+        status: 401,
+      );
+      server.json('POST', '/api/v1/login/mfa', _sessionBody());
+      await _type(tester, 'login-password', 'correct horse');
+      await _tapKey(tester, 'sign-in-submit');
+      await _type(tester, 'mfa-code', '222222');
+      await _tapKey(tester, 'sign-in-submit');
+      expect(
+        _bodyOf(server.requestsTo('/api/v1/login/mfa').last)['mfa_token'],
+        'chal-2',
+      );
+      expect(find.byType(TempoNavBar), findsOneWidget);
+    });
+
+    testWidgets('an unreachable server keeps the code step, with no password '
+        'asked again', (tester) async {
+      final server = enrolled()
+        ..json('POST', '/api/v1/login/mfa', _sessionBody());
+      await toCodeStep(tester, server);
+      await _type(tester, 'mfa-code', '123456');
+      server.down = true;
+      await _tapKey(tester, 'sign-in-submit');
+
+      expect(find.text('Could not reach the server'), findsOneWidget);
+      expect(find.byKey(const Key('mfa-code')), findsOneWidget);
+      expect(find.byKey(const Key('login-password')), findsNothing);
+
+      server.down = false;
+      await _tapKey(tester, 'sign-in-submit');
+      expect(find.byType(TempoNavBar), findsOneWidget);
+      expect(server.requestsTo('/api/v1/login'), hasLength(1));
+    });
+
+    testWidgets('offers a backup code and goes back to the app code', (
+      tester,
+    ) async {
+      final server = enrolled()
+        ..json('POST', '/api/v1/login/mfa', _sessionBody());
+      await toCodeStep(tester, server);
+      await _type(tester, 'mfa-code', '123');
+      await _tapKey(tester, 'mfa-toggle-backup');
+
+      expect(find.byKey(const Key('mfa-code')), findsNothing);
+      expect(find.byKey(const Key('mfa-backup-code')), findsOneWidget);
+      expect(find.text('Use an authenticator code'), findsOneWidget);
+
+      await _tapKey(tester, 'mfa-toggle-backup');
+      expect(find.byKey(const Key('mfa-backup-code')), findsNothing);
+      expect(find.byKey(const Key('mfa-code')), findsOneWidget);
+      // What was typed in one form is not carried into the other.
+      expect(field(tester, 'mfa-code').controller!.text, isEmpty);
+    });
+
+    testWidgets('signs in with a backup code', (tester) async {
+      final server = enrolled()
+        ..json('POST', '/api/v1/login/mfa', _sessionBody(token: 'tok-b'));
+      final store = await toCodeStep(tester, server);
+      await _tapKey(tester, 'mfa-toggle-backup');
+      await _type(tester, 'mfa-backup-code', 'abcde-fghjk-mnpqr-stvwx');
+      await _tapKey(tester, 'sign-in-submit');
+
+      final body = _bodyOf(server.requestsTo('/api/v1/login/mfa').single);
+      expect(body['backup_code'], 'abcde-fghjk-mnpqr-stvwx');
+      expect(body.containsKey('code'), isFalse);
+      expect(body['mfa_token'], 'chal-1');
+      expect((await store.read())?.token, 'tok-b');
+    });
+
+    testWidgets('does not send an empty backup code', (tester) async {
+      final server = enrolled();
+      await toCodeStep(tester, server);
+      await _tapKey(tester, 'mfa-toggle-backup');
+      await _tapKey(tester, 'sign-in-submit');
+      expect(find.text('Enter one of your backup codes.'), findsOneWidget);
+      expect(server.requestsTo('/api/v1/login/mfa'), isEmpty);
+    });
+
+    testWidgets('a used backup code is shown as the server words it', (
+      tester,
+    ) async {
+      final server = enrolled()
+        ..json(
+          'POST',
+          '/api/v1/login/mfa',
+          _error('invalid_code', 'That backup code is not valid.'),
+          status: 401,
+        );
+      await toCodeStep(tester, server);
+      await _tapKey(tester, 'mfa-toggle-backup');
+      await _type(tester, 'mfa-backup-code', 'USED-CODE');
+      await _tapKey(tester, 'sign-in-submit');
+      expect(find.text('That backup code is not valid.'), findsOneWidget);
+      expect(find.byKey(const Key('mfa-backup-code')), findsOneWidget);
+    });
+
+    testWidgets('shows progress and cannot be sent twice while waiting', (
+      tester,
+    ) async {
+      final server = enrolled()
+        ..json(
+          'POST',
+          '/api/v1/login/mfa',
+          _sessionBody(),
+          delay: const Duration(seconds: 2),
+        );
+      await toCodeStep(tester, server);
+      await _type(tester, 'mfa-code', '123456');
+      await tester.tap(find.byKey(const Key('sign-in-submit')));
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(field(tester, 'mfa-code').enabled, isFalse);
+      await tester.tap(find.byKey(const Key('sign-in-submit')));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      await settleScreen(tester);
+      expect(server.requestsTo('/api/v1/login/mfa'), hasLength(1));
+    });
+
+    testWidgets('going back drops the challenge and asks for the password', (
+      tester,
+    ) async {
+      final server = enrolled();
+      await toCodeStep(tester, server);
+      await _type(tester, 'mfa-code', '123456');
+      await _tapKey(tester, 'mfa-cancel');
+
+      expect(find.byKey(const Key('mfa-code')), findsNothing);
+      expect(find.byKey(const Key('login-password')), findsOneWidget);
+      expect(field(tester, 'login-password').controller!.text, isEmpty);
+      await _tapKey(tester, 'sign-in-submit');
+      expect(find.text('Enter a username and a password.'), findsOneWidget);
+    });
+
+    testWidgets('the code step offers no setup or invite links', (
+      tester,
+    ) async {
+      await toCodeStep(tester, enrolled());
+      expect(find.byKey(const Key('go-setup')), findsNothing);
+      expect(find.byKey(const Key('go-register')), findsNothing);
+    });
+
+    testWidgets('an old server message with no challenge is shown as is', (
+      tester,
+    ) async {
+      final server = _newServer()
+        ..json(
+          'POST',
+          '/api/v1/login',
+          _error('mfa_required', mfaMessage),
+          status: 401,
+        );
+      await toCodeStep(tester, server);
+      expect(find.text(mfaMessage), findsOneWidget);
+      expect(find.byKey(const Key('login-password')), findsOneWidget);
+      expect(find.byKey(const Key('mfa-code')), findsNothing);
+    });
+
+    testWidgets('an account without two-step sees no code step', (
+      tester,
+    ) async {
+      final server = _newServer()
+        ..json('POST', '/api/v1/login', _sessionBody());
+      await toCodeStep(tester, server);
+      expect(find.byKey(const Key('mfa-code')), findsNothing);
+      expect(find.byType(TempoNavBar), findsOneWidget);
+      expect(server.requestsTo('/api/v1/login/mfa'), isEmpty);
+    });
+
+    testWidgets('a wrong password on an account with two-step is the usual '
+        'error', (tester) async {
+      final server = _newServer()
+        ..json(
+          'POST',
+          '/api/v1/login',
+          _error('invalid_credentials', 'invalid username or password'),
+          status: 401,
+        );
+      await toCodeStep(tester, server);
+      expect(find.text('invalid username or password'), findsOneWidget);
+      expect(find.byKey(const Key('mfa-code')), findsNothing);
+    });
+  });
 }

@@ -346,4 +346,78 @@ void main() {
       },
     );
   });
+
+  group('the mfa challenge in an error body', () {
+    Future<HttpStatusException> failWith(http.Response r) async {
+      final api = _client((_) async => r);
+      try {
+        await api.postJson('/api/v1/login', {});
+      } on HttpStatusException catch (e) {
+        return e;
+      }
+      throw StateError('did not throw');
+    }
+
+    test('a 401 mfa_required carries its token and expiry', () async {
+      final e = await failWith(
+        _json({
+          'error': {'code': 'mfa_required', 'message': 'Two-step needed'},
+          'mfa_token': 'chal-9',
+          'mfa_expires_at': '2099-01-01T00:05:00Z',
+        }, 401),
+      );
+      expect(e.statusCode, 401);
+      expect(e.code, 'mfa_required');
+      expect(e.message, 'Two-step needed');
+      expect(e.mfaToken, 'chal-9');
+      expect(e.mfaExpiresAt, DateTime.utc(2099, 1, 1, 0, 5));
+    });
+
+    test('an unreadable expiry is dropped, the token kept', () async {
+      final e = await failWith(
+        _json({
+          'error': {'code': 'mfa_required', 'message': 'm'},
+          'mfa_token': 'chal-9',
+          'mfa_expires_at': 'never',
+        }, 401),
+      );
+      expect(e.mfaToken, 'chal-9');
+      expect(e.mfaExpiresAt, isNull);
+    });
+
+    test('a non-string token is ignored', () async {
+      final e = await failWith(
+        _json({
+          'error': {'code': 'mfa_required', 'message': 'm'},
+          'mfa_token': 12345,
+        }, 401),
+      );
+      expect(e.mfaToken, isNull);
+    });
+
+    test(
+      'other errors never carry a challenge, even with the fields',
+      () async {
+        final e = await failWith(
+          _json({
+            'error': {'code': 'invalid_code', 'message': 'no'},
+            'mfa_token': 'sneaky',
+          }, 401),
+        );
+        expect(e.mfaToken, isNull);
+        expect(e.code, 'invalid_code');
+      },
+    );
+
+    test('unknown sibling fields are still ignored', () async {
+      final e = await failWith(
+        _json({
+          'error': {'code': 'quota_exhausted', 'message': 'm'},
+          'extra': {'a': 1},
+        }, 429),
+      );
+      expect(e.code, 'quota_exhausted');
+      expect(e.mfaToken, isNull);
+    });
+  });
 }

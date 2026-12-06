@@ -3,6 +3,34 @@ import 'package:tempo/src/api/api_client.dart';
 import 'package:tempo/src/api/api_exception.dart';
 import 'package:tempo/src/auth/session.dart';
 
+/// The server wants a second factor before it will sign this account in.
+class MfaChallenge {
+  const MfaChallenge({required this.token, this.expiresAt});
+
+  /// The opaque one-time token to send back with the code. It is not a
+  /// session and is never stored.
+  final String token;
+
+  /// When the server stops accepting it, if it said. The server is the judge
+  /// of expiry, not this phone's clock.
+  final DateTime? expiresAt;
+}
+
+/// What a password check led to.
+sealed class LoginResult {
+  const LoginResult();
+}
+
+final class LoginSignedIn extends LoginResult {
+  const LoginSignedIn(this.session);
+  final Session session;
+}
+
+final class LoginNeedsCode extends LoginResult {
+  const LoginNeedsCode(this.challenge);
+  final MfaChallenge challenge;
+}
+
 /// Signing in, creating the first account, joining by invite and signing out,
 /// against one server.
 ///
@@ -24,10 +52,47 @@ class AuthRepository {
     tokenReader: token == null ? null : () => token,
   );
 
-  Future<Session> login(String username, String password) => _session(
-    '/api/v1/login',
-    {'username': username.trim(), 'password': password},
-  );
+  /// Checks the password. An account without two-step verification is signed
+  /// in at once; one with it gets a [MfaChallenge] to answer with
+  /// [loginWithCode] or [loginWithBackupCode].
+  Future<LoginResult> login(String username, String password) async {
+    try {
+      return LoginSignedIn(
+        await _session('/api/v1/login', {
+          'username': username.trim(),
+          'password': password,
+        }),
+      );
+    } on HttpStatusException catch (e) {
+      // A server that asks for a code but sent no challenge to answer it with
+      // (it is not one this app can sign in to) falls through as the error,
+      // whose message tells the person what to do.
+      final token = e.mfaToken;
+      if (e.statusCode == 401 && e.code == 'mfa_required' && token != null) {
+        return LoginNeedsCode(
+          MfaChallenge(token: token, expiresAt: e.mfaExpiresAt),
+        );
+      }
+      rethrow;
+    }
+  }
+
+  /// Answers [challenge] with the current code from an authenticator app.
+  /// Spaces and hyphens, as in a pasted `123 456`, are dropped; the code is
+  /// sent as a string so a leading zero survives.
+  Future<Session> loginWithCode(MfaChallenge challenge, String code) =>
+      _session('/api/v1/login/mfa', {
+        'mfa_token': challenge.token,
+        'code': code.replaceAll(RegExp(r'[\s-]'), ''),
+      });
+
+  /// Answers [challenge] with one of the single-use backup codes. The server
+  /// forgives case and dashes, so the text goes as typed apart from its edges.
+  Future<Session> loginWithBackupCode(MfaChallenge challenge, String code) =>
+      _session('/api/v1/login/mfa', {
+        'mfa_token': challenge.token,
+        'backup_code': code.trim(),
+      });
 
   /// Creates the first admin with the one-time setup code the server printed
   /// at startup, and signs in as them.
