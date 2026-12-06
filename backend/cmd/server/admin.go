@@ -8,16 +8,20 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/config"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/mfa"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 )
 
 const adminUsage = `usage: tempo admin reset-password [--password-file FILE] USERNAME
        tempo admin reset-mfa USERNAME
-       tempo admin reset-mfa --all
+       tempo admin reset-mfa --unlock USERNAME
+       tempo admin reset-mfa --all [--yes] [--force]
 
 reset-password sets a new password for an account and signs it out everywhere.
 The new password is read from FILE, or from the first line of standard input,
@@ -27,11 +31,29 @@ and never from the command line, where it would end up in the shell history.
 
 reset-mfa turns two-step verification off for an account whose authenticator and
 backup codes are lost, deletes its backup codes, and signs it out everywhere.
-The account then signs in with its password alone and can set it up again. With
---all it does this for every account: use it when the key that protects the
-authenticator secrets is lost for good. It does not change any password.
+The account then signs in with its password alone and can set it up again. It
+does not change any password.
 
   docker compose exec tempo tempo admin reset-mfa USERNAME
+
+If the account was locked by wrong codes that its owner did not send, someone
+has its password. Turning two-step verification off then leaves that someone
+with the password alone, so run reset-password for the account as well.
+
+reset-mfa --unlock USERNAME ends a lock caused by wrong codes and nothing else:
+two-step verification, the backup codes and the sessions stay as they are. Use
+it for a person who locked themselves out. If the codes were not theirs, see
+the note above.
+
+  docker compose exec tempo tempo admin reset-mfa --unlock USERNAME
+
+reset-mfa --all does the reset for every account. Use it when the key that
+protects the authenticator secrets is lost for good. It says how many accounts
+it will reset and asks you to type yes; pass --yes to answer for it in a script.
+If the key the server is given still opens every setup, the key is not lost and
+resetting would remove them for nothing, so it refuses unless you also pass
+--force.
+
   docker compose exec tempo tempo admin reset-mfa --all
 
 Run these on the server with the same environment as the server (MUSIC_DIR,
@@ -103,13 +125,16 @@ func resetPasswordCommand(args []string, env adminIO) int {
 
 // resetMFACommand is the way back in for someone who lost their authenticator
 // and their backup codes, and for a server whose key is lost: it needs a shell
-// on the server, not a session. It never reads the key, so it works when the key
-// is gone, and it prints nothing secret.
+// on the server, not a session. It never needs the key, so it works when the key
+// is gone, and it prints nothing secret. --unlock ends a lock and nothing else.
 func resetMFACommand(args []string, env adminIO) int {
 	fs := flag.NewFlagSet("tempo admin reset-mfa", flag.ContinueOnError)
 	fs.SetOutput(env.stderr)
 	fs.Usage = func() { fmt.Fprint(env.stderr, adminUsage) }
 	all := fs.Bool("all", false, "reset every account")
+	unlock := fs.Bool("unlock", false, "end the lock of wrong codes on one account, and nothing else")
+	yes := fs.Bool("yes", false, "with --all: do not ask for confirmation")
+	force := fs.Bool("force", false, "with --all: reset even though the configured key opens every setup")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -117,7 +142,14 @@ func resetMFACommand(args []string, env adminIO) int {
 		return 2
 	}
 	username := strings.TrimSpace(fs.Arg(0))
-	if (*all && fs.NArg() != 0) || (!*all && (fs.NArg() != 1 || username == "")) {
+	var usageOK bool
+	switch {
+	case *all:
+		usageOK = !*unlock && fs.NArg() == 0
+	default: // one account: a reset, or an unlock
+		usageOK = !*yes && !*force && fs.NArg() == 1 && username != ""
+	}
+	if !usageOK {
 		fs.Usage()
 		return 2
 	}
@@ -131,28 +163,34 @@ func resetMFACommand(args []string, env adminIO) int {
 	}
 	defer database.Close()
 
-	if *all {
-		n, err := database.ResetAllMFA()
-		if err != nil {
-			fmt.Fprintf(env.stderr, "tempo: reset two-step verification: %v\n", err)
-			return 1
-		}
-		if n == 0 {
-			fmt.Fprintln(env.stdout, "No account has two-step verification set up. Nothing was changed.")
-			return 0
-		}
-		fmt.Fprintf(env.stdout, "Two-step verification was reset for %d account%s. Their sessions were ended, and each can sign in with its password alone and set it up again.\n", n, plural(n))
-		return 0
+	switch {
+	case *all:
+		return resetAllMFA(env, database, *yes, *force)
+	case *unlock:
+		return unlockMFA(env, database, username)
 	}
+	return resetOneMFA(env, database, username)
+}
 
+// adminAccount finds the account an admin command names. On failure it prints
+// the reason and returns the exit status.
+func adminAccount(env adminIO, database *db.DB, username string) (models.User, int) {
 	user, _, err := database.GetUserCredentials(username)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		fmt.Fprintf(env.stderr, "tempo: no account named %q\n", username)
-		return 1
+		return models.User{}, 1
 	case err != nil:
 		fmt.Fprintf(env.stderr, "tempo: look up account %q: %v\n", username, err)
-		return 1
+		return models.User{}, 1
+	}
+	return user, 0
+}
+
+func resetOneMFA(env adminIO, database *db.DB, username string) int {
+	user, code := adminAccount(env, database, username)
+	if code != 0 {
+		return code
 	}
 	had, err := database.ResetMFA(user.ID)
 	if err != nil {
@@ -164,7 +202,121 @@ func resetMFACommand(args []string, env adminIO) int {
 		return 0
 	}
 	fmt.Fprintf(env.stdout, "Two-step verification was reset for %s. Every session of that account was ended, and it can sign in with its password alone and set it up again.\n", user.Username)
+	fmt.Fprintf(env.stdout, "If this was done because of a lock from codes the person did not send, someone has their password: run `tempo admin reset-password %s` too.\n", user.Username)
 	return 0
+}
+
+// unlockMFA ends the lock of wrong codes on one account and changes nothing
+// else, so that a person who locked themselves out is let back in without
+// losing the protection the lock was giving them.
+func unlockMFA(env adminIO, database *db.DB, username string) int {
+	user, code := adminAccount(env, database, username)
+	if code != 0 {
+		return code
+	}
+	had, err := database.ClearMFALock(user.ID)
+	if err != nil {
+		fmt.Fprintf(env.stderr, "tempo: clear the two-step verification lock of %q: %v\n", username, err)
+		return 1
+	}
+	if !had {
+		fmt.Fprintf(env.stdout, "%s has no two-step verification set up. Nothing was changed.\n", user.Username)
+		return 0
+	}
+	fmt.Fprintf(env.stdout, "The wrong-code lock on %s was cleared. Their two-step verification, backup codes and sessions were not touched.\n", user.Username)
+	fmt.Fprintf(env.stdout, "If the lock came from codes the person did not send, someone has their password: run `tempo admin reset-password %s` too.\n", user.Username)
+	return 0
+}
+
+// resetAllMFA clears every account's two-step verification. It cannot be undone,
+// so it says how many accounts that is, refuses when the configured key shows
+// that the key is not lost (unless force), and then asks for a typed yes (unless
+// yes), before it deletes anything.
+func resetAllMFA(env adminIO, database *db.DB, yes, force bool) int {
+	n, err := database.MFAAccountCount()
+	if err != nil {
+		fmt.Fprintf(env.stderr, "tempo: count the accounts with two-step verification: %v\n", err)
+		return 1
+	}
+	if n == 0 {
+		fmt.Fprintln(env.stdout, "No account has two-step verification set up. Nothing was changed.")
+		return 0
+	}
+	fmt.Fprintf(env.stdout, "This will turn off two-step verification for %d account%s, delete their backup codes and sign them out everywhere. Passwords are not changed.\n", n, plural(n))
+
+	if !force && configuredKeyOpensEverySetup(env, database) {
+		fmt.Fprintln(env.stderr, "tempo: the key this server is given opens every two-step verification setup, so the key is not lost "+
+			"and the server can start with it. Resetting would remove them for nothing. "+
+			"If you are sure anyway, run the command again with --force.")
+		return 1
+	}
+
+	if !yes {
+		if !env.stdinIsTTY {
+			fmt.Fprintln(env.stderr, "tempo: there is no terminal to ask on, so nothing was changed. "+
+				"Run it from a terminal and type yes, or pass --yes.")
+			return 2
+		}
+		fmt.Fprint(env.stdout, "Type yes to continue: ")
+		line, err := bufio.NewReader(env.stdin).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			fmt.Fprintf(env.stderr, "\ntempo: read the answer: %v\n", err)
+			return 1
+		}
+		if !strings.HasSuffix(line, "\n") {
+			fmt.Fprintln(env.stdout) // the answer did not end its line
+		}
+		if !strings.EqualFold(strings.TrimSpace(line), "yes") {
+			fmt.Fprintln(env.stdout, "Nothing was changed.")
+			return 1
+		}
+	}
+
+	n, err = database.ResetAllMFA()
+	if err != nil {
+		fmt.Fprintf(env.stderr, "tempo: reset two-step verification: %v\n", err)
+		return 1
+	}
+	if n == 0 {
+		fmt.Fprintln(env.stdout, "No account has two-step verification set up. Nothing was changed.")
+		return 0
+	}
+	fmt.Fprintf(env.stdout, "Two-step verification was reset for %d account%s. Their sessions were ended, and each can sign in with its password alone and set it up again.\n", n, plural(n))
+	return 0
+}
+
+// configuredKeyOpensEverySetup reports whether the key the server would be given
+// (TEMPO_MFA_KEY, TEMPO_MFA_KEY_FILE or the key file in the data folder) opens
+// every finished setup, which is the check the server makes at startup: then the
+// key is not lost. A setup that is not finished needs no key, so with none
+// finished there is nothing a key could be needed for, and the answer is no. A
+// configuration or key that cannot be read, or that is not the one the setups were
+// made with, is a key that is lost. Nothing is created or printed.
+func configuredKeyOpensEverySetup(env adminIO, database *db.DB) bool {
+	usage, err := database.MFAKeyUsage()
+	if err != nil {
+		return false
+	}
+	finished := 0
+	for _, n := range usage {
+		finished += n
+	}
+	if finished == 0 {
+		return false
+	}
+	cfg, err := config.Load(env.getenv) // with the key settings: that is the point
+	if err != nil {
+		return false
+	}
+	keys, err := mfa.NewKeys(mfa.KeysOptions{
+		Supplied: cfg.MFAKey.Reveal(),
+		Dir:      dataDir(cfg.DBPath),
+		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		return false
+	}
+	return mfa.CheckStartup(database, keys) == nil
 }
 
 func plural(n int) string {

@@ -12,6 +12,7 @@ import (
 	"github.com/AshiqIqbal1/Tempo/backend/internal/assistant"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/mfa"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/scanner"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/transcode"
@@ -27,7 +28,9 @@ import (
 // that does not exist and for one that belongs to another user. The account
 // methods return db.ErrUserExists, db.ErrSetupDone, db.ErrLastAdmin and
 // db.ErrInviteInvalid as their comments say, and sql.ErrNoRows for a missing
-// row. The smart playlist methods return sql.ErrNoRows for a smart playlist
+// row. The two-step verification methods return the db.ErrMFA... errors that
+// their comments in package db name, always after the failed check has been
+// counted, and *db.MFALockedError for an account that is locked. The smart playlist methods return sql.ErrNoRows for a smart playlist
 // that does not exist, is not smart, or is another user's, and
 // db.ErrPlaylistExists when the name is taken; PlaylistRules returns nil for
 // a playlist that is not smart. SmartTracks is keyset-paginated like the other
@@ -83,6 +86,7 @@ type Store interface {
 	SetUserDisabled(id int64, disabled bool, now time.Time) error
 	SetPasswordHash(userID int64, passwordHash string) error
 	CreateSession(s db.NewSession) error
+	CreatePasswordSession(s db.NewSession) (bool, error)
 	GetSession(tokenHash []byte, now time.Time) (models.User, db.SessionInfo, error)
 	TouchSession(tokenHash []byte, lastUsed, expires time.Time) error
 	DeleteSession(tokenHash []byte) error
@@ -92,6 +96,14 @@ type Store interface {
 	ListInvites(now time.Time) ([]models.Invite, error)
 	DeleteInvite(id int64) error
 	RedeemInvite(codeHash []byte, username, passwordHash string, now time.Time) (models.User, error)
+
+	StartMFAEnrollment(userID int64, sealed []byte, keyID string, now time.Time) error
+	ConfirmMFAEnrollment(userID int64, code db.MFACode, backupHashes [][]byte, now time.Time, open db.MFAOpener, keepSession []byte) error
+	DisableMFA(userID int64, code db.MFACode, now time.Time, open db.MFAOpener, keepSession []byte) error
+	RegenerateMFABackupCodes(userID int64, code db.MFACode, hashes [][]byte, now time.Time, open db.MFAOpener) error
+	GetMFAStatus(userID int64, now time.Time) (db.MFAStatus, error)
+	CreateMFAChallenge(tokenHash []byte, userID int64, now time.Time) (time.Time, error)
+	VerifyMFAChallenge(tokenHash []byte, code db.MFACode, now time.Time, open db.MFAOpener) (int64, db.MFAMethod, error)
 }
 
 // Scans runs library scans, one at a time. *scanner.Manager implements it.
@@ -150,6 +162,11 @@ type Options struct {
 	// TrustedProxies are the reverse proxies whose X-Forwarded-For header
 	// names the client address. Empty trusts no one.
 	TrustedProxies []netip.Prefix
+	// MFAKeys provides the key that seals authenticator secrets. It may be nil, in
+	// which case nobody can set up two-step verification and an account that has
+	// it cannot sign in (503 mfa_unavailable): a missing key never turns the
+	// second step off.
+	MFAKeys *mfa.Keys
 }
 
 // Router is the API's http.Handler.
@@ -176,6 +193,7 @@ type Router struct {
 	ipLimiter   *auth.Limiter // sign-in and code attempts per client address
 	// trustedProxies are the peers whose X-Forwarded-For names the client.
 	trustedProxies []netip.Prefix
+	mfaKeys        *mfa.Keys
 	routes         []string // every registered pattern; the tests check each one is protected
 	adminRoutes    []string // the patterns only admins may call
 }
@@ -207,6 +225,7 @@ func NewRouter(opts Options) *Router {
 		now:            opts.Now,
 		setup:          &setupGate{code: opts.SetupCode},
 		trustedProxies: opts.TrustedProxies,
+		mfaKeys:        opts.MFAKeys,
 	}
 	if a.hasher == nil {
 		a.hasher = auth.NewDefaultHasher()
@@ -300,6 +319,15 @@ func NewRouter(opts Options) *Router {
 	a.handleBoth("POST /logout", a.logout)
 	a.handleBoth("GET /me", a.me)
 	a.handleBoth("POST /me/password", a.changePassword)
+
+	// New in /api/v1 only: two-step verification. The code step of a sign-in is
+	// public like the password step before it; the rest need a session.
+	a.publicV1("POST /login/mfa", a.loginMFA)
+	a.handleV1("GET /me/mfa", a.mfaStatus)
+	a.handleV1("POST /me/mfa/enroll", a.mfaEnrollStart)
+	a.handleV1("POST /me/mfa/enroll/confirm", a.mfaEnrollConfirm)
+	a.handleV1("POST /me/mfa/backup-codes", a.mfaBackupCodes)
+	a.handleV1("POST /me/mfa/disable", a.mfaDisable)
 	a.handleBoth("GET /tracks/{id}/stream", a.streamTrack)
 	a.handleBoth("GET /tracks/{id}/art", a.trackArt)
 	a.handleBoth("GET /tracks/{id}/art/thumbnail", a.trackThumbnail)
@@ -342,6 +370,9 @@ func (a *Router) handleBoth(pattern string, h handlerFunc) {
 	a.handle(pattern, h)
 	a.handleV1(pattern, h)
 }
+
+// publicV1 registers a route under /api/v1 that works without a session.
+func (a *Router) publicV1(pattern string, h handlerFunc) { a.public(v1Pattern(pattern), h) }
 
 // publicBoth is handleBoth for a route that works without a session.
 func (a *Router) publicBoth(pattern string, h handlerFunc) {

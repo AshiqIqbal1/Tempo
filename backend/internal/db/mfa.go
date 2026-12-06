@@ -54,6 +54,12 @@ var (
 	// expired, used up, dead from wrong codes, or whose account has changed
 	// since. All of them look the same on purpose.
 	ErrMFAChallengeInvalid = errors.New("the sign-in challenge is not valid")
+	// ErrMFAClockBehind accompanies ErrMFAInvalidCode when the server's clock is
+	// behind the newest code step it ever accepted for the account, as after the
+	// clock was stepped back. No code can match then, so the attempt is refused
+	// without being counted: a server clock that is wrong must not lock the
+	// person out. The caller can log it as a hint to check the server's time.
+	ErrMFAClockBehind = errors.New("the server clock is behind the newest accepted code")
 	// ErrMFAUnavailable is returned when the authenticator secret cannot be
 	// opened (the key is missing or wrong, or the row was altered). Nothing is
 	// accepted then: a key problem never turns the second step off.
@@ -69,6 +75,22 @@ func (e *MFALockedError) Error() string {
 }
 
 func (e *MFALockedError) Is(target error) bool { return target == ErrMFALocked }
+
+// MFALockoutError is what the wrong code that starts a lock returns. It is a
+// wrong code (errors.Is(err, ErrMFAInvalidCode)), answered as one, and it also
+// says whose account is now locked and until when, so that the caller can log
+// the lockout. Codes that are refused because the account is already locked get
+// a *MFALockedError instead.
+type MFALockoutError struct {
+	UserID int64
+	Until  time.Time
+}
+
+func (e *MFALockoutError) Error() string {
+	return fmt.Sprintf("%s, and the account is now locked until %s", ErrMFAInvalidCode, e.Until.UTC().Format(time.RFC3339))
+}
+
+func (e *MFALockoutError) Is(target error) bool { return target == ErrMFAInvalidCode }
 
 // MFAMethod says which kind of code was accepted.
 type MFAMethod int
@@ -152,16 +174,26 @@ type verdict struct {
 	method MFAMethod
 	locked bool
 	until  time.Time
+	// lockStarted is set on the wrong code that starts a lock, with until the end
+	// of it. The code itself is still answered as a wrong one.
+	lockStarted bool
+	// clockBehind is set when a TOTP code was refused, uncounted, because the
+	// server's clock is behind the newest accepted step.
+	clockBehind bool
 }
 
 // err turns a verdict into the error the caller returns once the transaction
-// has committed.
-func (v verdict) err() error {
+// has committed. userID is the account the code was checked for.
+func (v verdict) err(userID int64) error {
 	switch {
 	case v.ok:
 		return nil
 	case v.locked:
 		return &MFALockedError{Until: v.until}
+	case v.lockStarted:
+		return &MFALockoutError{UserID: userID, Until: v.until}
+	case v.clockBehind:
+		return fmt.Errorf("%w: %w", ErrMFAInvalidCode, ErrMFAClockBehind)
 	}
 	return ErrMFAInvalidCode
 }
@@ -210,6 +242,12 @@ func verifyMFACode(tx *sql.Tx, userID int64, row mfaRow, code MFACode, now time.
 	v := verdict{}
 	switch {
 	case code.TOTP != "" && code.BackupHash == nil:
+		// A clock behind the newest accepted step cannot match any code, so there
+		// is nothing to guess and nothing to count: refuse, and let the clock
+		// catch up (or a backup code, which needs no clock, be used).
+		if row.lastStep > totp.Step(now)+totp.Skew {
+			return verdict{clockBehind: true}, nil
+		}
 		if step, ok := totp.Match(secret, code.TOTP, now, row.lastStep); ok {
 			// Compare-and-set: the step moves forward only if nothing newer was
 			// accepted since the row was read.
@@ -246,6 +284,7 @@ func verifyMFACode(tx *sql.Tx, userID int64, row mfaRow, code MFACode, now time.
 	if failures >= MFAMaxFailures {
 		lockedUntil = now.Add(lockDuration(level)).Unix()
 		failures, level = 0, level+1
+		v.lockStarted, v.until = true, time.Unix(lockedUntil, 0).UTC()
 	}
 	if _, err := tx.Exec("UPDATE user_mfa SET failures = ?, lock_level = ?, locked_until = ? WHERE user_id = ?",
 		failures, level, lockedUntil, userID); err != nil {
@@ -303,7 +342,13 @@ func (db *DB) StartMFAEnrollment(userID int64, sealed []byte, keyID string, now 
 // two-step verification is already on (so of two simultaneous confirmations
 // exactly one succeeds), and ErrMFAEnrollmentExpired once MFAEnrollmentTTL has
 // passed since the start; none of these three counts as a wrong code.
-func (db *DB) ConfirmMFAEnrollment(userID int64, code MFACode, backupHashes [][]byte, now time.Time, open MFAOpener) error {
+//
+// Turning it on ends every other session of the account in the same
+// transaction: keepSession is the hash of the one that stays (nil keeps none).
+// There is no moment in which it is on and an older session lives, and if the
+// sessions cannot be ended nothing changes at all: not the setup, not the backup
+// codes, not the use of the code.
+func (db *DB) ConfirmMFAEnrollment(userID int64, code MFACode, backupHashes [][]byte, now time.Time, open MFAOpener, keepSession []byte) error {
 	var v verdict
 	err := db.inTx(func(tx *sql.Tx) error {
 		row, err := loadMFARow(tx, userID)
@@ -317,6 +362,12 @@ func (db *DB) ConfirmMFAEnrollment(userID int64, code MFACode, backupHashes [][]
 		case now.Unix() >= row.createdAt+int64(MFAEnrollmentTTL/time.Second):
 			return ErrMFAEnrollmentExpired
 		}
+		// Only a code from the authenticator proves it works. A backup code is
+		// never one, so it becomes the empty candidate here: it matches nothing
+		// and is counted like any wrong code.
+		if code.BackupHash != nil {
+			code = MFACode{}
+		}
 		if v, err = verifyMFACode(tx, userID, row, code, now, open); err != nil || !v.ok {
 			return err
 		}
@@ -326,12 +377,26 @@ func (db *DB) ConfirmMFAEnrollment(userID int64, code MFACode, backupHashes [][]
 		if _, err := tx.Exec("DELETE FROM mfa_backup_codes WHERE user_id = ?", userID); err != nil {
 			return err
 		}
-		return insertBackupCodes(tx, userID, backupHashes)
+		if err := insertBackupCodes(tx, userID, backupHashes); err != nil {
+			return err
+		}
+		return endSessions(tx, userID, keepSession)
 	})
 	if err != nil {
 		return err
 	}
-	return v.err()
+	return v.err(userID)
+}
+
+// endSessions deletes every session of a user except the one with the hash keep
+// (nil keeps none), inside tx.
+func endSessions(tx *sql.Tx, userID int64, keep []byte) error {
+	if len(keep) == 0 {
+		_, err := tx.Exec("DELETE FROM sessions WHERE user_id = ?", userID)
+		return err
+	}
+	_, err := tx.Exec("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", userID, keep)
+	return err
 }
 
 // VerifyMFA checks a code of an account that has two-step verification on, for
@@ -351,7 +416,7 @@ func (db *DB) VerifyMFA(userID int64, code MFACode, now time.Time, open MFAOpene
 	if err != nil {
 		return 0, err
 	}
-	return v.method, v.err()
+	return v.method, v.err(userID)
 }
 
 // VerifyMFAChallenge is the second step of a sign-in: it checks a code against
@@ -363,7 +428,9 @@ func (db *DB) VerifyMFA(userID int64, code MFACode, now time.Time, open MFAOpene
 // ErrMFAChallengeInvalid covers a challenge that is unknown, malformed, expired
 // (now at or after its expiry), used up, dead, or whose account was disabled,
 // deleted or reset since. None of those counts as a wrong code. An account that
-// is locked gets a *MFALockedError and the challenge keeps its attempts.
+// is locked gets a *MFALockedError and the challenge keeps its attempts. With any
+// other error the account's id is returned too once the challenge was found, so
+// the caller can log whose code it was; for a challenge that is not valid it is 0.
 func (db *DB) VerifyMFAChallenge(tokenHash []byte, code MFACode, now time.Time, open MFAOpener) (int64, MFAMethod, error) {
 	if len(tokenHash) != 32 {
 		return 0, 0, ErrMFAChallengeInvalid
@@ -406,16 +473,21 @@ func (db *DB) VerifyMFAChallenge(tokenHash []byte, code MFACode, now time.Time, 
 			return nil
 		case v.ok:
 			_, err = tx.Exec("DELETE FROM mfa_challenges WHERE token_hash = ?", tokenHash)
+		case v.clockBehind:
+			// No code could have matched, so this was not a guess to count.
 		default:
 			_, err = tx.Exec("UPDATE mfa_challenges SET attempts = attempts + 1 WHERE token_hash = ?", tokenHash)
 		}
 		return err
 	})
 	if err != nil {
-		return 0, 0, err
+		if errors.Is(err, ErrMFAChallengeInvalid) {
+			return 0, 0, err // not a challenge of anyone's: say nothing about an account
+		}
+		return userID, 0, err
 	}
-	if err := v.err(); err != nil {
-		return 0, 0, err
+	if err := v.err(userID); err != nil {
+		return userID, 0, err
 	}
 	return userID, v.method, nil
 }
@@ -452,9 +524,13 @@ func (db *DB) CreateMFAChallenge(tokenHash []byte, userID int64, now time.Time) 
 
 // DisableMFA turns two-step verification off for an account whose code checks
 // out, and deletes its secret, its backup codes, its challenges and its lock.
-// A wrong code changes nothing but the failure count. It does not end any
-// session; see DeleteSessions.
-func (db *DB) DisableMFA(userID int64, code MFACode, now time.Time, open MFAOpener) error {
+// A wrong code changes nothing but the failure count.
+//
+// Turning it off ends every other session of the account in the same
+// transaction: keepSession is the hash of the one that stays (nil keeps none).
+// If the sessions cannot be ended it stays on, with its secret, its backup codes
+// and the code unspent.
+func (db *DB) DisableMFA(userID int64, code MFACode, now time.Time, open MFAOpener, keepSession []byte) error {
 	var v verdict
 	err := db.inTx(func(tx *sql.Tx) error {
 		row, err := loadEnrolled(tx, userID)
@@ -464,12 +540,15 @@ func (db *DB) DisableMFA(userID int64, code MFACode, now time.Time, open MFAOpen
 		if v, err = verifyMFACode(tx, userID, row, code, now, open); err != nil || !v.ok {
 			return err
 		}
-		return deleteMFA(tx, userID)
+		if err := deleteMFA(tx, userID); err != nil {
+			return err
+		}
+		return endSessions(tx, userID, keepSession)
 	})
 	if err != nil {
 		return err
 	}
-	return v.err()
+	return v.err(userID)
 }
 
 // RegenerateMFABackupCodes replaces every backup code of an account whose code
@@ -494,7 +573,7 @@ func (db *DB) RegenerateMFABackupCodes(userID int64, code MFACode, hashes [][]by
 	if err != nil {
 		return err
 	}
-	return v.err()
+	return v.err(userID)
 }
 
 // GetMFAStatus reports an account's two-step verification. An account that never
@@ -592,6 +671,37 @@ func (db *DB) ResetMFA(userID int64) (bool, error) {
 		return err
 	})
 	return had && err == nil, err
+}
+
+// ClearMFALock clears an account's wrong-code count and its lock, and nothing
+// else: the secret, the backup codes, the newest accepted code step, the
+// challenges and every session stay as they are. It is the administrator's way
+// to end a lock without removing two-step verification, which would also remove
+// what the lock was protecting. It reports whether the account has a setup (or a
+// pending one) at all, and returns sql.ErrNoRows if there is no such account.
+func (db *DB) ClearMFALock(userID int64) (bool, error) {
+	var had bool
+	err := db.inTx(func(tx *sql.Tx) error {
+		if _, _, err := lockUser(tx, userID); err != nil {
+			return err
+		}
+		res, err := tx.Exec("UPDATE user_mfa SET failures = 0, lock_level = 0, locked_until = 0 WHERE user_id = ?", userID)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		had = n > 0
+		return err
+	})
+	return had && err == nil, err
+}
+
+// MFAAccountCount returns how many accounts have a row in user_mfa, confirmed or
+// pending: the accounts ResetAllMFA would reset.
+func (db *DB) MFAAccountCount() (int, error) {
+	var n int
+	err := db.read.QueryRow("SELECT COUNT(*) FROM user_mfa").Scan(&n)
+	return n, err
 }
 
 // ResetAllMFA clears every enrolment, as ResetMFA does for one account, and

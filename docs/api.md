@@ -1,6 +1,6 @@
 # API reference
 
-The route table is in the [README](../README.md#api). This page covers what the table does not: the two route trees, error and list formats, covers, search and streaming quality.
+The route table is in the [README](../README.md#api). This page covers what the table does not: the two route trees, error and list formats, covers, search, streaming quality and [two-step verification](#two-step-verification).
 
 ## Two route trees
 
@@ -24,6 +24,58 @@ Errors use one shape, with the HTTP status set to match:
 ```
 
 An expired, revoked or unknown token gets `401` with the code `session_expired`. A response to a rate-limited request is `429` with a `Retry-After` header (seconds).
+
+## Two-step verification
+
+Two-step verification is optional and per account: a six digit code from an authenticator app (TOTP, SHA-1, 30 seconds) after the password, and ten single-use backup codes. How to set it up and recover from losing it is in the [README](../README.md#two-step-verification); this is the contract. All of these routes exist under `/api/v1` only. Codes are always JSON strings, never numbers, so a leading zero survives. Spaces and hyphens in a code are ignored (`123 456`, `123-456`), and a backup code may be typed in any case, with or without its dashes.
+
+### Signing in
+
+`POST /api/v1/login` (and `POST /login`) behaves as before for an account without two-step verification: `200` with `{"token","expires_at","user"}`. For an account that has it, a right password gets no token. It gets `401` with a challenge beside the error:
+
+```json
+{"error":{"code":"mfa_required","message":"This account uses two-step verification. Update the Tempo app to sign in."},
+ "mfa_token":"R2f...","mfa_expires_at":"2026-12-04T09:05:00Z"}
+```
+
+The reply is `Cache-Control: no-store`. The challenge is not a session. It lasts five minutes, takes five wrong codes, and is used up by the first right one. A wrong password is the same `401 invalid_credentials` for every account, so nothing says whether an account has two-step verification. An account that has it never gets a session without the code: if the server cannot check codes (no key, see the README), the answer is `503 mfa_unavailable`. That holds for a sign-in that checked the password just before two-step verification was turned on, too: its session is written only while the account still has it off, and otherwise the sign-in gets the challenge.
+
+`POST /api/v1/login/mfa` takes `{"mfa_token":"...","code":"123456","device_name":"Pixel 8"}`, or `backup_code` in place of `code` (a backup code is also accepted in `code`; `backup_code` takes only backup codes), and answers with the same `200 {"token","expires_at","user"}` as a password sign-in. Send `code` or `backup_code`, not both. An expired, used, dead, malformed or unknown `mfa_token`, and one whose account was disabled, deleted or reset since the password step, all get the same `401 mfa_challenge_expired`, and the person enters the password again.
+
+### Routes that need a session
+
+| Route | Body | Reply |
+|-------|------|-------|
+| `GET /api/v1/me/mfa` | none | `{"enabled":true,"enabled_at":"...","backup_codes_remaining":10}`. `enabled_at` is `null` while it is off. Never a key, a link or a code. |
+| `POST /api/v1/me/mfa/enroll` | `{"password":"..."}` | `200 {"secret","uri","expires_at"}`: the key as upper case base32 without padding, the `otpauth://totp/Tempo:<user>?secret=...&issuer=Tempo&algorithm=SHA1&digits=6&period=30` link, and when the setup times out (15 minutes). `Cache-Control: no-store`. It turns nothing on. Asking again replaces the key. |
+| `POST /api/v1/me/mfa/enroll/confirm` | `{"code":"123456"}` | `200 {"backup_codes":[...10 strings]}`, once, `Cache-Control: no-store`. A code from the authenticator only; a backup code never confirms. Turns it on and ends every other session of the account in the same step: if they cannot be ended, nothing is turned on (`500`), no codes are shown, and the same code works on a retry. |
+| `POST /api/v1/me/mfa/backup-codes` | `{"password":"...","code":"..."}` | `200 {"backup_codes":[...10 strings]}`, once, `Cache-Control: no-store`. The old codes stop working in the same moment. The code may be a TOTP code or a backup code. |
+| `POST /api/v1/me/mfa/disable` | `{"password":"...","code":"..."}` | `204`. Deletes the key and the backup codes and ends every other session in the same step: if they cannot be ended, it stays on (`500`) and the same code works on a retry. The code may be a TOTP code or a backup code. |
+
+There is no way to read the backup codes again; only how many are left. The current session is never ended by these routes.
+
+`mfa_enabled` (true or false) is a field of every `user` object the API returns: the sign-in replies, `GET /me` and `GET /users`. It is true only once the setup is confirmed.
+
+### One counter for every code
+
+Every place a code is checked (the sign-in, the confirmation, turning it off and replacing the backup codes) goes through one check and one failure count per account, kept in the database. Ten wrong codes in a row, from any mix of them, lock all of them for 15 minutes, doubling to 24 hours for as long as the guessing goes on, and a right code resets it. The wrong code that makes the tenth is answered as a wrong code; the next one gets `429 mfa_locked` with `Retry-After`, even if it is right. A code that was accepted is refused the next time, wherever it is sent. A wrong password on a route that asks for one counts against the sign-in rate limits and never against the code count, and an empty, over-long or non-string code is a `400` before anything is counted.
+
+### Errors
+
+| Status | `error.code` | When |
+|--------|--------------|------|
+| 400 | `bad_request` | A missing, empty, over-long (more than 64 bytes) or non-string code; both `code` and `backup_code`; a missing password or challenge |
+| 401 | `mfa_required` | The password was right and a code is needed. Carries `mfa_token` and `mfa_expires_at` |
+| 401 | `invalid_code` | A wrong, replayed or malformed code. The message suggests checking the phone's clock |
+| 401 | `mfa_challenge_expired` | The challenge is expired, used, dead, unknown or no longer valid |
+| 401 | `invalid_credentials` | The password asked for again is wrong |
+| 409 | `mfa_already_enabled` | Starting or confirming when it is already on |
+| 409 | `mfa_not_enabled` | Disabling or replacing backup codes when it is off |
+| 409 | `mfa_no_pending_enrollment` | Confirming without having started |
+| 409 | `mfa_enrollment_expired` | Confirming more than 15 minutes after starting |
+| 429 | `mfa_locked` | Ten wrong codes in a row. `Retry-After` says how many seconds are left |
+| 429 | `rate_limited` | The per-address limit of the code step, or too many wrong passwords |
+| 503 | `mfa_unavailable` | The server has no key, or this account's key cannot be read. Nothing is skipped |
 
 ## Pagination
 

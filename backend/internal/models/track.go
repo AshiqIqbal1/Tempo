@@ -113,6 +113,9 @@ type User struct {
 	Role      string    `json:"role"`
 	CreatedAt time.Time `json:"created_at"`
 	Disabled  bool      `json:"disabled"`
+	// MFAEnabled says whether the account has two-step verification on. A setup
+	// that was started and not confirmed does not count.
+	MFAEnabled bool `json:"mfa_enabled"`
 }
 
 // UserListItem is a User with what an admin needs to see before deleting it:

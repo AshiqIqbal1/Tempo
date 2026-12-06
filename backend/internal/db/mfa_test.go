@@ -112,7 +112,7 @@ func (e *mfaEnv) start() {
 func (e *mfaEnv) enroll() {
 	e.t.Helper()
 	e.start()
-	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open); err != nil {
+	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open, nil); err != nil {
 		e.t.Fatalf("ConfirmMFAEnrollment: %v", err)
 	}
 	e.advance(1)
@@ -277,7 +277,7 @@ func TestStartForAnUnknownAccountFails(t *testing.T) {
 func TestConfirmingWithACorrectCodeTurnsMFAOnAndStoresOnlyHashedBackupCodes(t *testing.T) {
 	e := newMFAEnv(t)
 	e.start()
-	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open); err != nil {
+	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open, nil); err != nil {
 		t.Fatal(err)
 	}
 	st := e.status()
@@ -315,7 +315,7 @@ func TestConfirmingWithACorrectCodeTurnsMFAOnAndStoresOnlyHashedBackupCodes(t *t
 func TestConfirmingWithAWrongCodeKeepsMFAOffCountsTheFailureAndKeepsThePendingSecret(t *testing.T) {
 	e := newMFAEnv(t)
 	e.start()
-	err := e.db.ConfirmMFAEnrollment(e.user.ID, e.wrong(), backupHashes(10), e.now, e.open)
+	err := e.db.ConfirmMFAEnrollment(e.user.ID, e.wrong(), backupHashes(10), e.now, e.open, nil)
 	if !errors.Is(err, ErrMFAInvalidCode) {
 		t.Fatalf("err = %v, want ErrMFAInvalidCode", err)
 	}
@@ -327,7 +327,7 @@ func TestConfirmingWithAWrongCodeKeepsMFAOffCountsTheFailureAndKeepsThePendingSe
 		t.Errorf("failures = %d, want 1: a wrong confirm counts toward the shared limit", f)
 	}
 	// The same pending secret still confirms.
-	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open); err != nil {
+	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open, nil); err != nil {
 		t.Errorf("confirm with the right code after a wrong one: %v", err)
 	}
 }
@@ -348,7 +348,7 @@ func TestAPendingEnrollmentExpiresAfterFifteenMinutes(t *testing.T) {
 			e.start()
 			later := e.now.Add(c.elapsed)
 			code := MFACode{TOTP: totp.CodeAt(e.secret, later)}
-			err := e.db.ConfirmMFAEnrollment(e.user.ID, code, backupHashes(10), later, e.open)
+			err := e.db.ConfirmMFAEnrollment(e.user.ID, code, backupHashes(10), later, e.open, nil)
 			if !errors.Is(err, c.err) && !(c.err == nil && err == nil) {
 				t.Fatalf("err = %v, want %v", err, c.err)
 			}
@@ -370,11 +370,11 @@ func TestAPendingEnrollmentExpiresAfterFifteenMinutes(t *testing.T) {
 func TestEnrollmentStatesAreClearErrors(t *testing.T) {
 	e := newMFAEnv(t)
 	// confirm with nothing pending
-	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open); !errors.Is(err, ErrMFANoPending) {
+	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open, nil); !errors.Is(err, ErrMFANoPending) {
 		t.Errorf("confirm with nothing pending: %v, want ErrMFANoPending", err)
 	}
 	// disable, regenerate and verify when off
-	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open); !errors.Is(err, ErrMFANotEnabled) {
+	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, nil); !errors.Is(err, ErrMFANotEnabled) {
 		t.Errorf("disable when off: %v, want ErrMFANotEnabled", err)
 	}
 	if err := e.db.RegenerateMFABackupCodes(e.user.ID, e.code(), backupHashes(10), e.now, e.open); !errors.Is(err, ErrMFANotEnabled) {
@@ -391,7 +391,7 @@ func TestEnrollmentStatesAreClearErrors(t *testing.T) {
 		t.Errorf("a refused start changed the enrollment")
 	}
 	// confirm when already enrolled
-	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open); !errors.Is(err, ErrMFAAlreadyEnabled) {
+	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open, nil); !errors.Is(err, ErrMFAAlreadyEnabled) {
 		t.Errorf("confirm when enrolled: %v, want ErrMFAAlreadyEnabled", err)
 	}
 }
@@ -413,10 +413,10 @@ func TestOnlyTheLatestStartedSecretIsAccepted(t *testing.T) {
 	e.secret = []byte("abcdefghijklmnopqrst")
 	e.start()
 	oldCode := MFACode{TOTP: totp.CodeAt(old, e.now)}
-	if err := e.db.ConfirmMFAEnrollment(e.user.ID, oldCode, backupHashes(10), e.now, e.open); !errors.Is(err, ErrMFAInvalidCode) {
+	if err := e.db.ConfirmMFAEnrollment(e.user.ID, oldCode, backupHashes(10), e.now, e.open, nil); !errors.Is(err, ErrMFAInvalidCode) {
 		t.Errorf("a code of the first secret: %v, want ErrMFAInvalidCode", err)
 	}
-	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open); err != nil {
+	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open, nil); err != nil {
 		t.Errorf("a code of the latest secret: %v", err)
 	}
 }
@@ -426,7 +426,7 @@ func TestRestartingEnrollmentStartsFromACleanState(t *testing.T) {
 	e := newMFAEnv(t)
 	e.start()
 	for i := 0; i < 3; i++ {
-		_ = e.db.ConfirmMFAEnrollment(e.user.ID, e.wrong(), backupHashes(10), e.now, e.open)
+		_ = e.db.ConfirmMFAEnrollment(e.user.ID, e.wrong(), backupHashes(10), e.now, e.open, nil)
 	}
 	e.start()
 	if f, level, lock, last := e.row(); f != 0 || level != 0 || lock != 0 || last != 0 {
@@ -448,7 +448,7 @@ func TestConcurrentConfirmsHaveOneWinner(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			errs[i] = e.db.ConfirmMFAEnrollment(e.user.ID, code, backupHashes(10), e.now, e.open)
+			errs[i] = e.db.ConfirmMFAEnrollment(e.user.ID, code, backupHashes(10), e.now, e.open, nil)
 		}()
 	}
 	close(start)
@@ -512,7 +512,7 @@ func TestAnAcceptedCodeIsRefusedAgainOnEveryPath(t *testing.T) {
 	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), code, e.now, e.open); !errors.Is(err, ErrMFAInvalidCode) {
 		t.Errorf("challenge replay: %v", err)
 	}
-	if err := e.db.DisableMFA(e.user.ID, code, e.now, e.open); !errors.Is(err, ErrMFAInvalidCode) {
+	if err := e.db.DisableMFA(e.user.ID, code, e.now, e.open, nil); !errors.Is(err, ErrMFAInvalidCode) {
 		t.Errorf("disable replay: %v", err)
 	}
 	if err := e.db.RegenerateMFABackupCodes(e.user.ID, code, backupHashes(10), e.now, e.open); !errors.Is(err, ErrMFAInvalidCode) {
@@ -533,7 +533,7 @@ func TestTheConfirmingCodeCannotBeUsedToSignIn(t *testing.T) {
 	e := newMFAEnv(t)
 	e.start()
 	code := e.code()
-	if err := e.db.ConfirmMFAEnrollment(e.user.ID, code, backupHashes(10), e.now, e.open); err != nil {
+	if err := e.db.ConfirmMFAEnrollment(e.user.ID, code, backupHashes(10), e.now, e.open, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.db.VerifyMFA(e.user.ID, code, e.now, e.open); !errors.Is(err, ErrMFAInvalidCode) {
@@ -652,7 +652,7 @@ func TestABackupCodeOfAnotherAccountIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	bobCodes := [][]byte{tokenHash("bobs-code")}
-	if err := e.db.ConfirmMFAEnrollment(bob.ID, e.code(), bobCodes, e.now, e.open); err != nil {
+	if err := e.db.ConfirmMFAEnrollment(bob.ID, e.code(), bobCodes, e.now, e.open, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.db.VerifyMFA(e.user.ID, MFACode{BackupHash: tokenHash("bobs-code")}, e.now, e.open); !errors.Is(err, ErrMFAInvalidCode) {
@@ -844,7 +844,7 @@ func TestEveryWayToCheckACodeSharesOneFailureCounter(t *testing.T) {
 		}
 	}
 	for i := 0; i < 3; i++ {
-		if err := e.db.DisableMFA(e.user.ID, e.wrong(), e.now, e.open); !errors.Is(err, ErrMFAInvalidCode) {
+		if err := e.db.DisableMFA(e.user.ID, e.wrong(), e.now, e.open, nil); !errors.Is(err, ErrMFAInvalidCode) {
 			t.Fatal(err)
 		}
 	}
@@ -864,7 +864,7 @@ func TestEveryWayToCheckACodeSharesOneFailureCounter(t *testing.T) {
 	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("chal"), e.wrong(), e.now, e.open); !errors.Is(err, ErrMFAInvalidCode) {
 		t.Fatal(err)
 	}
-	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open); !errors.Is(err, ErrMFALocked) {
+	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, nil); !errors.Is(err, ErrMFALocked) {
 		t.Errorf("disable with the right code: %v, want ErrMFALocked", err)
 	}
 	if err := e.db.RegenerateMFABackupCodes(e.user.ID, e.code(), backupHashes(10), e.now, e.open); !errors.Is(err, ErrMFALocked) {
@@ -882,11 +882,11 @@ func TestConfirmGuessesShareTheCounterAndTheLockToo(t *testing.T) {
 	e := newMFAEnv(t)
 	e.start()
 	for i := 0; i < MFAMaxFailures; i++ {
-		if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.wrong(), backupHashes(10), e.now, e.open); !errors.Is(err, ErrMFAInvalidCode) {
+		if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.wrong(), backupHashes(10), e.now, e.open, nil); !errors.Is(err, ErrMFAInvalidCode) {
 			t.Fatalf("wrong confirm %d: %v", i+1, err)
 		}
 	}
-	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open); !errors.Is(err, ErrMFALocked) {
+	if err := e.db.ConfirmMFAEnrollment(e.user.ID, e.code(), backupHashes(10), e.now, e.open, nil); !errors.Is(err, ErrMFALocked) {
 		t.Errorf("confirm with the right code while locked: %v, want ErrMFALocked", err)
 	}
 	if e.status().Enabled {
@@ -906,7 +906,7 @@ func TestWhenTheSecretCannotBeOpenedNothingIsAcceptedAndNothingIsCounted(t *test
 	_, err1 := e.db.VerifyMFA(e.user.ID, e.code(), e.now, e.open)
 	_, err2 := e.db.VerifyMFA(e.user.ID, backupCodeOf(0), e.now, e.open) // even a valid backup code
 	_, _, err3 := e.db.VerifyMFAChallenge(tokenHash("chal"), e.code(), e.now, e.open)
-	err4 := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open)
+	err4 := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, nil)
 	err5 := e.db.RegenerateMFABackupCodes(e.user.ID, e.code(), backupHashes(10), e.now, e.open)
 	for i, err := range []error{err1, err2, err3, err4, err5} {
 		if !errors.Is(err, ErrMFAUnavailable) {
@@ -1019,7 +1019,7 @@ func TestABackupCodeAuthorisesRegenerateAndDisable(t *testing.T) {
 	if err := e.db.RegenerateMFABackupCodes(e.user.ID, backupCodeOf(0), backupHashes(10), e.now, e.open); err != nil {
 		t.Fatalf("regenerate with a backup code: %v", err)
 	}
-	if err := e.db.DisableMFA(e.user.ID, backupCodeOf(1), e.now, e.open); err != nil {
+	if err := e.db.DisableMFA(e.user.ID, backupCodeOf(1), e.now, e.open, nil); err != nil {
 		t.Fatalf("disable with a backup code: %v", err)
 	}
 }
@@ -1031,7 +1031,7 @@ func TestDisablingRemovesTheSecretTheCodesAndTheChallenges(t *testing.T) {
 	if _, err := e.db.CreateMFAChallenge(tokenHash("c"), e.user.ID, e.now); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open); err != nil {
+	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, nil); err != nil {
 		t.Fatal(err)
 	}
 	if st := e.status(); st != (MFAStatus{}) {
@@ -1058,7 +1058,7 @@ func TestDisablingRemovesTheSecretTheCodesAndTheChallenges(t *testing.T) {
 func TestDisableWithAWrongCodeChangesNothing(t *testing.T) {
 	e := newMFAEnv(t)
 	e.enroll()
-	if err := e.db.DisableMFA(e.user.ID, e.wrong(), e.now, e.open); !errors.Is(err, ErrMFAInvalidCode) {
+	if err := e.db.DisableMFA(e.user.ID, e.wrong(), e.now, e.open, nil); !errors.Is(err, ErrMFAInvalidCode) {
 		t.Fatalf("err = %v", err)
 	}
 	if st := e.status(); !st.Enabled || st.BackupCodesRemaining != 10 {
@@ -1227,7 +1227,7 @@ func TestAChallengeDiesWithADisabledDeletedOrResetAccount(t *testing.T) {
 	})
 	t.Run("MFA disabled", func(t *testing.T) {
 		e := setup(t)
-		if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open); err != nil {
+		if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, nil); err != nil {
 			t.Fatal(err)
 		}
 		e.advance(1)
@@ -1279,7 +1279,7 @@ func TestChallengesAreCappedPerUserAndExpiredOnesArePurged(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.advance(2)
-	if err := e.db.ConfirmMFAEnrollment(bob.ID, e.code(), [][]byte{tokenHash("bob-code")}, e.now, e.open); err != nil {
+	if err := e.db.ConfirmMFAEnrollment(bob.ID, e.code(), [][]byte{tokenHash("bob-code")}, e.now, e.open, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.db.CreateMFAChallenge(tokenHash("bob1"), bob.ID, e.now); err != nil {
@@ -1311,8 +1311,10 @@ func TestALockedAccountIsLockedAtTheChallengeToo(t *testing.T) {
 	e.fail(MFAMaxFailures)
 	uid, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), e.code(), e.now, e.open)
 	until := lockedUntil(t, err)
-	if uid != 0 || !until.After(e.now) {
-		t.Errorf("uid %d until %v", uid, until)
+	// Once the challenge is found the account's id comes back with the error, so a
+	// caller can log whose code it was.
+	if uid != e.user.ID || !until.After(e.now) {
+		t.Errorf("uid %d until %v, want uid %d", uid, until, e.user.ID)
 	}
 	var attempts int
 	if err := e.db.read.QueryRow("SELECT attempts FROM mfa_challenges").Scan(&attempts); err != nil || attempts != 0 {
@@ -1435,7 +1437,7 @@ func TestKeyUsageCountsConfirmedEnrollmentsPerKey(t *testing.T) {
 	if usage, _ := e.db.MFAKeyUsage(); usage["k2"] != 0 {
 		t.Errorf("a pending enrollment was counted: %v", usage)
 	}
-	if err := e.db.ConfirmMFAEnrollment(bob.ID, e.code(), [][]byte{tokenHash("bob-code")}, e.now, e.open); err != nil {
+	if err := e.db.ConfirmMFAEnrollment(bob.ID, e.code(), [][]byte{tokenHash("bob-code")}, e.now, e.open, nil); err != nil {
 		t.Fatal(err)
 	}
 	usage, err := e.db.MFAKeyUsage()

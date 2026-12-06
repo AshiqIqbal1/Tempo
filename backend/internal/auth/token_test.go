@@ -111,3 +111,45 @@ func TestIsCodeRecognisesTheShapeOfACode(t *testing.T) {
 		t.Errorf("IsCode rejects a code NewCode made: %q", code)
 	}
 }
+
+// N1: upper-casing folds a few letters outside ASCII into the alphabet (the
+// dotless i becomes I, which Crockford reads as 1; the long s becomes S). A
+// typed code is ASCII, so anything else must never match, whatever it folds to.
+func TestNonASCIILettersAreNeverFoldedIntoACode(t *testing.T) {
+	for name, typed := range map[string]string{
+		"dotless i, grouped":    "ıııı-ıııı-ıııı-ıııı-ıııı",
+		"dotless i, ungrouped":  "ıııııııııııııııııııı",
+		"long s":                "ſſſſſſſſſſſſſſſſſſſſ",
+		"long s, grouped":       "ſſſſſ-ſſſſſ-ſſſſſ-ſſſſſ",
+		"one long s among many": "ABCDE-FGHJK-MNPQR-STVWſ",
+		"one dotless i":         "ABCDE-FGHJK-MNPQR-STVWı",
+		"kelvin sign":           "ABCDE-FGHJK-MNPQR-STVW\u212a",
+		"full-width letters":    "ＡＢＣＤＥ-FGHJK-MNPQR-STVWX",
+		"a nul byte":            "ABCDE-FGHJK-MNPQR-STV\x00X",
+	} {
+		if IsCode(typed) {
+			t.Errorf("%s: IsCode(%q) = true, want false", name, typed)
+		}
+	}
+	// What they would fold to must not be what they hash or compare as.
+	for typed, folded := range map[string]string{
+		"ıııı-ıııı-ıııı-ıııı-ıııı": "1111-1111-1111-1111-1111",
+		"ſſſſſſſſſſſſſſſſſſſſ":     "SSSS-SSSS-SSSS-SSSS-SSSS",
+	} {
+		if bytes.Equal(HashCode(typed), HashCode(folded)) {
+			t.Errorf("HashCode(%q) equals HashCode(%q): a non-ASCII letter was folded into the code", typed, folded)
+		}
+		if CodesEqual(folded, typed) {
+			t.Errorf("CodesEqual(%q, %q) = true: a non-ASCII letter was folded into the code", folded, typed)
+		}
+		if !IsCode(folded) {
+			t.Errorf("IsCode(%q) = false, the plain ASCII form must still be a code", folded)
+		}
+	}
+	// ASCII in any case, with dashes, spaces and the look-alikes, still works.
+	for _, typed := range []string{"abcde-fghjk-mnpqr-stvwx", "ABCDEFGHJKMNPQRSTVWX", "oil01-oil01 OIL01\tOIL01"} {
+		if !IsCode(typed) {
+			t.Errorf("IsCode(%q) = false, want true", typed)
+		}
+	}
+}

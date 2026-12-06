@@ -241,7 +241,7 @@ func TestTheServerProcessStartsWithTheKeyAndAfterAResetWithout(t *testing.T) {
 	noSecrets(t, logs.String(), alice)
 
 	// Lost the key: the documented recovery.
-	if r := runAdmin(t, w.dbPath, "", false, "reset-mfa", "--all"); r.code != 0 {
+	if r := runAdmin(t, w.dbPath, "", false, "reset-mfa", "--all", "--yes"); r.code != 0 {
 		t.Fatalf("reset-mfa --all: exit %d: %s", r.code, r.errOut.String())
 	}
 	cmd, logs, exited, port = startMFAServer(t, w.dbPath)

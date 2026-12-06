@@ -162,7 +162,7 @@ Every route except `GET /health`, `POST /setup`, `POST /login` and `POST /regist
 
 **Roles.** An account is either an `admin` or a `user`. Admins can start library scans (the app's Rescan library), create, disable, re-enable and delete accounts, make invites, and change or delete the shared auto playlists (`2021-2026`, `Audiobooks`). Everyone else can play the library, keep their own playlists, and change their own password. The last enabled admin cannot be deleted or disabled.
 
-**Signing in.** The app has a sign-in screen. Other clients use `POST /login` with `{"username":"...","password":"...","device_name":"Pixel 8"}` (`device_name` is optional), which returns a `token`. Sessions last 30 days and are renewed while you use them. `POST /logout` ends the current one, and the app's Settings > Sign out does the same. A wrong password and an unknown username both give `401 invalid username or password`. An expired, revoked or unknown token gets `401` with the code `session_expired`, and the app then asks you to sign in again.
+**Signing in.** The app has a sign-in screen. Other clients use `POST /login` with `{"username":"...","password":"...","device_name":"Pixel 8"}` (`device_name` is optional), which returns a `token`. Sessions last 30 days and are renewed while you use them. `POST /logout` ends the current one, and the app's Settings > Sign out does the same. A wrong password and an unknown username both give `401 invalid username or password`. An account that has [two-step verification](#two-step-verification) gets `401` with the code `mfa_required` and a short-lived challenge instead of a token, and finishes signing in with `POST /api/v1/login/mfa`. An expired, revoked or unknown token gets `401` with the code `session_expired`, and the app then asks you to sign in again.
 
 **Adding people.** There are two ways, both done by an admin, and neither has a screen in the app, so use the API with your admin token (`TOKEN` below is the `token` from setup or login):
 
@@ -199,7 +199,21 @@ If the account uses two-step verification and has lost its authenticator and its
 
 Two-step verification adds a six digit code from an authenticator app (TOTP, RFC 6238) to the password, per account, with ten single-use backup codes for the day the phone is lost. It is optional: an account that does not set it up signs in exactly as before.
 
-This release adds the groundwork on the server: the database tables, the encryption of authenticator secrets, the limits on guessing, and the recovery command below. No route or screen sets it up yet, so no account has it and nothing changes for anyone who signs in today.
+**Setting it up.** The app asks for the code when you sign in to an account that has it, but setting it up has no screen in the app. Use the API with your session token (`TOKEN` below, from [Signing in](#accounts-and-multiple-users)), once, from any computer:
+
+```bash
+# 1. Ask for a key. It needs your password again, and the reply is the key as text and as an otpauth:// link.
+curl -X POST http://localhost:8081/api/v1/me/mfa/enroll -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"password":"your password"}'
+# 2. Type the key into an authenticator app, then confirm with the six digit code the app shows.
+#    The reply holds ten backup codes, once. Write them down.
+curl -X POST http://localhost:8081/api/v1/me/mfa/enroll/confirm -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"code":"123456"}'
+```
+
+Nothing is on until the confirmation, so a setup that is abandoned locks nobody out; the key is good for 15 minutes, and asking again replaces it. Turning it on signs the account out on every other device, as part of the same change: if that cannot be done, nothing is turned on and no backup codes are shown, and the same code works again on a retry. A sign-in that had already checked the password when it was turned on is asked for a code too. After that, a sign-in with the password gets `401` with the code `mfa_required` and a `mfa_token` that is good for five minutes, and `POST /api/v1/login/mfa` with `{"mfa_token":"...","code":"123456"}`, or `"backup_code"` in place of `"code"`, returns the token as a password sign-in does. A backup code works once. `GET /api/v1/me/mfa` shows whether it is on and how many backup codes are left, `POST /api/v1/me/mfa/backup-codes` replaces them, and `POST /api/v1/me/mfa/disable` turns it off; both take `{"password":"...","code":"..."}` with a code from the app or a backup code. Every request and reply is in the [API reference](docs/api.md#two-step-verification).
+
+The released 3.0 app cannot finish a sign-in that asks for a code. It shows the server's message, "This account uses two-step verification. Update the Tempo app to sign in.", and nothing else about the account changes. Accounts without two-step verification sign in exactly as before.
 
 **The key.** An authenticator secret is stored encrypted (AES-256-GCM), and the key is not in the database. The server finds it like this:
 
@@ -212,7 +226,7 @@ If you start with `mfa.key` and later set `TEMPO_MFA_KEY`, keep `mfa.key`: it is
 
 **Without the key the server does not start.** If any account has two-step verification on and the key that opens its secret is missing, or is a different key than the one used to set it up, the server exits at startup with a message that says so. Starting anyway would let that account in with its password alone. Restore the key, or, if it is lost for good, run the command below with `--all` once.
 
-**Guessing is limited.** Wrong codes are counted per account across every place a code is asked for, in the database, so a restart does not clear the count. Ten wrong codes in a row lock the account's codes for 15 minutes, and each further lock without a right code in between doubles that, up to 24 hours. A right code resets it. A code that was accepted once is never accepted again, and a backup code works once.
+**Guessing is limited.** Wrong codes are counted per account across every place a code is asked for (the sign-in, turning it on, turning it off and replacing the backup codes), in the database, so a restart does not clear the count and a stolen session cannot guess codes through a side door. Ten wrong codes in a row lock the account's codes for 15 minutes, and each further lock without a right code in between doubles that, up to 24 hours. The answer while locked is `429` with the code `mfa_locked` and a `Retry-After` header, even for a right code. A right code resets the count. A sign-in challenge takes five wrong codes and is then dead, and the code step also counts against the per-address limit of [Rate limits](#accounts-and-multiple-users). A code that was accepted once is never accepted again, and a backup code works once. The server logs the moment an account is locked, with its user id and without any code. If a code is refused for everyone, check the server's clock.
 
 **Lost the authenticator and the backup codes?** Run this on the server. It turns two-step verification off for that account, deletes its backup codes, ends all of its sessions, and does not touch the password. The account then signs in with its password alone and can set it up again:
 
@@ -220,7 +234,15 @@ If you start with `mfa.key` and later set `TEMPO_MFA_KEY`, keep `mfa.key`: it is
 docker compose exec tempo tempo admin reset-mfa USERNAME
 ```
 
-`tempo admin reset-mfa --all` does the same for every account. It is the way out when the key is lost, and it works without the key. It ends the sessions of the accounts that had two-step verification set up, or half set up, and leaves everyone else signed in. Resetting a password with `tempo admin reset-password` never turns two-step verification off, so a password reset is not a way around it.
+**Locked out by wrong codes?** If the person only mistyped, clear the lock and nothing else. Their two-step verification, backup codes and sessions stay as they are:
+
+```bash
+docker compose exec tempo tempo admin reset-mfa --unlock USERNAME
+```
+
+If the lock came from codes the person did not send, someone has their password. Turning two-step verification off then leaves that someone with the password alone, so run `tempo admin reset-password` for the account first, and tell the person to choose a new one. Server log lines that say `two-step verification locked after repeated wrong codes` carry the user id.
+
+`tempo admin reset-mfa --all` does the reset for every account. It is the way out when the key is lost, and it works without the key. It ends the sessions of the accounts that had two-step verification set up, or half set up, and leaves everyone else signed in. It cannot be undone, so it says how many accounts it will reset and waits for you to type `yes` (pass `--yes` to answer for it in a script). If the key the server is given still opens every setup, the key is not lost and the reset would remove them for nothing, so it refuses unless you add `--force`. Resetting a password with `tempo admin reset-password` never turns two-step verification off, so a password reset is not a way around it.
 
 ### HTTPS
 
@@ -355,6 +377,12 @@ The routes of the server, from its router. Routes are also reachable under `/api
 | POST | `/logout` | session | End the current session |
 | GET | `/me` | session | The signed-in user |
 | POST | `/me/password` | session | Change your password: `{"current_password":"...","new_password":"..."}` |
+| POST | `/api/v1/login/mfa` | none | Second step of a sign-in to an account with [two-step verification](#two-step-verification): `{"mfa_token":"...","code":"123456"}` or `{"mfa_token":"...","backup_code":"..."}` returns a session token |
+| GET | `/api/v1/me/mfa` | session | Whether two-step verification is on, since when, and how many backup codes are left |
+| POST | `/api/v1/me/mfa/enroll` | session | Start setting it up: `{"password":"..."}` returns the key and an `otpauth://` link, once |
+| POST | `/api/v1/me/mfa/enroll/confirm` | session | Turn it on with a code from the authenticator app: `{"code":"123456"}` returns ten backup codes, once, and signs out your other sessions |
+| POST | `/api/v1/me/mfa/backup-codes` | session | Replace the backup codes: `{"password":"...","code":"..."}` returns ten new ones, once |
+| POST | `/api/v1/me/mfa/disable` | session | Turn it off: `{"password":"...","code":"..."}` takes a code or a backup code, and signs out your other sessions |
 | GET | `/users` | admin | Accounts, with their playlist counts |
 | POST | `/users` | admin | Create an account: `{"username":"...","password":"...","role":"user"}` |
 | PATCH | `/users/{id}` | admin | `{"disabled":true}` and/or `{"password":"..."}` |

@@ -58,6 +58,7 @@ def routes():
         "handleV1": ("session", True, False),
         "handleBoth": ("session", True, True),
         "publicBoth": ("none", True, True),
+        "publicV1": ("none", True, False),
         "adminBoth": ("admin", True, True),
         "adminV1": ("admin", True, False),
     }

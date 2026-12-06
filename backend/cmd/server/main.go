@@ -88,7 +88,8 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 	// Two-step verification must never be skipped: with an account enrolled and
 	// the key that opens its secret missing, the server does not start. Nothing
 	// happens when nobody is enrolled.
-	if _, err := prepareMFA(cfg, database, logger); err != nil {
+	mfaKeys, err := prepareMFA(cfg, database, logger)
+	if err != nil {
 		return err
 	}
 
@@ -185,6 +186,7 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 		Hasher:         hasher,
 		SetupCode:      setupCode,
 		TrustedProxies: cfg.TrustedProxies,
+		MFAKeys:        mfaKeys,
 	})
 
 	ln, err := net.Listen("tcp", cfg.Addr())

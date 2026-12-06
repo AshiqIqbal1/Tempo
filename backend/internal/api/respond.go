@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // apiError is an error with the HTTP status, stable code and human-readable
@@ -19,6 +20,16 @@ type apiError struct {
 	message string
 	cause   error
 	header  http.Header // extra response headers, such as Retry-After
+	// challenge is the one-time sign-in challenge of a 401 mfa_required answer.
+	// It is sent beside the error, not inside it.
+	challenge *mfaChallenge
+}
+
+// mfaChallenge is what a client needs to answer the second step of a sign-in:
+// the opaque token, and when the server stops accepting it.
+type mfaChallenge struct {
+	token   string
+	expires time.Time
 }
 
 func (e *apiError) Error() string {
@@ -49,6 +60,10 @@ func internalError(cause error) *apiError {
 
 type errorBody struct {
 	Error errorDetail `json:"error"`
+	// MFAToken and MFAExpiresAt are set only on a 401 mfa_required answer, which
+	// carries the challenge for the code step next to the error.
+	MFAToken     string     `json:"mfa_token,omitempty"`
+	MFAExpiresAt *time.Time `json:"mfa_expires_at,omitempty"`
 }
 
 type errorDetail struct {
@@ -69,7 +84,12 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	for k, v := range ae.header {
 		w.Header()[k] = v
 	}
-	_ = writeJSON(w, r, ae.status, errorBody{errorDetail{Code: ae.code, Message: ae.message}})
+	body := errorBody{Error: errorDetail{Code: ae.code, Message: ae.message}}
+	if ae.challenge != nil {
+		expires := ae.challenge.expires.UTC()
+		body.MFAToken, body.MFAExpiresAt = ae.challenge.token, &expires
+	}
+	_ = writeJSON(w, r, ae.status, body)
 }
 
 const (

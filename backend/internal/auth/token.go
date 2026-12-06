@@ -50,7 +50,17 @@ func NewCode() (string, error) {
 
 // normalizeCode makes what a person typed comparable: upper case, without
 // separators, with Crockford's look-alike characters mapped (O to 0, I and L to 1).
+//
+// A code is ASCII. Anything with a byte outside ASCII normalizes to the empty
+// string, which is no code, instead of being upper-cased first: that would fold
+// a few letters into the alphabet (the dotless i becomes I and then 1, the long
+// s becomes S), and a code typed with them would match one it does not spell.
 func normalizeCode(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return ""
+		}
+	}
 	var sb strings.Builder
 	for _, r := range strings.ToUpper(s) {
 		switch r {

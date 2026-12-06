@@ -22,7 +22,15 @@ var (
 	ErrInviteInvalid = errors.New("invite code is not valid")
 )
 
+// userColumns are the columns an insert returns and every read starts with.
 const userColumns = "id, username, role, created_at, disabled_at"
+
+// mfaOn is a select expression that says whether an account has two-step
+// verification on, for the row of the users table that goes by alias. An
+// enrolment that was started and not confirmed does not count.
+func mfaOn(alias string) string {
+	return "EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = " + alias + ".id AND m.confirmed_at IS NOT NULL)"
+}
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -35,6 +43,16 @@ func scanUser(r rowScanner, extra ...any) (models.User, error) {
 	err := r.Scan(append([]any{&u.ID, &u.Username, &u.Role, &created, &disabled}, extra...)...)
 	u.CreatedAt = time.Unix(created, 0).UTC()
 	u.Disabled = disabled.Valid
+	return u, err
+}
+
+// scanAccount is scanUser for a row that also selects mfaOn right after the
+// user columns, so that the user it returns knows whether two-step verification
+// is on. extra are the columns after that.
+func scanAccount(r rowScanner, extra ...any) (models.User, error) {
+	var on bool
+	u, err := scanUser(r, append([]any{&on}, extra...)...)
+	u.MFAEnabled = on
 	return u, err
 }
 
@@ -104,7 +122,7 @@ func (db *DB) CreateFirstAdmin(username, passwordHash string, now time.Time) (mo
 // password hash. It returns sql.ErrNoRows if there is none.
 func (db *DB) GetUserCredentials(username string) (models.User, string, error) {
 	var hash string
-	u, err := scanUser(db.read.QueryRow("SELECT "+userColumns+", password_hash FROM users WHERE username = ?", username), &hash)
+	u, err := scanAccount(db.read.QueryRow("SELECT "+userColumns+", "+mfaOn("users")+", password_hash FROM users WHERE username = ?", username), &hash)
 	if err != nil {
 		return models.User{}, "", err
 	}
@@ -113,14 +131,14 @@ func (db *DB) GetUserCredentials(username string) (models.User, string, error) {
 
 // GetUser returns the account with this id, or sql.ErrNoRows.
 func (db *DB) GetUser(id int64) (models.User, error) {
-	return scanUser(db.read.QueryRow("SELECT "+userColumns+" FROM users WHERE id = ?", id))
+	return scanAccount(db.read.QueryRow("SELECT "+userColumns+", "+mfaOn("users")+" FROM users WHERE id = ?", id))
 }
 
 // ListUsers returns every account, oldest first, with the number of
 // playlists each owns.
 func (db *DB) ListUsers() ([]models.UserListItem, error) {
 	rows, err := db.read.Query(`
-		SELECT u.id, u.username, u.role, u.created_at, u.disabled_at,
+		SELECT u.id, u.username, u.role, u.created_at, u.disabled_at, ` + mfaOn("u") + `,
 		       (SELECT COUNT(*) FROM playlists p WHERE p.owner_id = u.id)
 		FROM users u
 		ORDER BY u.id`)
@@ -129,7 +147,7 @@ func (db *DB) ListUsers() ([]models.UserListItem, error) {
 	}
 	return collect(rows, func(rows *sql.Rows) (models.UserListItem, error) {
 		var n int
-		u, err := scanUser(rows, &n)
+		u, err := scanAccount(rows, &n)
 		return models.UserListItem{User: u, PlaylistCount: n}, err
 	})
 }
@@ -234,13 +252,36 @@ func (db *DB) CreateSession(s NewSession) error {
 	return err
 }
 
+// CreatePasswordSession stores the session of a sign-in that had only the
+// password, and reports whether it did. It stores nothing, and reports false,
+// when the account has two-step verification on, so a sign-in can never turn a
+// password into a session for an account that needs a code.
+//
+// The check and the insert are one statement, and writes are serialised, so the
+// insert lands either before a confirmation of two-step verification, which then
+// ends it with the other sessions, or after, and is refused. That closes the gap
+// a sign-in has between reading the account and writing its session, which is as
+// long as the password check.
+func (db *DB) CreatePasswordSession(s NewSession) (bool, error) {
+	res, err := db.write.Exec(`
+		INSERT INTO sessions (token_hash, user_id, created_at, last_used_at, expires_at, device_name)
+		SELECT ?, ?, ?, ?, ?, ?
+		WHERE NOT EXISTS (SELECT 1 FROM user_mfa WHERE user_id = ? AND confirmed_at IS NOT NULL)`,
+		s.TokenHash, s.UserID, s.CreatedAt.Unix(), s.CreatedAt.Unix(), s.ExpiresAt.Unix(), s.DeviceName, s.UserID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // GetSession returns the user a session belongs to. It returns sql.ErrNoRows
 // when there is no such session, it has expired at now, or its user is
 // disabled. The lookup is an indexed read that never waits for a writer.
 func (db *DB) GetSession(tokenHash []byte, now time.Time) (models.User, SessionInfo, error) {
 	var lastUsed, expires int64
-	u, err := scanUser(db.read.QueryRow(`
-		SELECT u.id, u.username, u.role, u.created_at, u.disabled_at, s.last_used_at, s.expires_at
+	u, err := scanAccount(db.read.QueryRow(`
+		SELECT u.id, u.username, u.role, u.created_at, u.disabled_at, `+mfaOn("u")+`, s.last_used_at, s.expires_at
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled_at IS NULL`,
