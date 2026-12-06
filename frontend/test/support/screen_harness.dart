@@ -60,8 +60,16 @@ TrackModel track(
   String artist = 'Artist',
   String album = 'Album',
   Object? accent = _absent,
+  double duration = 180,
 }) => TrackModel.tryParse(
-  trackJson(id, title: title, artist: artist, album: album, accent: accent),
+  trackJson(
+    id,
+    title: title,
+    artist: artist,
+    album: album,
+    accent: accent,
+    duration: duration,
+  ),
 )!;
 
 http.Response jsonResponse(Object? body, [int status = 200]) =>
@@ -124,6 +132,9 @@ class FakeHandler extends TempoAudioHandler {
   int skipsPrevious = 0;
   int loopCycles = 0;
   int removed = -1;
+
+  /// How many times the queue was cleared.
+  int clears = 0;
 
   /// When set, a removal reaches the player's index and order only once this
   /// completes, as the native player reports removals asynchronously. The
@@ -249,6 +260,16 @@ class FakeHandler extends TempoAudioHandler {
 
   @override
   void cycleLoopMode() => loopCycles++;
+
+  @override
+  Future<void> clearQueue() async {
+    clears++;
+    fakeTracks = [];
+    fakeIndex = 0;
+    _seenOrder = null;
+    mediaItem.add(null);
+    queue.add(const []);
+  }
 
   @override
   void toggleShuffle() => shuffles++;

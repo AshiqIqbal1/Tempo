@@ -1,17 +1,25 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tempo/src/api/media_urls.dart';
 import 'package:tempo/src/audio/handler.dart';
 import 'package:tempo/src/data/providers.dart';
 import 'package:tempo/src/models/track.dart';
 import 'package:tempo/src/services/service.dart';
 import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/widgets/queue_ask.dart';
+import 'package:tempo/src/widgets/queue_now_playing.dart';
+import 'package:tempo/src/widgets/queue_row.dart';
+import 'package:tempo/src/widgets/queue_time.dart';
+import 'package:tempo/src/widgets/queue_tools.dart';
 import 'package:tempo/src/widgets/sheet_handle.dart';
-import 'package:tempo/src/widgets/track_row.dart';
+import 'package:tempo/src/widgets/wash.dart';
 import 'package:just_audio/just_audio.dart';
 
-/// The queue: what is playing and what comes next. Tap a song to jump to it,
-/// swipe it away to take it out of the queue.
+/// The queue: what is playing and what comes next. Shuffle, repeat and clear
+/// sit under the title, the playing song has its own pause and next, and each
+/// song shows its length. Tap a song to jump to it, tap its X or swipe it away
+/// to take it out of the queue.
 class QueueSheet extends ConsumerStatefulWidget {
   const QueueSheet({super.key});
 
@@ -66,8 +74,6 @@ class _QueueSheetState extends ConsumerState<QueueSheet> {
   Widget build(BuildContext context) {
     final handler = ref.read(audioHandlerProvider);
     final thumbnails = ref.watch(mediaUrlsProvider);
-    const t = TempoTokens.type;
-    const sp = TempoTokens.space;
     final c = context.colors;
     final height =
         MediaQuery.of(context).size.height *
@@ -83,143 +89,32 @@ class _QueueSheetState extends ConsumerState<QueueSheet> {
             color: c.surface1,
             borderRadius: TempoTokens.radius.sheetTop,
           ),
-          child: StreamBuilder<MediaItem?>(
-            stream: handler.mediaItem,
-            initialData: handler.mediaItem.valueOrNull,
-            builder: (context, _) => StreamBuilder<List<MediaItem>>(
-              stream: handler.queue,
-              initialData: handler.queue.valueOrNull,
-              builder: (context, _) => StreamBuilder<LoopMode>(
-                stream: handler.player.loopModeStream,
-                builder: (context, loopSnap) {
-                  _sync(handler);
-                  final current = _current;
-                  final upcoming = _upcoming;
-                  // What actually plays next. Repeat one replays the current
-                  // song and repeat all wraps to the start, so it may not be
-                  // the first upcoming row.
-                  final currentIndex = _currentIndex;
-                  final next = nextToPlay(
-                    loopSnap.data ?? LoopMode.off,
-                    current == null || currentIndex == null
-                        ? null
-                        : QueueEntry(currentIndex, current),
-                    upcoming,
-                    _first,
-                  );
-                  final nextIsListed =
-                      next != null &&
-                      upcoming.isNotEmpty &&
-                      upcoming.first.index == next.index;
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Center(child: SheetHandle()),
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          TempoTokens.size.gutter,
-                          sp.sm,
-                          TempoTokens.size.gutter,
-                          sp.xs,
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Semantics(
-                                header: true,
-                                child: Text(
-                                  'Queue',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: t.titleMedium.copyWith(color: c.text),
-                                ),
-                              ),
-                            ),
-                            Text(
-                              '${upcoming.length} upcoming',
-                              style: t.bodySmall.copyWith(
-                                color: c.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (current != null) ...[
-                        _SectionLabel('Now playing'),
-                        Padding(
-                          key: const Key('queue-now-playing'),
-                          padding: EdgeInsets.symmetric(
-                            horizontal: sp.sm,
-                            vertical: sp.xxs,
-                          ),
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: Color.alphaBlend(
-                                context.accent.color.withValues(
-                                  alpha: TempoTokens.wash.tintSoft,
-                                ),
-                                c.surface1,
-                              ),
-                              borderRadius: TempoTokens.radius.cardAll,
-                            ),
-                            child: TrackRow(
-                              title: current.title,
-                              subtitle: current.artist,
-                              coverUrl: thumbnails
-                                  .thumbnailFor(current)
-                                  .toString(),
-                              coverAccent: current.accent,
-                              playing: true,
-                            ),
-                          ),
-                        ),
-                      ],
-                      _SectionLabel('Next up'),
-                      Expanded(
-                        child: next == null
-                            ? Center(
-                                child: Text(
-                                  'Nothing up next',
-                                  style: t.body.copyWith(
-                                    color: c.textSecondary,
-                                  ),
-                                ),
-                              )
-                            : ListView(
-                                children: [
-                                  if (!nextIsListed)
-                                    _QueueRow(
-                                      track: next.track,
-                                      thumbnailUrl: thumbnails
-                                          .thumbnailFor(next.track)
-                                          .toString(),
-                                      highlight: true,
-                                      onTap: () {
-                                        handler.skipToIndex(next.index);
-                                        Navigator.pop(context);
-                                      },
-                                    ),
-                                  for (final entry in upcoming)
-                                    _QueueRow(
-                                      track: entry.track,
-                                      thumbnailUrl: thumbnails
-                                          .thumbnailFor(entry.track)
-                                          .toString(),
-                                      highlight:
-                                          nextIsListed &&
-                                          entry == upcoming.first,
-                                      onTap: () {
-                                        handler.skipToIndex(entry.index);
-                                        Navigator.pop(context);
-                                      },
-                                      onRemove: () => _remove(handler, entry),
-                                    ),
-                                ],
-                              ),
-                      ),
-                    ],
-                  );
-                },
+          // The wash is a rectangle, so it is cut to the sheet's rounded top.
+          child: ClipRRect(
+            borderRadius: TempoTokens.radius.sheetTop,
+            child: AccentWash.header(
+              key: const Key('queue-wash'),
+              height: TempoTokens.size.queueWashHeight,
+              strength: TempoTokens.wash.soft,
+              child: StreamBuilder<MediaItem?>(
+                stream: handler.mediaItem,
+                initialData: handler.mediaItem.valueOrNull,
+                builder: (context, _) => StreamBuilder<List<MediaItem>>(
+                  stream: handler.queue,
+                  initialData: handler.queue.valueOrNull,
+                  builder: (context, _) => StreamBuilder<LoopMode>(
+                    stream: handler.player.loopModeStream,
+                    builder: (context, loopSnap) {
+                      _sync(handler);
+                      return _content(
+                        context,
+                        handler,
+                        thumbnails,
+                        loopSnap.data ?? LoopMode.off,
+                      );
+                    },
+                  ),
+                ),
               ),
             ),
           ),
@@ -227,15 +122,145 @@ class _QueueSheetState extends ConsumerState<QueueSheet> {
       ),
     );
   }
+
+  Widget _content(
+    BuildContext context,
+    TempoAudioHandler handler,
+    MediaUrls thumbnails,
+    LoopMode loop,
+  ) {
+    const t = TempoTokens.type;
+    const sp = TempoTokens.space;
+    final c = context.colors;
+    final current = _current;
+    final upcoming = _upcoming;
+    // What actually plays next. Repeat one replays the current song and
+    // repeat all wraps to the start, so it may not be the first upcoming row.
+    final currentIndex = _currentIndex;
+    final next = nextToPlay(
+      loop,
+      current == null || currentIndex == null
+          ? null
+          : QueueEntry(currentIndex, current),
+      upcoming,
+      _first,
+    );
+    final nextIsListed =
+        next != null &&
+        upcoming.isNotEmpty &&
+        upcoming.first.index == next.index;
+    // Left out when any upcoming song has no length, rather than adding up
+    // a total that is too small.
+    final total = queueMinutesLabel([for (final e in upcoming) e.track]);
+    final countLabel = total == null
+        ? '${upcoming.length} upcoming'
+        : '${upcoming.length} upcoming \u00b7 $total';
+    // The songs the assistant is told about when asked for more.
+    final askAbout = [
+      for (final e in upcoming) e.track,
+      if (upcoming.isEmpty && next != null) next.track,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Center(child: SheetHandle()),
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            TempoTokens.size.gutter,
+            sp.sm,
+            TempoTokens.size.gutter,
+            sp.xs,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    'Queue',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.titleMedium.copyWith(color: c.text),
+                  ),
+                ),
+              ),
+              Text(
+                countLabel,
+                style: t.bodySmall.copyWith(color: c.textSecondary),
+              ),
+            ],
+          ),
+        ),
+        // With nothing playing and nothing queued there is nothing to act on.
+        if (current != null || next != null) QueueTools(handler: handler),
+        if (current != null) ...[
+          _SectionLabel('Now playing'),
+          QueueNowPlaying(
+            handler: handler,
+            track: current,
+            coverUrl: thumbnails.thumbnailFor(current).toString(),
+          ),
+        ],
+        _SectionLabel('Next up', trailing: upcoming.isEmpty ? null : total),
+        Expanded(
+          child: next == null
+              ? Center(
+                  child: Text(
+                    'Nothing up next',
+                    style: t.body.copyWith(color: c.textSecondary),
+                  ),
+                )
+              : ListView(
+                  padding: EdgeInsets.only(
+                    bottom: MediaQuery.paddingOf(context).bottom + sp.md,
+                  ),
+                  children: [
+                    if (!nextIsListed)
+                      QueueRow(
+                        track: next.track,
+                        thumbnailUrl: thumbnails
+                            .thumbnailFor(next.track)
+                            .toString(),
+                        highlight: true,
+                        onTap: () {
+                          handler.skipToIndex(next.index);
+                          Navigator.pop(context);
+                        },
+                      ),
+                    for (final entry in upcoming)
+                      QueueRow(
+                        track: entry.track,
+                        thumbnailUrl: thumbnails
+                            .thumbnailFor(entry.track)
+                            .toString(),
+                        highlight: nextIsListed && entry == upcoming.first,
+                        onTap: () {
+                          handler.skipToIndex(entry.index);
+                          Navigator.pop(context);
+                        },
+                        onRemove: () => _remove(handler, entry),
+                      ),
+                    QueueAskCard(tracks: askAbout),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
 }
 
 class _SectionLabel extends StatelessWidget {
-  const _SectionLabel(this.text);
+  const _SectionLabel(this.text, {this.trailing});
 
   final String text;
 
+  /// Small text at the right end of the label, such as the total time.
+  final String? trailing;
+
   @override
   Widget build(BuildContext context) {
+    final secondary = context.colors.textSecondary;
+    final trailing = this.trailing;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         TempoTokens.size.gutter,
@@ -243,95 +268,23 @@ class _SectionLabel extends StatelessWidget {
         TempoTokens.size.gutter,
         TempoTokens.space.xxs,
       ),
-      child: Text(
-        text.toUpperCase(),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TempoTokens.type.label.copyWith(
-          color: context.colors.textSecondary,
-        ),
-      ),
-    );
-  }
-}
-
-class _QueueRow extends StatelessWidget {
-  const _QueueRow({
-    required this.track,
-    required this.thumbnailUrl,
-    required this.onTap,
-    this.onRemove,
-    this.highlight = false,
-  });
-
-  final TrackModel track;
-  final String thumbnailUrl;
-  final VoidCallback onTap;
-
-  /// Null for a row that repeats a song already in the queue, which cannot
-  /// be swiped away.
-  final VoidCallback? onRemove;
-
-  /// Marks the song that plays next.
-  final bool highlight;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    Widget row = TrackRow(
-      title: track.title,
-      subtitle: track.artist,
-      coverUrl: thumbnailUrl,
-      coverAccent: track.accent,
-      trailing: Icon(Icons.drag_indicator_rounded, color: c.textTertiary),
-      onTap: onTap,
-    );
-    if (highlight) {
-      row = Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: TempoTokens.space.sm,
-          vertical: TempoTokens.space.xxs,
-        ),
-        child: DecoratedBox(
-          key: const Key('queue-next-highlight'),
-          decoration: BoxDecoration(
-            color: Color.alphaBlend(
-              context.accent.color.withValues(alpha: TempoTokens.wash.tintSoft),
-              c.surface1,
-            ),
-            borderRadius: TempoTokens.radius.cardAll,
-          ),
-          child: row,
-        ),
-      );
-    }
-    if (onRemove == null) return row;
-    return Dismissible(
-      key: ValueKey('queue_${track.id}'),
-      direction: DismissDirection.endToStart,
-      background: ColoredBox(
-        key: const Key('queue-remove-bg'),
-        color: c.danger,
-        child: Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: Padding(
-            padding: EdgeInsets.only(right: TempoTokens.size.gutter),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.delete_rounded, color: c.onAccentDark),
-                SizedBox(width: TempoTokens.space.xs),
-                Text(
-                  'Remove',
-                  style: TempoTokens.type.chip.copyWith(color: c.onAccentDark),
-                ),
-              ],
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              text.toUpperCase(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TempoTokens.type.label.copyWith(color: secondary),
             ),
           ),
-        ),
+          if (trailing != null)
+            Text(
+              trailing,
+              style: TempoTokens.type.bodySmall.copyWith(color: secondary),
+            ),
+        ],
       ),
-      onDismissed: (_) => onRemove!(),
-      child: row,
     );
   }
 }

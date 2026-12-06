@@ -6,12 +6,15 @@ import 'package:just_audio/just_audio.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/widgets/cover.dart';
 import 'package:tempo/src/widgets/queue_view.dart';
+import 'package:tempo/src/widgets/queue_row.dart';
+import 'package:tempo/src/widgets/queue_tools.dart';
 import 'package:tempo/src/widgets/track_row.dart';
+import 'package:tempo/src/widgets/wash.dart';
 
 import '../support/screen_harness.dart';
 
-/// S10 Queue. On this branch the list is the handler's `upcomingEntries`;
-/// the shuffle note and Clear need the queue fix and are not drawn.
+/// S10 Queue. The list is the handler's `upcomingEntries`. Every song in
+/// these queues is 3 minutes long, so five upcoming songs are 15 minutes.
 FakeHandler _queue({int playing = 1, int of = 6, bool long = false}) {
   final tracks = [
     for (var i = 1; i <= of; i++)
@@ -60,11 +63,11 @@ void main() {
 
   group('the sheet', () {
     testWidgets(
-      'is 70 percent of the screen with a 28 dp top, surface colour',
+      'is 90 percent of the screen with a 28 dp top, surface colour',
       (tester) async {
         await _open(tester);
         final sheet = find.byKey(const Key('queue-sheet'));
-        expect(tester.getSize(sheet).height, closeTo(800 * 0.7, 1));
+        expect(tester.getSize(sheet).height, closeTo(800 * 0.9, 1));
         final deco =
             tester.widget<DecoratedBox>(sheet).decoration as BoxDecoration;
         expect(deco.color, TempoTokens.colors.surface1);
@@ -80,22 +83,94 @@ void main() {
       );
     });
 
-    testWidgets('title and how many are upcoming', (tester) async {
+    testWidgets('title, how many are upcoming and how long they play', (
+      tester,
+    ) async {
       await _open(tester);
       expect(find.text('Queue'), findsOneWidget);
-      expect(find.text('5 upcoming'), findsOneWidget);
+      expect(find.text('5 upcoming \u00b7 15 min'), findsOneWidget);
     });
 
     testWidgets('one upcoming song is singular', (tester) async {
       await _open(tester, handler: _queue(playing: 1, of: 2));
-      expect(find.text('1 upcoming'), findsOneWidget);
+      expect(find.text('1 upcoming \u00b7 3 min'), findsOneWidget);
     });
 
-    testWidgets('no blur, no Clear, no shuffle claim', (tester) async {
+    testWidgets('the total is left out when a song has no length', (
+      tester,
+    ) async {
+      final tracks = [
+        track(1, title: 'Song 1'),
+        track(2, title: 'Song 2', duration: 0),
+        track(3, title: 'Song 3'),
+      ];
+      final h = FakeHandler()..nowPlaying(tracks[0], queue: tracks);
+      await _open(tester, handler: h);
+      expect(find.text('2 upcoming'), findsOneWidget);
+      expect(find.textContaining(' min'), findsNothing);
+    });
+
+    testWidgets('the total also sits at the right of Next up', (tester) async {
+      await _open(tester);
+      expect(find.text('NEXT UP'), findsOneWidget);
+      expect(find.text('15 min'), findsOneWidget);
+    });
+
+    testWidgets('the Top wash fades 34 percent of the accent over 360 dp', (
+      tester,
+    ) async {
+      await _open(tester);
+      final wash = tester.widget<AccentWash>(
+        find.byKey(const Key('queue-wash')),
+      );
+      expect(wash.height, 360);
+      expect(wash.strength, TempoTokens.wash.soft);
+      expect(TempoTokens.wash.soft, 0.34);
+    });
+
+    testWidgets('shuffle, repeat and clear sit under the title', (
+      tester,
+    ) async {
+      await _open(tester);
+      final tools = find.byType(QueueTools);
+      expect(tools, findsOneWidget);
+      expect(
+        tester.getTopLeft(tools).dy,
+        greaterThan(tester.getBottomLeft(find.text('Queue')).dy),
+      );
+      expect(
+        tester.getBottomLeft(tools).dy,
+        lessThan(tester.getTopLeft(find.text('NOW PLAYING')).dy),
+      );
+      expect(find.text('Shuffle'), findsOneWidget);
+      expect(find.text('Repeat'), findsOneWidget);
+      expect(find.text('Clear'), findsOneWidget);
+    });
+
+    testWidgets('no blur', (tester) async {
       await _open(tester);
       expect(find.byType(BackdropFilter), findsNothing);
-      expect(find.text('Clear'), findsNothing);
-      expect(find.textContaining('Shuffle is on'), findsNothing);
+    });
+
+    testWidgets('clearing from the sheet shows the empty queue', (
+      tester,
+    ) async {
+      final h = _queue();
+      await _open(tester, handler: h);
+      await tester.tap(find.byKey(const Key('queue-clear')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirm-clear-queue')));
+      await tester.pumpAndSettle();
+      expect(h.clears, 1);
+      expect(find.text('Nothing up next'), findsOneWidget);
+      expect(find.text('0 upcoming'), findsOneWidget);
+      expect(find.byType(QueueTools), findsNothing);
+    });
+
+    testWidgets('an empty queue has no buttons to act on', (tester) async {
+      await _open(tester, handler: FakeHandler());
+      expect(find.byType(QueueTools), findsNothing);
+      expect(find.text('Nothing up next'), findsOneWidget);
     });
   });
 
@@ -126,20 +201,55 @@ void main() {
       );
     });
 
-    testWidgets('upcoming songs are cover rows with a drag handle', (
+    testWidgets('upcoming songs show their length and a remove button', (
       tester,
     ) async {
       await _open(tester);
       expect(find.text('NEXT UP'), findsOneWidget);
-      final row = find.widgetWithText(TrackRow, 'Song 2');
-      expect(tester.getSize(row).height, greaterThanOrEqualTo(68));
+      final row = find.widgetWithText(QueueRow, 'Song 2');
+      expect(tester.getSize(row).height, greaterThanOrEqualTo(60));
+      expect(
+        find.descendant(of: row, matching: find.text('3:00')),
+        findsOneWidget,
+      );
       expect(
         find.descendant(
           of: row,
           matching: find.byIcon(Icons.drag_indicator_rounded),
         ),
-        findsOneWidget,
+        findsNothing,
       );
+      final remove = find.byKey(const Key('queue-remove-2'));
+      expect(tester.getSize(remove).width, greaterThanOrEqualTo(44));
+      expect(tester.getSize(remove).height, greaterThanOrEqualTo(44));
+    });
+
+    testWidgets('the remove button takes the song out of the queue', (
+      tester,
+    ) async {
+      final h = _queue();
+      await _open(tester, handler: h);
+      await tester.tap(find.byKey(const Key('queue-remove-4')));
+      await tester.pumpAndSettle();
+      expect(h.removed, 3);
+      expect(find.text('Song 4'), findsNothing);
+      expect(find.text('4 upcoming \u00b7 12 min'), findsOneWidget);
+    });
+
+    testWidgets('the playing card pauses and skips without closing the sheet', (
+      tester,
+    ) async {
+      final h = _queue();
+      await _open(tester, handler: h);
+      h.markPlaying(true);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('queue-now-pause')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('queue-now-next')));
+      await tester.pump();
+      expect(h.pauses, 1);
+      expect(h.skipsNext, 1);
+      expect(find.byType(QueueSheet), findsOneWidget);
     });
 
     testWidgets('tapping an upcoming song jumps to it and closes the sheet', (
@@ -199,7 +309,7 @@ void main() {
         [for (final t in h.fakeTracks) t.title],
         ['Song 1', 'Song 2', 'Song 5', 'Song 6'],
       );
-      expect(find.text('3 upcoming'), findsOneWidget);
+      expect(find.text('3 upcoming \u00b7 9 min'), findsOneWidget);
     });
 
     testWidgets(
@@ -235,14 +345,10 @@ void main() {
 
     group('swipe removal keeps the sheet and the queue in step', () {
       /// The titles under Next up, in the order the sheet lists them.
-      List<String> sheetTitles(WidgetTester tester) {
-        final rows = [
-          for (final w in tester.widgetList<TrackRow>(find.byType(TrackRow)))
-            w.title,
-        ];
-        final playing = find.byKey(const Key('queue-now-playing'));
-        return playing.evaluate().isEmpty ? rows : rows.sublist(1);
-      }
+      List<String> sheetTitles(WidgetTester tester) => [
+        for (final w in tester.widgetList<QueueRow>(find.byType(QueueRow)))
+          w.track.title,
+      ];
 
       /// The titles the player queue holds, in queue order.
       List<String> queueTitles(FakeHandler h) => [
@@ -268,7 +374,7 @@ void main() {
             'Song 5',
             'Song 6',
           ]);
-          expect(find.text('4 upcoming'), findsOneWidget);
+          expect(find.text('4 upcoming \u00b7 12 min'), findsOneWidget);
         },
       );
 
@@ -334,7 +440,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(queueTitles(h), ['Song 1', 'Song 2', 'Song 6']);
           expect(sheetTitles(tester), ['Song 2', 'Song 6']);
-          expect(find.text('2 upcoming'), findsOneWidget);
+          expect(find.text('2 upcoming \u00b7 6 min'), findsOneWidget);
         },
       );
 

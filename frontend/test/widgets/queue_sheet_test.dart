@@ -23,6 +23,6 @@ void main() {
       3,
     ].map((i) => tester.getTopLeft(find.text('Track $i')).dy).toList();
     expect(ys[0] < ys[1] && ys[1] < ys[2], isTrue);
-    expect(find.text('3 upcoming'), findsOneWidget);
+    expect(find.text('3 upcoming \u00b7 9 min'), findsOneWidget);
   });
 }

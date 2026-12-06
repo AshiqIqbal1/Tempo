@@ -32,7 +32,7 @@ If your phone and server aren't on the same network (or your WiFi has AP isolati
 - 11-preset equalizer (Rock, Pop, Jazz, etc.)
 - Server-side shuffle, not limited to loaded tracks
 - Today's Mixes: quick random queues (30/50/100 tracks)
-- Queue view with swipe-to-remove
+- Queue view with Shuffle, Repeat and Clear, each song's length and the total time, a mini Pause and Next on the playing song, a remove button (or swipe) on each song, and a shortcut to ask the assistant for more songs
 - Add to playlist via long-press, swipe a playlist track to remove it
 - Landscape support
 - Ask tab (the assistant) in the middle of the tab bar, with chat and a voice mode, when the server has the assistant switched on

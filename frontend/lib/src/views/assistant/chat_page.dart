@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tempo/src/assistant/ask_request.dart';
 import 'package:tempo/src/assistant/chat_controller.dart';
 import 'package:tempo/src/assistant/chat_state.dart';
 import 'package:tempo/src/assistant/dictation.dart';
@@ -62,6 +63,27 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   void initState() {
     super.initState();
     _text.addListener(() => setState(() {}));
+    ref.listenManual<String?>(assistantAskProvider, (_, prompt) {
+      if (prompt != null) _takeAsk();
+    }, fireImmediately: true);
+  }
+
+  /// Puts a question another screen left (the Queue sheet) in the box, ready
+  /// to send. It waits for the frame because a provider may not change while
+  /// the tree builds, and the box is only there once the page is built.
+  void _takeAsk() {
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        final prompt = ref.read(assistantAskProvider);
+        if (!mounted || prompt == null) return;
+        _text.value = TextEditingValue(
+          text: prompt,
+          selection: TextSelection.collapsed(offset: prompt.length),
+        );
+        _focus.requestFocus();
+        ref.read(assistantAskProvider.notifier).clear();
+      })
+      ..ensureVisualUpdate();
   }
 
   /// Draws the screen again when a used up limit ends, so the banner goes and
