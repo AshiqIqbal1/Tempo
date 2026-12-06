@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tempo/src/assistant/ask_request.dart';
 import 'package:tempo/src/assistant/chat_controller.dart';
@@ -9,17 +8,18 @@ import 'package:tempo/src/assistant/chat_state.dart';
 import 'package:tempo/src/assistant/dictation.dart';
 import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/theme/theme.dart';
+import 'package:tempo/src/views/assistant/assistant_orb.dart';
+import 'package:tempo/src/views/assistant/chat_composer.dart';
+import 'package:tempo/src/views/assistant/chat_empty.dart';
+import 'package:tempo/src/views/assistant/chat_header.dart';
+import 'package:tempo/src/views/assistant/chat_history.dart';
 import 'package:tempo/src/views/assistant/chat_messages.dart';
-import 'package:tempo/src/views/assistant/reset_label.dart';
+import 'package:tempo/src/views/assistant/chat_notices.dart';
 import 'package:tempo/src/views/assistant/voice_page.dart';
+import 'package:tempo/src/views/search.dart';
+import 'package:tempo/src/widgets/wash.dart';
 
 export 'package:tempo/src/views/assistant/reset_label.dart';
-
-const _examples = [
-  'Play something upbeat',
-  'Make a playlist for a rainy Sunday',
-  'Play some jazz',
-];
 
 /// The assistant chat: a thread of messages with cards under them, and a box
 /// to type, speak (microphone) or open voice mode.
@@ -42,7 +42,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   @override
   void initState() {
     super.initState();
-    _text.addListener(() => setState(() {}));
+    // Ask the server how the day stands, so a used up limit shows now and not
+    // only after a message has failed.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_chat.recheck());
+    });
     ref.listenManual<String?>(assistantAskProvider, (_, prompt) {
       if (prompt != null) _takeAsk();
     }, fireImmediately: true);
@@ -66,7 +70,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       ..ensureVisualUpdate();
   }
 
-  /// Draws the screen again when a used up limit ends, so the banner goes and
+  /// Draws the screen again when a used up limit ends, so the panel goes and
   /// the box works without the person having to do anything.
   void _watchLimit(LimitNotice? limit, DateTime now) {
     final end = limit?.resetAt;
@@ -89,12 +93,15 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }
 
   ChatController get _chat => ref.read(chatControllerProvider.notifier);
+  Dictation get _dictation => ref.read(dictationControllerProvider.notifier);
 
   Future<void> _submit([String? given]) async {
     final text = (given ?? _text.text).trim();
     if (text.isEmpty) return;
+    // A reply is on its way: keep what was typed for after it.
+    if (ref.read(chatControllerProvider).busy) return;
     _text.clear();
-    ref.read(dictationControllerProvider.notifier).clear();
+    _dictation.clear();
     await _chat.send(text);
   }
 
@@ -107,8 +114,39 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     }
   }
 
+  // Never watch the voice controller here: it ends when voice mode closes, and
+  // a watch from this page would keep it alive.
   void _openVoice() {
     Navigator.of(context, rootNavigator: true).push(voicePageRoute(context));
+  }
+
+  void _openSearch(String query) {
+    Navigator.of(
+      context,
+      rootNavigator: true,
+    ).push(MaterialPageRoute<void>(builder: (_) => _SearchRoute(query: query)));
+  }
+
+  void _newChat() {
+    _chat.newChat();
+    _dictation.clear();
+  }
+
+  /// The words the recognizer ends with go into the box, to read, fix and send.
+  void _takeDictation(DictationState? prev, DictationState next) {
+    if (next.listening || next.text.isEmpty) return;
+    final stopped = prev?.listening ?? false;
+    if (!stopped && next.text == prev?.text) return;
+    _text.value = TextEditingValue(
+      text: next.text,
+      selection: TextSelection.collapsed(offset: next.text.length),
+    );
+    // The words live in the box now. Dropping them from the recognizer keeps
+    // them from coming back over what the person edits, if the mic is used
+    // again and hears nothing.
+    scheduleMicrotask(() {
+      if (mounted) _dictation.clear();
+    });
   }
 
   @override
@@ -116,16 +154,15 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final chat = ref.watch(chatControllerProvider);
     final dictation = ref.watch(dictationControllerProvider);
     final now = ref.watch(assistantNowProvider)();
-    ref.listen<DictationState>(dictationControllerProvider, (prev, next) {
-      if (next.text.isNotEmpty && next.text != prev?.text) {
-        _text.value = TextEditingValue(
-          text: next.text,
-          selection: TextSelection.collapsed(offset: next.text.length),
-        );
+    final status = ref.watch(assistantAvailabilityProvider).status;
+    ref.listen<DictationState>(dictationControllerProvider, _takeDictation);
+    ref.listen<AsyncValue<bool>>(deviceOfflineProvider, (prev, next) {
+      // The controller clears its own offline flag, so this is the moment to
+      // ask the server again whether the day's answers are used up.
+      if (prev?.valueOrNull == true && next.valueOrNull == false) {
+        unawaited(_chat.recheck());
       }
     });
-    final c = context.colors;
-    const t = TempoTokens.type;
     const sp = TempoTokens.space;
     final gutter = TempoTokens.size.gutter;
     _watchLimit(chat.limit, now);
@@ -133,284 +170,150 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         ? chat.limit
         : null;
     final blocked = chat.offline || limit != null;
-    final maxChars =
-        ref.watch(assistantAvailabilityProvider).status?.messageChars ?? 2000;
-    final canSend = _text.text.trim().isNotEmpty;
+    final block = chat.offline
+        ? ComposerBlock.offline
+        : limit != null
+        ? ComposerBlock.limit
+        : ComposerBlock.none;
+    final blockedHint = chat.offline
+        ? 'Ask again when you are back online'
+        : askAgainLabel(context, now, limit?.resetAt);
     final lastIndex = chat.messages.length - 1;
-
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      resizeToAvoidBottomInset: false,
-      body: SafeArea(
-        bottom: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: TempoTokens.size.maxContentWidth,
-            ),
-            child: Column(
-              children: [
-                Padding(
-                  padding: EdgeInsets.fromLTRB(gutter, sp.sm, sp.xs, 0),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Semantics(
-                          header: true,
-                          child: Text(
-                            'Assistant',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.titleLarge.copyWith(color: c.text),
-                          ),
-                        ),
-                      ),
-                      if (chat.messages.isNotEmpty)
-                        IconButton(
-                          key: const Key('assistant-new-chat'),
-                          tooltip: 'New chat',
-                          onPressed: () {
-                            _chat.newChat();
-                            ref
-                                .read(dictationControllerProvider.notifier)
-                                .clear();
-                          },
-                          icon: const Icon(Icons.add_comment_outlined),
-                        ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: chat.messages.isEmpty
-                      ? _EmptyChat(
-                          blocked: blocked,
-                          onExample: (text) => unawaited(_submit(text)),
-                        )
-                      : ListView.builder(
-                          reverse: true,
-                          padding: EdgeInsets.fromLTRB(
-                            gutter,
-                            sp.sm,
-                            gutter,
-                            sp.sm,
-                          ),
-                          itemCount: chat.messages.length,
-                          itemBuilder: (context, i) {
-                            final index = lastIndex - i;
-                            final message = chat.messages[index];
-                            return ChatMessageView(
-                              key: ValueKey(message.id),
-                              message: message,
-                              isLast: index == lastIndex,
-                              busy: chat.busy,
-                              undoableId: chat.undoableId,
-                              onPlay: (cards, at) =>
-                                  unawaited(_play(cards, at)),
-                              onUndo: (id) => unawaited(_chat.undo(id)),
-                              onSave: (draftId) => unawaited(
-                                _chat.saveDraft(message.id, draftId),
-                              ),
-                              onDiscard: (draftId) =>
-                                  _chat.discardDraft(message.id, draftId),
-                              onRetry: () => unawaited(_chat.retry()),
-                              onNone: () => unawaited(_submit('None of these')),
-                              onSearchAll: (query) {},
-                              onSongsLike: (query) =>
-                                  unawaited(_submit('Songs like $query')),
-                              onUseSearch: widget.onUseSearch,
-                              onCommand: (text) => unawaited(_chat.send(text)),
-                            );
-                          },
-                        ),
-                ),
-                if (chat.offline)
-                  _Banner(
-                    key: const Key('assistant-offline-banner'),
-                    icon: Icons.cloud_off_rounded,
-                    lines: const [
-                      "You're offline. Pause, Next, Previous and Shuffle "
-                          'still work.',
-                    ],
-                  ),
-                if (limit != null)
-                  _Banner(
-                    key: const Key('assistant-limit-banner'),
-                    icon: Icons.hourglass_bottom_rounded,
-                    lines: [
-                      limit.message,
-                      if (limit.resetAt != null)
-                        resetLabel(context, now, limit.resetAt!),
-                    ],
-                    action: TextButton(
-                      key: const Key('assistant-use-search'),
-                      onPressed: widget.onUseSearch,
-                      child: const Text('Use search'),
-                    ),
-                  ),
-                if (chat.suggestNewChat)
-                  _Banner(
-                    key: const Key('assistant-new-chat-hint'),
-                    icon: Icons.add_comment_outlined,
-                    lines: const [
-                      'This chat is getting long. Start a new one for better '
-                          'answers.',
-                    ],
-                    onTap: _chat.newChat,
-                  ),
-                if (dictation.notice != null)
-                  _Notice(
-                    text: dictation.notice!,
-                    action: dictation.canOpenSettings
-                        ? TextButton(
-                            key: const Key('assistant-mic-settings'),
-                            onPressed: () => unawaited(
-                              ref
-                                  .read(dictationControllerProvider.notifier)
-                                  .openSettings(),
-                            ),
-                            child: const Text('Open settings'),
-                          )
-                        : null,
-                  ),
-                Padding(
-                  padding: EdgeInsets.fromLTRB(gutter, sp.xs, gutter, sp.sm),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          key: const Key('assistant-input'),
-                          controller: _text,
-                          focusNode: _focus,
-                          minLines: 1,
-                          maxLines: 5,
-                          maxLength: maxChars,
-                          maxLengthEnforcement: MaxLengthEnforcement.enforced,
-                          keyboardType: TextInputType.multiline,
-                          textInputAction: TextInputAction.send,
-                          textCapitalization: TextCapitalization.sentences,
-                          onSubmitted: (_) => unawaited(_submit()),
-                          style: t.body.copyWith(color: c.text),
-                          decoration: InputDecoration(
-                            counterText: '',
-                            hintText: blocked
-                                ? 'Pause, Next, Previous or Shuffle'
-                                : 'Ask for music',
-                            border: OutlineInputBorder(
-                              borderRadius: TempoTokens.radius.pillAll,
-                              borderSide: BorderSide.none,
-                            ),
-                            suffixIcon: IconButton(
-                              key: const Key('assistant-mic'),
-                              tooltip: dictation.listening
-                                  ? 'Stop listening'
-                                  : 'Speak',
-                              onPressed: () => unawaited(
-                                ref
-                                    .read(dictationControllerProvider.notifier)
-                                    .toggle(),
-                              ),
-                              icon: Icon(
-                                dictation.listening
-                                    ? Icons.mic_rounded
-                                    : Icons.mic_none_rounded,
-                                color: dictation.listening
-                                    ? context.accent.color
-                                    : c.textSecondary,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      SizedBox(width: sp.xxs),
-                      IconButton(
-                        key: const Key('assistant-voice'),
-                        tooltip: 'Voice mode',
-                        onPressed: _openVoice,
-                        icon: const Icon(Icons.graphic_eq_rounded),
-                      ),
-                      if (chat.busy)
-                        IconButton.filled(
-                          key: const Key('assistant-stop'),
-                          tooltip: 'Stop',
-                          onPressed: _chat.cancel,
-                          icon: const Icon(Icons.stop_rounded),
-                        )
-                      else
-                        IconButton.filled(
-                          key: const Key('assistant-send'),
-                          tooltip: 'Send',
-                          onPressed: canSend
-                              ? () => unawaited(_submit())
-                              : null,
-                          icon: const Icon(Icons.arrow_upward_rounded),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    final orbMood = dictation.listening
+        ? AssistantOrbMood.listening
+        : chat.busy
+        ? AssistantOrbMood.thinking
+        : AssistantOrbMood.idle;
+    // The limit is said once. If the thread already has its card, nothing
+    // else repeats it.
+    final limitToldInThread = chat.messages.any(
+      (m) => m.error?.kind == ChatErrorKind.limit,
     );
-  }
-}
 
-class _EmptyChat extends StatelessWidget {
-  const _EmptyChat({required this.blocked, required this.onExample});
-
-  final bool blocked;
-  final void Function(String text) onExample;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    const t = TempoTokens.type;
-    const sp = TempoTokens.space;
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+    return AccentWash.header(
+      height: TempoTokens.size.washHeight,
+      strength: TempoTokens.wash.soft,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        resizeToAvoidBottomInset: false,
+        body: SafeArea(
+          bottom: false,
           child: Center(
-            child: Padding(
-              padding: EdgeInsets.all(sp.lg),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: TempoTokens.size.maxContentWidth,
+              ),
               child: Column(
-                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.auto_awesome_rounded,
-                    size: TempoTokens.size.iconLarge,
-                    color: context.accent.color,
+                  ChatHeader(
+                    providerName: assistantProviderName(status?.provider),
+                    listening: dictation.listening,
+                    orbMood: orbMood,
+                    level: dictation.level,
+                    showNewChat: chat.messages.isNotEmpty,
+                    onVoice: _openVoice,
+                    onHistory: () => unawaited(showChatHistory(context)),
+                    onNewChat: _newChat,
                   ),
-                  SizedBox(height: sp.sm),
-                  Text(
-                    'What do you want to hear?',
-                    textAlign: TextAlign.center,
-                    style: t.titleMedium.copyWith(color: c.text),
-                  ),
-                  SizedBox(height: sp.xxs),
-                  Text(
-                    'Ask in your own words, by typing or talking.',
-                    textAlign: TextAlign.center,
-                    style: t.bodySmall.copyWith(color: c.textSecondary),
-                  ),
-                  if (!blocked) ...[
-                    SizedBox(height: sp.md),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      spacing: sp.xs,
-                      runSpacing: sp.xs,
-                      children: [
-                        for (var i = 0; i < _examples.length; i++)
-                          ActionChip(
-                            key: Key('assistant-example-$i'),
-                            label: Text(_examples[i]),
-                            onPressed: () => onExample(_examples[i]),
+                  Expanded(
+                    child: chat.messages.isEmpty
+                        ? EmptyChat(
+                            provider: status?.provider,
+                            blocked: blocked,
+                            micNotice: dictation.notice != null,
+                            liveWords: dictation.listening
+                                ? dictation.text
+                                : null,
+                            onAsk: (text) => unawaited(_submit(text)),
+                          )
+                        : ListView.builder(
+                            reverse: true,
+                            padding: EdgeInsets.fromLTRB(
+                              gutter,
+                              sp.sm,
+                              gutter,
+                              sp.sm,
+                            ),
+                            // The words being said sit under the last
+                            // message, which is the start of a reversed list.
+                            itemCount:
+                                chat.messages.length +
+                                (dictation.listening ? 1 : 0),
+                            itemBuilder: (context, i) {
+                              if (dictation.listening) {
+                                if (i == 0) {
+                                  return Padding(
+                                    padding: EdgeInsets.only(bottom: sp.sm),
+                                    child: LiveWordsBubble(
+                                      text: dictation.text,
+                                      listening: true,
+                                    ),
+                                  );
+                                }
+                                i--;
+                              }
+                              final index = lastIndex - i;
+                              final message = chat.messages[index];
+                              return ChatMessageView(
+                                key: ValueKey(message.id),
+                                message: message,
+                                isLast: index == lastIndex,
+                                busy: chat.busy,
+                                undoableId: chat.undoableId,
+                                onPlay: (cards, at) =>
+                                    unawaited(_play(cards, at)),
+                                onUndo: (id) => unawaited(_chat.undo(id)),
+                                onSave: (draftId) => unawaited(
+                                  _chat.saveDraft(message.id, draftId),
+                                ),
+                                onDiscard: (draftId) =>
+                                    _chat.discardDraft(message.id, draftId),
+                                onRetry: () => unawaited(_chat.retry()),
+                                onNone: () =>
+                                    unawaited(_submit('None of these')),
+                                onSearchAll: _openSearch,
+                                onSongsLike: (query) =>
+                                    unawaited(_submit('Songs like $query')),
+                                onUseSearch: widget.onUseSearch,
+                                onCommand: (text) =>
+                                    unawaited(_chat.send(text)),
+                              );
+                            },
                           ),
-                      ],
+                  ),
+                  ChatNotices(
+                    offline: chat.offline,
+                    limit: limit,
+                    limitToldInThread: limitToldInThread,
+                    suggestNewChat: chat.suggestNewChat,
+                    micNotice: dictation.notice,
+                    canOpenSettings: dictation.canOpenSettings,
+                    now: now,
+                    onCommand: (text) => unawaited(_chat.send(text)),
+                    onUseSearch: widget.onUseSearch,
+                    onNewChat: _newChat,
+                    onOpenSettings: () => unawaited(_dictation.openSettings()),
+                  ),
+                  if (dictation.listening)
+                    ListeningStrip(
+                      level: dictation.level,
+                      musicPaused: dictation.musicPaused,
+                      onCancel: _dictation.clear,
+                      onDone: () => unawaited(_dictation.toggle()),
+                    )
+                  else
+                    ChatComposer(
+                      controller: _text,
+                      focusNode: _focus,
+                      maxChars: status?.messageChars ?? 2000,
+                      busy: chat.busy,
+                      block: block,
+                      blockedHint: blockedHint,
+                      onSubmit: () => unawaited(_submit()),
+                      onStop: _chat.cancel,
+                      onMic: () => unawaited(_dictation.toggle()),
+                      onVoice: _openVoice,
                     ),
-                  ],
                 ],
               ),
             ),
@@ -421,92 +324,18 @@ class _EmptyChat extends StatelessWidget {
   }
 }
 
-class _Banner extends StatelessWidget {
-  const _Banner({
-    super.key,
-    required this.icon,
-    required this.lines,
-    this.action,
-    this.onTap,
-  });
+/// Search on a page of its own over the shell, with a way back, for the
+/// words the assistant could not find.
+class _SearchRoute extends StatelessWidget {
+  const _SearchRoute({required this.query});
 
-  final IconData icon;
-  final List<String> lines;
-  final Widget? action;
-  final VoidCallback? onTap;
+  final String query;
 
   @override
   Widget build(BuildContext context) {
-    final c = context.colors;
-    const t = TempoTokens.type;
-    const sp = TempoTokens.space;
-    final body = Padding(
-      padding: EdgeInsets.symmetric(horizontal: sp.sm, vertical: sp.xs),
-      child: Row(
-        children: [
-          Icon(icon, color: c.warn, size: TempoTokens.size.icon),
-          SizedBox(width: sp.sm),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final line in lines)
-                  Text(
-                    line,
-                    style: t.bodySmall.copyWith(color: c.textSecondary),
-                  ),
-              ],
-            ),
-          ),
-          ?action,
-        ],
-      ),
-    );
-    return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: TempoTokens.size.gutter,
-        vertical: sp.xxs,
-      ),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: c.surface2,
-          borderRadius: TempoTokens.radius.cardAll,
-        ),
-        child: onTap == null
-            ? body
-            : InkWell(
-                borderRadius: TempoTokens.radius.cardAll,
-                onTap: onTap,
-                child: body,
-              ),
-      ),
-    );
-  }
-}
-
-class _Notice extends StatelessWidget {
-  const _Notice({required this.text, this.action});
-
-  final String text;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    const t = TempoTokens.type;
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: TempoTokens.size.gutter),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              text,
-              style: t.bodySmall.copyWith(color: c.textSecondary),
-            ),
-          ),
-          ?action,
-        ],
-      ),
+    return Scaffold(
+      appBar: AppBar(leading: const BackButton()),
+      body: SearchView(initialQuery: query),
     );
   }
 }
