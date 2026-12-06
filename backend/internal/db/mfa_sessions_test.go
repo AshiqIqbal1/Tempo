@@ -159,7 +159,7 @@ func TestDisableEndsTheOtherSessionsOfTheAccountAndNoOneElses(t *testing.T) {
 	bob := mustUser(t, e.db, "bob", models.RoleUser)
 	phone, tablet := e.session(e.user, "phone"), e.session(e.user, "tablet")
 	bobs := e.session(bob, "bobs")
-	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, phone); err != nil {
+	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, phone, false); err != nil {
 		t.Fatal(err)
 	}
 	if !e.alive(phone) || e.alive(tablet) || !e.alive(bobs) {
@@ -175,7 +175,7 @@ func TestADisableThatCannotEndTheSessionsChangesNothing(t *testing.T) {
 	repair := e.sessionsCannotGo()
 
 	code := e.code()
-	err := e.db.DisableMFA(e.user.ID, code, e.now, e.open, phone)
+	err := e.db.DisableMFA(e.user.ID, code, e.now, e.open, phone, false)
 	if err == nil || errors.Is(err, ErrMFAInvalidCode) {
 		t.Fatalf("disable with sessions that cannot be ended: %v, want a failure that is not a wrong code", err)
 	}
@@ -190,7 +190,7 @@ func TestADisableThatCannotEndTheSessionsChangesNothing(t *testing.T) {
 	}
 
 	repair()
-	if err := e.db.DisableMFA(e.user.ID, code, e.now, e.open, phone); err != nil {
+	if err := e.db.DisableMFA(e.user.ID, code, e.now, e.open, phone, false); err != nil {
 		t.Fatalf("the same code once sessions can be ended: %v", err)
 	}
 	if e.alive(tablet) {
@@ -202,7 +202,7 @@ func TestADisableThatDoesNotHappenEndsNoSessions(t *testing.T) {
 	e := newMFAEnv(t)
 	e.enroll()
 	phone, tablet := e.session(e.user, "phone"), e.session(e.user, "tablet")
-	if err := e.db.DisableMFA(e.user.ID, e.wrong(), e.now, e.open, phone); !errors.Is(err, ErrMFAInvalidCode) {
+	if err := e.db.DisableMFA(e.user.ID, e.wrong(), e.now, e.open, phone, false); !errors.Is(err, ErrMFAInvalidCode) {
 		t.Fatalf("wrong code: %v", err)
 	}
 	if !e.alive(phone) || !e.alive(tablet) {
@@ -244,7 +244,7 @@ func TestAPasswordOnlySessionIsWrittenOnlyWhileTwoStepIsOff(t *testing.T) {
 		t.Errorf("an account without it was refused because another account has it")
 	}
 	e.advance(1)
-	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, nil); err != nil {
+	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if !insert(e.user, "after-off") || !e.alive(tokenHash("after-off")) {
@@ -286,7 +286,7 @@ func TestAChallengeFailureNamesTheAccountOnceTheChallengeIsFound(t *testing.T) {
 		return h
 	}
 
-	id, _, err := e.db.VerifyMFAChallenge(challenge("c1"), e.wrong(), e.now, e.open)
+	id, _, err := e.db.VerifyMFAChallenge(challenge("c1"), e.wrong(), e.now, e.open, e.anySession())
 	if !errors.Is(err, ErrMFAInvalidCode) || id != e.user.ID {
 		t.Errorf("a wrong code: user %d, %v, want user %d and a wrong code", id, err, e.user.ID)
 	}
@@ -296,23 +296,23 @@ func TestAChallengeFailureNamesTheAccountOnceTheChallengeIsFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.advance(-120) // the server clock steps back
-	id, _, err = e.db.VerifyMFAChallenge(challenge("c2"), e.code(), e.now, e.open)
+	id, _, err = e.db.VerifyMFAChallenge(challenge("c2"), e.code(), e.now, e.open, e.anySession())
 	if !errors.Is(err, ErrMFAClockBehind) || id != e.user.ID {
 		t.Errorf("a clock that is behind: user %d, %v, want user %d and the clock error", id, err, e.user.ID)
 	}
 
 	e.advance(121)
 	e.fail(MFAMaxFailures)
-	id, _, err = e.db.VerifyMFAChallenge(challenge("c3"), e.code(), e.now, e.open)
+	id, _, err = e.db.VerifyMFAChallenge(challenge("c3"), e.code(), e.now, e.open, e.anySession())
 	if !errors.Is(err, ErrMFALocked) || id != e.user.ID {
 		t.Errorf("a locked account: user %d, %v, want user %d and a lock", id, err, e.user.ID)
 	}
 
-	id, _, err = e.db.VerifyMFAChallenge(tokenHash("no-such-challenge"), e.code(), e.now, e.open)
+	id, _, err = e.db.VerifyMFAChallenge(tokenHash("no-such-challenge"), e.code(), e.now, e.open, e.anySession())
 	if !errors.Is(err, ErrMFAChallengeInvalid) || id != 0 {
 		t.Errorf("an unknown challenge: user %d, %v, want user 0 and an invalid challenge", id, err)
 	}
-	id, _, err = e.db.VerifyMFAChallenge(challenge("c4"), e.code(), e.now.Add(MFAChallengeTTL), e.open)
+	id, _, err = e.db.VerifyMFAChallenge(challenge("c4"), e.code(), e.now.Add(MFAChallengeTTL), e.open, e.anySession())
 	if !errors.Is(err, ErrMFAChallengeInvalid) || id != 0 {
 		t.Errorf("an expired challenge: user %d, %v, want user 0 and an invalid challenge", id, err)
 	}

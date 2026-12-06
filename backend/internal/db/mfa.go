@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/totp"
 )
 
@@ -60,6 +61,26 @@ var (
 	// without being counted: a server clock that is wrong must not lock the
 	// person out. The caller can log it as a hint to check the server's time.
 	ErrMFAClockBehind = errors.New("the server clock is behind the newest accepted code")
+	// ErrMFARequiredByPolicy is returned by DisableMFA, when it is asked to
+	// refuse admins, for an account that is an admin. Nothing was counted, spent
+	// or changed.
+	ErrMFARequiredByPolicy = errors.New("two-step verification is required for administrators")
+	// ErrActorGone is returned by ResetMFAAs when the acting session is not a
+	// live session of the acting account any more: it ended, it expired, the
+	// account was disabled or deleted, or the session is someone else's.
+	ErrActorGone = errors.New("the acting session is no longer a live session of the acting account")
+	// ErrActorIsTarget is returned by ResetMFAAs when an administrator asks to
+	// reset their own two-step verification. Turning it off asks for a code and a
+	// reset does not, so that is not a way to get around the code. Nothing was
+	// changed.
+	ErrActorIsTarget = errors.New("an administrator cannot reset their own two-step verification")
+	// ErrActorNotAdmin is returned by ResetMFAAs when the acting account is not an
+	// admin at the moment of the reset.
+	ErrActorNotAdmin = errors.New("the acting account is no longer an administrator")
+	// ErrActorMustEnroll is returned by ResetMFAAs, when the actor needs two-step
+	// verification, for an admin who does not have it on at the moment of the
+	// reset: under the policy such an admin may enrol and nothing else.
+	ErrActorMustEnroll = errors.New("the acting administrator has not set up two-step verification")
 	// ErrMFAUnavailable is returned when the authenticator secret cannot be
 	// opened (the key is missing or wrong, or the row was altered). Nothing is
 	// accepted then: a key problem never turns the second step off.
@@ -425,13 +446,23 @@ func (db *DB) VerifyMFA(userID int64, code MFACode, now time.Time, open MFAOpene
 // every other code, and a wrong one is also counted against the challenge,
 // which is dead after MFAChallengeAttempts of them.
 //
+// The session the sign-in ends with is stored in the same transaction that uses
+// the challenge up, for the challenge's account (session.UserID is not looked at).
+// A sign-in that has passed its code check therefore cannot be followed by
+// anything that ends the account's sessions without ending it too: an
+// administrator's reset, a new password or turning two-step verification off
+// either ran first, and then the challenge is gone and this answers
+// ErrMFAChallengeInvalid, or runs after, and ends the session with the others.
+// If the session cannot be stored the code step did not happen: the challenge is
+// not used up and the code is not spent.
+//
 // ErrMFAChallengeInvalid covers a challenge that is unknown, malformed, expired
 // (now at or after its expiry), used up, dead, or whose account was disabled,
 // deleted or reset since. None of those counts as a wrong code. An account that
 // is locked gets a *MFALockedError and the challenge keeps its attempts. With any
 // other error the account's id is returned too once the challenge was found, so
 // the caller can log whose code it was; for a challenge that is not valid it is 0.
-func (db *DB) VerifyMFAChallenge(tokenHash []byte, code MFACode, now time.Time, open MFAOpener) (int64, MFAMethod, error) {
+func (db *DB) VerifyMFAChallenge(tokenHash []byte, code MFACode, now time.Time, open MFAOpener, session NewSession) (int64, MFAMethod, error) {
 	if len(tokenHash) != 32 {
 		return 0, 0, ErrMFAChallengeInvalid
 	}
@@ -472,7 +503,12 @@ func (db *DB) VerifyMFAChallenge(tokenHash []byte, code MFACode, now time.Time, 
 		case v.locked:
 			return nil
 		case v.ok:
-			_, err = tx.Exec("DELETE FROM mfa_challenges WHERE token_hash = ?", tokenHash)
+			if _, err = tx.Exec("DELETE FROM mfa_challenges WHERE token_hash = ?", tokenHash); err == nil {
+				_, err = tx.Exec(`
+					INSERT INTO sessions (token_hash, user_id, created_at, last_used_at, expires_at, device_name)
+					VALUES (?, ?, ?, ?, ?, ?)`,
+					session.TokenHash, userID, session.CreatedAt.Unix(), session.CreatedAt.Unix(), session.ExpiresAt.Unix(), session.DeviceName)
+			}
 		case v.clockBehind:
 			// No code could have matched, so this was not a guess to count.
 		default:
@@ -530,9 +566,24 @@ func (db *DB) CreateMFAChallenge(tokenHash []byte, userID int64, now time.Time) 
 // transaction: keepSession is the hash of the one that stays (nil keeps none).
 // If the sessions cannot be ended it stays on, with its secret, its backup codes
 // and the code unspent.
-func (db *DB) DisableMFA(userID int64, code MFACode, now time.Time, open MFAOpener, keepSession []byte) error {
+//
+// With refuseAdmin set, an account that is an admin gets ErrMFARequiredByPolicy
+// before anything else is looked at: no code is checked, so nothing is counted
+// and nothing is spent. The role is read in this transaction, not taken from the
+// request that asked, so an account that became an admin since then is refused
+// too.
+func (db *DB) DisableMFA(userID int64, code MFACode, now time.Time, open MFAOpener, keepSession []byte, refuseAdmin bool) error {
 	var v verdict
 	err := db.inTx(func(tx *sql.Tx) error {
+		if refuseAdmin {
+			role, _, err := lockUser(tx, userID)
+			if err != nil {
+				return err
+			}
+			if role == models.RoleAdmin {
+				return ErrMFARequiredByPolicy
+			}
+		}
 		row, err := loadEnrolled(tx, userID)
 		if err != nil {
 			return err
@@ -653,24 +704,109 @@ func deleteMFA(tx *sql.Tx, userID int64) error {
 // sql.ErrNoRows if there is no such account.
 func (db *DB) ResetMFA(userID int64) (bool, error) {
 	var had bool
-	err := db.inTx(func(tx *sql.Tx) error {
-		if _, _, err := lockUser(tx, userID); err != nil {
-			return err
-		}
-		var n int
-		if err := tx.QueryRow("SELECT COUNT(*) FROM user_mfa WHERE user_id = ?", userID).Scan(&n); err != nil {
-			return err
-		}
-		if had = n > 0; !had {
-			return nil
-		}
-		if err := deleteMFA(tx, userID); err != nil {
-			return err
-		}
-		_, err := tx.Exec("DELETE FROM sessions WHERE user_id = ?", userID)
+	err := db.inTx(func(tx *sql.Tx) (err error) {
+		had, err = resetMFA(tx, userID)
 		return err
 	})
 	return had && err == nil, err
+}
+
+func resetMFA(tx *sql.Tx, userID int64) (bool, error) {
+	if _, _, err := lockUser(tx, userID); err != nil {
+		return false, err
+	}
+	var n int
+	if err := tx.QueryRow("SELECT COUNT(*) FROM user_mfa WHERE user_id = ?", userID).Scan(&n); err != nil {
+		return false, err
+	}
+	if n == 0 {
+		return false, nil
+	}
+	if err := deleteMFA(tx, userID); err != nil {
+		return false, err
+	}
+	_, err := tx.Exec("DELETE FROM sessions WHERE user_id = ?", userID)
+	return err == nil, err
+}
+
+// AdminActor is the administrator who asks for a reset, as the request that
+// carries it knows them: who, and with which session.
+type AdminActor struct {
+	UserID int64
+	// Session is the hash of the session the request was made with.
+	Session []byte
+	// NeedsMFA is set while two-step verification is required for admins: the
+	// acting admin must have it on.
+	NeedsMFA bool
+}
+
+// ResetMFAAs is ResetMFA for an administrator's request. The authority the
+// request was given when it arrived is checked again in the transaction that
+// does the reset, because a request waits for the acting admin's password check
+// before it gets here, and in that time the session can end, the account can be
+// disabled or demoted, or the admin's own two-step verification can go. A reset
+// that was authorised before that does nothing: it returns ErrActorGone,
+// ErrActorNotAdmin or ErrActorMustEnroll, and nothing is changed.
+//
+// An administrator cannot reset their own account (ErrActorIsTarget): turning it
+// off asks for a code, and a reset does not.
+//
+// Otherwise it is ResetMFA, except that a setup that was started and not
+// confirmed is not two-step verification and is left alone: it reports false and
+// changes nothing, the account's sessions included, as for an account with
+// nothing set up. (ResetMFA, the operator's command, clears a pending setup too.)
+// It returns sql.ErrNoRows if the target does not exist.
+func (db *DB) ResetMFAAs(actor AdminActor, targetID int64, now time.Time) (bool, error) {
+	if actor.UserID == targetID {
+		return false, ErrActorIsTarget
+	}
+	var had bool
+	err := db.inTx(func(tx *sql.Tx) (err error) {
+		if err := checkActor(tx, actor, now); err != nil {
+			return err
+		}
+		var enabled bool
+		if err := tx.QueryRow("SELECT "+mfaOn("u")+" FROM users u WHERE u.id = ?", targetID).Scan(&enabled); err != nil {
+			return err // sql.ErrNoRows for a target that does not exist
+		} else if !enabled {
+			return nil
+		}
+		had, err = resetMFA(tx, targetID)
+		return err
+	})
+	return had && err == nil, err
+}
+
+// checkActor reads, inside tx, whether actor is a live session of an enabled
+// admin, and, when the actor needs two-step verification, whether it is on.
+func checkActor(tx *sql.Tx, actor AdminActor, now time.Time) error {
+	if len(actor.Session) == 0 {
+		return ErrActorGone
+	}
+	var (
+		role     string
+		disabled sql.NullInt64
+		enrolled bool
+	)
+	err := tx.QueryRow(`
+		SELECT u.role, u.disabled_at, `+mfaOn("u")+`
+		FROM sessions s
+		JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = ? AND s.user_id = ? AND s.expires_at > ?`,
+		actor.Session, actor.UserID, now.Unix()).Scan(&role, &disabled, &enrolled)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrActorGone
+	case err != nil:
+		return err
+	case disabled.Valid:
+		return ErrActorGone
+	case role != models.RoleAdmin:
+		return ErrActorNotAdmin
+	case actor.NeedsMFA && !enrolled:
+		return ErrActorMustEnroll
+	}
+	return nil
 }
 
 // ClearMFALock clears an account's wrong-code count and its lock, and nothing

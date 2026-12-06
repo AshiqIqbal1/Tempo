@@ -115,6 +115,7 @@ The server reads these environment variables and refuses to start, with a messag
 | `TEMPO_TRUSTED_PROXIES` | (unset) | no | Comma-separated IP addresses or CIDR ranges of reverse proxies, for example `127.0.0.1` or `172.18.0.0/16`. Only a request that comes from one of these has its `X-Forwarded-For` header believed, so each real client gets its own sign-in limit. Leave unset when clients connect directly. See [HTTPS](#https). |
 | `TEMPO_MFA_KEY_FILE` | (unset) | yes, file form | Path of a file that holds the key that encrypts two-step verification secrets in the database: 32 random bytes written as 64 hexadecimal characters or as base64, for example from `openssl rand -base64 32`. Unset means the server keeps a key file of its own, `mfa.key`, in the data folder, made the first time an account sets up two-step verification. See [Two-step verification](#two-step-verification). |
 | `TEMPO_MFA_KEY` | (unset) | yes | The key itself, instead of a file. Set this or `TEMPO_MFA_KEY_FILE`, not both. Prefer the file: environment variables show up in `docker inspect`. |
+| `TEMPO_MFA_REQUIRE_ADMIN` | (unset, off) | no | `true` makes [two-step verification](#requiring-it-for-administrators) required for administrators: an admin who has not set it up can set it up and nothing else until they have. `false`, or leaving it unset, keeps it optional. It accepts `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off`, and any other value stops the server, so a typo cannot leave it off unnoticed. Changing it takes a restart, and it changes no data. |
 | `TEMPO_TRANSCODE_CACHE_DIR` | `transcode-cache` next to the database (`/data/transcode-cache` in Docker) | no | Where transcoded streams are kept. |
 | `TEMPO_TRANSCODE_CACHE_MAX` | `2G` | no | Size cap of that cache; least recently played entries are removed first. Accepts bytes or a number with `K`, `M`, `G` or `T`. |
 | `TEMPO_TRANSCODE_CONCURRENCY` | half the CPUs, at least 1 | no | ffmpeg processes allowed at once; extra requests wait up to 5 s, then get `503` with `Retry-After`. |
@@ -227,6 +228,36 @@ If you start with `mfa.key` and later set `TEMPO_MFA_KEY`, keep `mfa.key`: it is
 **Without the key the server does not start.** If any account has two-step verification on and the key that opens its secret is missing, or is a different key than the one used to set it up, the server exits at startup with a message that says so. Starting anyway would let that account in with its password alone. Restore the key, or, if it is lost for good, run the command below with `--all` once.
 
 **Guessing is limited.** Wrong codes are counted per account across every place a code is asked for (the sign-in, turning it on, turning it off and replacing the backup codes), in the database, so a restart does not clear the count and a stolen session cannot guess codes through a side door. Ten wrong codes in a row lock the account's codes for 15 minutes, and each further lock without a right code in between doubles that, up to 24 hours. The answer while locked is `429` with the code `mfa_locked` and a `Retry-After` header, even for a right code. A right code resets the count. A sign-in challenge takes five wrong codes and is then dead, and the code step also counts against the per-address limit of [Rate limits](#accounts-and-multiple-users). A code that was accepted once is never accepted again, and a backup code works once. The server logs the moment an account is locked, with its user id and without any code. If a code is refused for everyone, check the server's clock.
+
+#### Requiring it for administrators
+
+Set `TEMPO_MFA_REQUIRE_ADMIN=true` (in Docker, in `.env` or the shell that runs `docker compose`) and restart the server to require two-step verification of every administrator. Regular users are never affected: for them it stays optional.
+
+An admin who has not set it up can still sign in. Until they have, the server answers `403` with the code `mfa_enrollment_required` to everything except the two setup routes above, `GET /api/v1/me/mfa` (the status the app's setup screen opens with), `GET /me` and `POST /logout`. `GET /me` and the sign-in reply carry `"mfa_enrollment_required": true` for such an admin, and the status says `"enrollment_required": true`, so a client knows what to ask for. When they confirm the setup, the restriction ends at once, with the same session.
+
+The server checks this on every request, from the account as it is at that moment, so it needs no special step for any case:
+
+- **Sessions that are open when you turn it on.** An admin who is signed in is restricted from the next request on. Turning it off lifts the restriction at once. Neither changes any data.
+- **The first admin.** An admin made with the setup code or with `TEMPO_ADMIN_USER` can sign in, and has to set up two-step verification before doing anything else. The setup still works from end to end.
+- **New admins.** An admin created with `POST /users` is restricted until they set it up. Invites make regular users only.
+- **Turning it off.** An admin gets `403` with the code `mfa_required_by_policy` from `POST /api/v1/me/mfa/disable`, before the password and the code are looked at, so the refusal counts as nothing and uses up nothing. Regular users can still turn it off.
+
+**Before you turn it on.** Every admin needs their phone at hand and a minute to set it up. Setting it up asks for the account's password and nothing else, so whoever knows an admin's password and gets there first sets up their own authenticator and locks the real admin out: turn the switch on when the admins can set it up straight away. If an account was set up by someone else, run `tempo admin reset-password` and then `tempo admin reset-mfa` for it. At startup the server logs a warning with how many admins who can sign in have not set it up yet, and it stays a warning until there are none.
+
+**An admin who lost the authenticator.** With backup codes, the admin signs in with a backup code as usual and can replace the codes, but cannot turn two-step verification off while it is required. Another admin ends it with their own password, once, from any computer:
+
+```bash
+curl -X POST http://localhost:8081/api/v1/users/ID/mfa/reset -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"password":"the password of the admin who is resetting"}'
+```
+
+`ID` is the account's `id` from `GET /users`. This signs the account out everywhere and turns its two-step verification off, and changes nothing else: not the password, not the role, not whether the account is disabled. The account then signs in with its password and, as an admin under this setting, has to set it up again before doing anything else. A wrong password counts against the same limit as a wrong password at sign-in. An admin cannot use this on their own account, because turning it off asks for a code and a reset does not; and an admin who has not set up two-step verification cannot use it either. An account that started the setup and did not finish it has nothing to reset: the answer is `409` with the code `mfa_not_enabled`, nothing is changed, and nobody in the middle of a setup is signed out. Refusals that suggest a misused session or a guessed password (a wrong password, the limit, an admin's own account, or an acting session that ended, was demoted or lost its own two-step verification while the password was being checked) are logged as warnings with the two account ids and the reason.
+
+**After a reset, whoever knows the password and gets there first sets up the account.** Setting it up asks for the password and nothing else, so if the password may be known to anyone else (a stolen phone, say), give the account a new one first, with the `password` field of `PATCH /api/v1/users/{id}` or `tempo admin reset-password USERNAME` on the server, and reset after that.
+
+**The only admin lost everything.** Nobody can reset them through the API, so use the server's command, which needs no session and no code and works while the setting is on: `docker compose exec tempo tempo admin reset-mfa USERNAME`. They sign in with their password and set it up again. A value of `TEMPO_MFA_REQUIRE_ADMIN` that cannot be read (`ture` for `true`) stops the server from starting, with a message that names it; `tempo admin reset-mfa` and `tempo admin reset-password` warn about it and carry on, so they work when you need them most.
+
+**Nobody can set it up** (no phone to hand, or a server whose key cannot be used): remove `TEMPO_MFA_REQUIRE_ADMIN`, or set it to `false`, and restart. Sessions and accounts are as they were, and the admins are not restricted any more.
 
 **Lost the authenticator and the backup codes?** Run this on the server. It turns two-step verification off for that account, deletes its backup codes, ends all of its sessions, and does not touch the password. The account then signs in with its password alone and can set it up again:
 
@@ -378,7 +409,7 @@ The routes of the server, from its router. Routes are also reachable under `/api
 | GET | `/me` | session | The signed-in user |
 | POST | `/me/password` | session | Change your password: `{"current_password":"...","new_password":"..."}` |
 | POST | `/api/v1/login/mfa` | none | Second step of a sign-in to an account with [two-step verification](#two-step-verification): `{"mfa_token":"...","code":"123456"}` or `{"mfa_token":"...","backup_code":"..."}` returns a session token |
-| GET | `/api/v1/me/mfa` | session | Whether two-step verification is on, since when, and how many backup codes are left |
+| GET | `/api/v1/me/mfa` | session | Whether two-step verification is on, since when, how many backup codes are left, and whether the server [requires it](#requiring-it-for-administrators) of this account, and whether it is an admin who still has to set it up (the one route outside setup, `/me` and sign-out that such an admin may read) |
 | POST | `/api/v1/me/mfa/enroll` | session | Start setting it up: `{"password":"..."}` returns the key and an `otpauth://` link, once |
 | POST | `/api/v1/me/mfa/enroll/confirm` | session | Turn it on with a code from the authenticator app: `{"code":"123456"}` returns ten backup codes, once, and signs out your other sessions |
 | POST | `/api/v1/me/mfa/backup-codes` | session | Replace the backup codes: `{"password":"...","code":"..."}` returns ten new ones, once |
@@ -387,6 +418,7 @@ The routes of the server, from its router. Routes are also reachable under `/api
 | POST | `/users` | admin | Create an account: `{"username":"...","password":"...","role":"user"}` |
 | PATCH | `/users/{id}` | admin | `{"disabled":true}` and/or `{"password":"..."}` |
 | DELETE | `/users/{id}` | admin | Delete an account with its playlists and assistant conversations |
+| POST | `/api/v1/users/{id}/mfa/reset` | admin | Turn off someone's two-step verification and end their sessions: `{"password":"..."}` is the acting admin's own password. See [Requiring it for administrators](#requiring-it-for-administrators) |
 | GET | `/invites` | admin | Unused invites |
 | POST | `/invites` | admin | Make a single-use invite code for a regular user, valid 7 days |
 | DELETE | `/invites/{id}` | admin | Cancel an invite |

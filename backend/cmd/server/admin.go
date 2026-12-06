@@ -108,7 +108,7 @@ func resetPasswordCommand(args []string, env adminIO) int {
 	}
 
 	// A password reset needs no key, so a bad key setting must not stop it.
-	database, code := openAdminDatabase(env, withoutMFAKey(env.getenv))
+	database, code := openAdminDatabase(env, withoutMFASettings(env.getenv))
 	if database == nil {
 		return code
 	}
@@ -154,10 +154,11 @@ func resetMFACommand(args []string, env adminIO) int {
 		return 2
 	}
 
-	// The key settings are hidden from the configuration check: a lost key is
-	// what this command is for, and a TEMPO_MFA_KEY_FILE that points at the
-	// deleted file must not stop it.
-	database, code := openAdminDatabase(env, withoutMFAKey(env.getenv))
+	// The two-step verification settings are hidden from the configuration check:
+	// a lost key is what this command is for, a TEMPO_MFA_KEY_FILE that points at
+	// the deleted file must not stop it, and neither must a policy value that
+	// cannot be read (see adminPolicy).
+	database, code := openAdminDatabase(env, withoutMFASettings(env.getenv))
 	if database == nil {
 		return code
 	}
@@ -169,7 +170,26 @@ func resetMFACommand(args []string, env adminIO) int {
 	case *unlock:
 		return unlockMFA(env, database, username)
 	}
-	return resetOneMFA(env, database, username)
+	return resetOneMFA(env, database, username, adminPolicy(env))
+}
+
+// adminPolicy reports whether the server requires two-step verification of
+// administrators, for the one line of advice reset-mfa gives. The server refuses
+// to start on a value it cannot read, but this command is what an operator runs
+// when something is already wrong, so it warns, reads the policy as unknown (not
+// required) and goes on.
+func adminPolicy(env adminIO) bool {
+	const name = "TEMPO_MFA_REQUIRE_ADMIN"
+	v := env.getenv(name)
+	if v == "" {
+		return false
+	}
+	on, err := config.ParseSwitch(name, v)
+	if err != nil {
+		fmt.Fprintf(env.stderr, "tempo: warning: %v. This command ignores it, but the server will not start until it is fixed.\n", err)
+		return false
+	}
+	return on
 }
 
 // adminAccount finds the account an admin command names. On failure it prints
@@ -187,7 +207,9 @@ func adminAccount(env adminIO, database *db.DB, username string) (models.User, i
 	return user, 0
 }
 
-func resetOneMFA(env adminIO, database *db.DB, username string) int {
+// resetOneMFA resets one account. requireAdmin is the server's policy: for an
+// admin it adds the line that says they must set it up again before anything else.
+func resetOneMFA(env adminIO, database *db.DB, username string, requireAdmin bool) int {
 	user, code := adminAccount(env, database, username)
 	if code != 0 {
 		return code
@@ -202,6 +224,9 @@ func resetOneMFA(env adminIO, database *db.DB, username string) int {
 		return 0
 	}
 	fmt.Fprintf(env.stdout, "Two-step verification was reset for %s. Every session of that account was ended, and it can sign in with its password alone and set it up again.\n", user.Username)
+	if requireAdmin && user.Role == models.RoleAdmin {
+		fmt.Fprintf(env.stdout, "Two-step verification is required for administrators on this server, so %s has to set it up again before using anything else.\n", user.Username)
+	}
 	fmt.Fprintf(env.stdout, "If this was done because of a lock from codes the person did not send, someone has their password: run `tempo admin reset-password %s` too.\n", user.Username)
 	return 0
 }
@@ -326,11 +351,13 @@ func plural(n int) string {
 	return "s"
 }
 
-// withoutMFAKey returns getenv with the two-step verification key settings
-// blanked.
-func withoutMFAKey(getenv func(string) string) func(string) string {
+// withoutMFASettings returns getenv with the two-step verification settings
+// blanked: the key, which a lost key must not make unusable, and the policy for
+// administrators, which a value that cannot be read must not either.
+func withoutMFASettings(getenv func(string) string) func(string) string {
 	return func(name string) string {
-		if name == "TEMPO_MFA_KEY" || name == "TEMPO_MFA_KEY_FILE" {
+		switch name {
+		case "TEMPO_MFA_KEY", "TEMPO_MFA_KEY_FILE", "TEMPO_MFA_REQUIRE_ADMIN":
 			return ""
 		}
 		return getenv(name)

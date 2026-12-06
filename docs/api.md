@@ -46,15 +46,28 @@ The reply is `Cache-Control: no-store`. The challenge is not a session. It lasts
 
 | Route | Body | Reply |
 |-------|------|-------|
-| `GET /api/v1/me/mfa` | none | `{"enabled":true,"enabled_at":"...","backup_codes_remaining":10}`. `enabled_at` is `null` while it is off. Never a key, a link or a code. |
+| `GET /api/v1/me/mfa` | none | `{"enabled":true,"enabled_at":"...","backup_codes_remaining":10,"required":false}`. `enabled_at` is `null` while it is off. `required` is true for an admin while the server [requires two-step verification of administrators](#required-for-administrators), which is when it cannot be turned off, and `enrollment_required` is `required` while it is not on: the admin has to set it up before using anything else. An admin who has not set it up may call this route, so a client can open its setup screen with it. Never a key, a link or a code. |
 | `POST /api/v1/me/mfa/enroll` | `{"password":"..."}` | `200 {"secret","uri","expires_at"}`: the key as upper case base32 without padding, the `otpauth://totp/Tempo:<user>?secret=...&issuer=Tempo&algorithm=SHA1&digits=6&period=30` link, and when the setup times out (15 minutes). `Cache-Control: no-store`. It turns nothing on. Asking again replaces the key. |
 | `POST /api/v1/me/mfa/enroll/confirm` | `{"code":"123456"}` | `200 {"backup_codes":[...10 strings]}`, once, `Cache-Control: no-store`. A code from the authenticator only; a backup code never confirms. Turns it on and ends every other session of the account in the same step: if they cannot be ended, nothing is turned on (`500`), no codes are shown, and the same code works on a retry. |
 | `POST /api/v1/me/mfa/backup-codes` | `{"password":"...","code":"..."}` | `200 {"backup_codes":[...10 strings]}`, once, `Cache-Control: no-store`. The old codes stop working in the same moment. The code may be a TOTP code or a backup code. |
-| `POST /api/v1/me/mfa/disable` | `{"password":"...","code":"..."}` | `204`. Deletes the key and the backup codes and ends every other session in the same step: if they cannot be ended, it stays on (`500`) and the same code works on a retry. The code may be a TOTP code or a backup code. |
+| `POST /api/v1/me/mfa/disable` | `{"password":"...","code":"..."}` | `204`. Deletes the key and the backup codes and ends every other session in the same step: if they cannot be ended, it stays on (`500`) and the same code works on a retry. The code may be a TOTP code or a backup code. For an admin while two-step verification is required of administrators it is `403 mfa_required_by_policy`, before the password and the code are looked at. |
 
 There is no way to read the backup codes again; only how many are left. The current session is never ended by these routes.
 
-`mfa_enabled` (true or false) is a field of every `user` object the API returns: the sign-in replies, `GET /me` and `GET /users`. It is true only once the setup is confirmed.
+`mfa_enabled` (true or false) is a field of every `user` object the API returns: the sign-in replies, `GET /me` and `GET /users`. It is true only once the setup is confirmed. `mfa_enrollment_required` is present, and true, only for an admin the server restricts, see [Required for administrators](#required-for-administrators).
+
+### Required for administrators
+
+When the operator sets `TEMPO_MFA_REQUIRE_ADMIN=true` (see the [README](../README.md#requiring-it-for-administrators)), an admin who has not set up two-step verification is restricted. The server decides this on every request, from the role and the setup state it reads together with the session, in both route trees:
+
+- Every route answers `403` with the code `mfa_enrollment_required`, except `GET /api/v1/me/mfa` (the status, which the app's setup screen opens with), `POST /api/v1/me/mfa/enroll`, `POST /api/v1/me/mfa/enroll/confirm`, `GET /me` (and `GET /api/v1/me`) and `POST /logout` (and `POST /api/v1/logout`). A route that is not on that list is restricted, so a new route is restricted by default.
+- The `user` object of the sign-in reply, of `GET /me`, and of `POST /users`, `PATCH /users/{id}` and `GET /users` carries `"mfa_enrollment_required": true` for such an admin. The key is absent for everyone else, including every regular user and every admin who has set it up.
+- Confirming the setup lifts the restriction for the next request, with the same session. The server applies it to sessions that were open before the switch was turned on, and lifts it for them when the switch is turned off. It never changes stored data.
+- Regular users are not affected in any way.
+
+`POST /api/v1/users/{id}/mfa/reset` is for an admin whose authenticator and backup codes are lost: the acting admin sends `{"password":"..."}` with their own password, and the account's two-step verification, backup codes and pending sign-ins are deleted and all of its sessions end, in one step. The password, role and disabled state are not changed, so a disabled account can be reset too. The reply is `204`. It is the acting admin's authority that is checked a second time inside that step: if the acting session ended, the account was disabled or demoted, or (while the switch is on) the acting admin's own two-step verification went, in the time the password check took, nothing is reset and the answer is `401 session_expired`, `403 forbidden` or `403 mfa_enrollment_required`. Other answers: `400` for a missing password or an id that is not a number, `401 invalid_credentials` for a wrong password (counted against the sign-in limits, so after ten wrong ones in a minute `429 rate_limited`), `404` for an account that does not exist, and `409 mfa_not_enabled` for an account that has nothing set up, or whose setup was started and not confirmed, in which case nothing is changed and none of its sessions end. Refusals that suggest a misused session or a guessed password are logged by the server as warnings with the two account ids and a reason.
+
+After a reset the account can set it up again with its password alone, so whoever knows that password and gets there first holds the account. If the password may be known to anyone else, set a new one first (`PATCH /users/{id}` with `{"password":"..."}`, which also ends the account's sessions) and reset after that. An admin cannot reset their own account: it is `403 forbidden`, or `403 mfa_required_by_policy` while the switch is on, before any password is checked.
 
 ### One counter for every code
 
@@ -69,8 +82,10 @@ Every place a code is checked (the sign-in, the confirmation, turning it off and
 | 401 | `invalid_code` | A wrong, replayed or malformed code. The message suggests checking the phone's clock |
 | 401 | `mfa_challenge_expired` | The challenge is expired, used, dead, unknown or no longer valid |
 | 401 | `invalid_credentials` | The password asked for again is wrong |
+| 403 | `mfa_enrollment_required` | An admin whom the server requires to use two-step verification has not set it up, and the route is not one of the few they may use |
+| 403 | `mfa_required_by_policy` | An admin turned off, or reset, their own two-step verification while it is required of administrators |
 | 409 | `mfa_already_enabled` | Starting or confirming when it is already on |
-| 409 | `mfa_not_enabled` | Disabling or replacing backup codes when it is off |
+| 409 | `mfa_not_enabled` | Disabling or replacing backup codes when it is off, or resetting an account that has nothing set up or whose setup is not finished |
 | 409 | `mfa_no_pending_enrollment` | Confirming without having started |
 | 409 | `mfa_enrollment_expired` | Confirming more than 15 minutes after starting |
 | 429 | `mfa_locked` | Ten wrong codes in a row. `Retry-After` says how many seconds are left |

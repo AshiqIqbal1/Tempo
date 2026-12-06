@@ -123,7 +123,7 @@ func TestTheLockoutIsReportedAtTheChallengeAndTheConfirmToo(t *testing.T) {
 	if _, err := e.db.CreateMFAChallenge(tokenHash("c"), e.user.ID, e.now); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := e.db.VerifyMFAChallenge(tokenHash("c"), e.wrong(), e.now, e.open)
+	_, _, err := e.db.VerifyMFAChallenge(tokenHash("c"), e.wrong(), e.now, e.open, e.anySession())
 	var lo *MFALockoutError
 	if !errors.Is(err, ErrMFAInvalidCode) || !errors.As(err, &lo) || lo.UserID != e.user.ID {
 		t.Errorf("the code at the challenge that starts a lock: %v (%+v)", err, lo)
@@ -278,7 +278,7 @@ func TestUsersCarryWhetherTwoStepVerificationIsOn(t *testing.T) {
 	}
 	check("on", true)
 	e.advance(1)
-	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, tok); err != nil {
+	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, tok, false); err != nil {
 		t.Fatal(err)
 	}
 	check("off again", false)

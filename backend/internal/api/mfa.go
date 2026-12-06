@@ -192,6 +192,8 @@ func (a *Router) mfaError(r *http.Request, userID int64, err error) error {
 		return errInvalidCode
 	case errors.Is(err, db.ErrMFAUnavailable):
 		return mfaUnavailable(err)
+	case errors.Is(err, db.ErrMFARequiredByPolicy):
+		return errMFARequiredByPolicy
 	case errors.Is(err, db.ErrMFAAlreadyEnabled):
 		return errMFAAlreadyEnabled
 	case errors.Is(err, db.ErrMFANotEnabled):
@@ -244,6 +246,13 @@ type mfaStatusBody struct {
 	Enabled              bool       `json:"enabled"`
 	EnabledAt            *time.Time `json:"enabled_at"`
 	BackupCodesRemaining int        `json:"backup_codes_remaining"`
+	// Required says the server requires this account to use two-step verification
+	// (an admin, while the operator's policy is on), so it cannot be turned off.
+	Required bool `json:"required"`
+	// EnrollmentRequired is Required and not enabled: the account is an admin who
+	// has to set it up before using anything else. The app reads it to go straight
+	// to the setup; a restricted admin may call this route for that reason.
+	EnrollmentRequired bool `json:"enrollment_required"`
 }
 
 func (a *Router) mfaStatus(w http.ResponseWriter, r *http.Request) error {
@@ -253,6 +262,8 @@ func (a *Router) mfaStatus(w http.ResponseWriter, r *http.Request) error {
 		return internalError(err)
 	}
 	body := mfaStatusBody{Enabled: st.Enabled, BackupCodesRemaining: st.BackupCodesRemaining}
+	body.Required = a.mfaRequiredFor(p.user)
+	body.EnrollmentRequired = body.Required && !st.Enabled
 	if st.Enabled {
 		enabledAt := st.EnabledAt.UTC()
 		body.EnabledAt = &enabledAt
@@ -390,13 +401,21 @@ func (a *Router) mfaBackupCodes(w http.ResponseWriter, r *http.Request) error {
 // mfaDisable turns two-step verification off, after the password and a code (a
 // TOTP code or a backup code). The secret and the backup codes are deleted, and
 // every other session ends.
+//
+// While the operator requires two-step verification for admins, an admin gets
+// 403 mfa_required_by_policy, before the password and the code are looked at, so
+// the refusal counts for nothing and spends nothing. The store makes the same
+// refusal again on the role it reads in its own transaction.
 func (a *Router) mfaDisable(w http.ResponseWriter, r *http.Request) error {
+	p := principalFrom(r)
+	if a.mfaRequiredFor(p.user) {
+		return errMFARequiredByPolicy
+	}
 	code, err := a.stepUp(w, r)
 	if err != nil {
 		return err
 	}
-	p := principalFrom(r)
-	if err := a.store.DisableMFA(p.user.ID, code, a.now(), a.mfaOpener(), p.tokenHash); err != nil {
+	if err := a.store.DisableMFA(p.user.ID, code, a.now(), a.mfaOpener(), p.tokenHash, a.requireAdminMFA); err != nil {
 		return a.mfaError(r, p.user.ID, err)
 	}
 	a.logger.Info("two-step verification turned off", "request_id", infoFrom(r).id, "user_id", p.user.ID)
@@ -484,7 +503,14 @@ func (a *Router) loginMFA(w http.ResponseWriter, r *http.Request) error {
 	if len(body.MFAToken) <= maxChallengeBytes {
 		hash = auth.HashToken(body.MFAToken)
 	} // a longer one is not a challenge: nil is looked up as unknown
-	userID, method, err := a.store.VerifyMFAChallenge(hash, code, a.now(), a.mfaOpener())
+	// The session is stored by the transaction that checks the code and uses the
+	// challenge up, so an administrator's reset or a new password that comes after
+	// the code check ends this session with the others instead of missing it.
+	si, err := a.prepareSession(r, strings.TrimSpace(device))
+	if err != nil {
+		return err
+	}
+	userID, method, err := a.store.VerifyMFAChallenge(hash, code, a.now(), a.mfaOpener(), si.row)
 	switch {
 	case errors.Is(err, db.ErrMFAChallengeInvalid):
 		return errChallengeExpired
@@ -493,13 +519,18 @@ func (a *Router) loginMFA(w http.ResponseWriter, r *http.Request) error {
 	}
 	att.refund()
 	user, err := a.store.GetUser(userID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return errChallengeExpired
-	} else if err != nil {
+	if err != nil {
+		// The session was stored and its token will never reach the client.
+		if delErr := a.store.DeleteSession(si.row.TokenHash); delErr != nil {
+			a.logger.Warn("could not remove the session of a sign-in that failed", "request_id", infoFrom(r).id, "user_id", userID, "error", delErr)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return errChallengeExpired
+		}
 		return internalError(err)
 	}
 	if method == db.MFAMethodBackup {
 		a.logger.Info("signed in with a backup code", "request_id", infoFrom(r).id, "user_id", userID)
 	}
-	return a.issueSession(w, r, http.StatusOK, user, strings.TrimSpace(device))
+	return a.replySession(w, r, http.StatusOK, user, si)
 }

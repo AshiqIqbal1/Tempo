@@ -37,6 +37,9 @@ func (a *Router) listUsers(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return internalError(err)
 	}
+	for i := range users {
+		users[i].User = a.withPolicy(users[i].User)
+	}
 	return writeJSON(w, r, http.StatusOK, nonNil(users))
 }
 
@@ -69,7 +72,7 @@ func (a *Router) createUser(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return internalError(err)
 	}
-	return writeJSON(w, r, http.StatusCreated, user)
+	return writeJSON(w, r, http.StatusCreated, a.withPolicy(user))
 }
 
 // updateUser disables or enables an account, or sets a new password for it,
@@ -129,7 +132,7 @@ func (a *Router) updateUser(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return internalError(err)
 	}
-	return writeJSON(w, r, http.StatusOK, user)
+	return writeJSON(w, r, http.StatusOK, a.withPolicy(user))
 }
 
 // deleteUser deletes an account. Its sessions end at once, and the playlists it
