@@ -51,6 +51,16 @@ class TrackModel {
 
   static final _hash = RegExp(r'^[0-9a-f]{64}$');
 
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'title': title,
+    'artist': artist,
+    'album': album,
+    'duration': duration,
+    'accent': ?accent,
+    'art_hash': ?artHash,
+  };
+
   Duration get durationValue =>
       Duration(milliseconds: (duration * 1000).toInt());
 }

@@ -21,6 +21,9 @@ class FakeAudioPlatform extends JustAudioPlatform {
   /// it asked for them: first the sources of each load, then each insert.
   final sourceHeaders = <Map<String, String>?>[];
 
+  /// The position each load was asked to start at, in load order.
+  final initialPositions = <Duration?>[];
+
   /// While set and not completed, loads wait for it.
   Completer<void>? loadGate;
 
@@ -135,6 +138,7 @@ class FakePlatformPlayer extends AudioPlayerPlatform {
       for (final child in playlist.children)
         (child as UriAudioSourceMessage).headers,
     ]);
+    _platform.initialPositions.add(request.initialPosition);
     _index = request.initialIndex ?? 0;
     _state = ProcessingStateMessage.loading;
     _errorCode = null;
@@ -170,8 +174,25 @@ class FakePlatformPlayer extends AudioPlayerPlatform {
   }
 
   @override
+  Future<ConcatenatingRemoveRangeResponse> concatenatingRemoveRange(
+    ConcatenatingRemoveRangeRequest request,
+  ) async {
+    _urls.removeRange(request.startIndex, request.endIndex);
+    final current = _index;
+    if (current != null && current >= request.endIndex) {
+      _index = current - (request.endIndex - request.startIndex);
+    } else if (current != null && current >= request.startIndex) {
+      _index = request.startIndex.clamp(0, _urls.length - 1);
+    }
+    _emit();
+    return ConcatenatingRemoveRangeResponse();
+  }
+
+  @override
   Future<SeekResponse> seek(SeekRequest request) async {
     _index = request.index ?? _index ?? 0;
+    // The new track is not ready until it has been opened.
+    _state = ProcessingStateMessage.loading;
     _emit();
     _open(_index!);
     return SeekResponse();

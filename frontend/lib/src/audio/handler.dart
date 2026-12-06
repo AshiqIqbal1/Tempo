@@ -174,6 +174,7 @@ class TempoAudioHandler extends BaseAudioHandler
 
   Future<void> _clearQueue() async {
     _tracks.clear();
+    _restoredIds.clear();
     queue.add(const []);
     mediaItem.add(null);
     await _player.stop();
@@ -216,7 +217,10 @@ class TempoAudioHandler extends BaseAudioHandler
   }
 
   void _listenToPlaybackState() {
-    _player.playbackEventStream.listen((_) => _broadcastState());
+    _player.playbackEventStream.listen((event) {
+      if (event.processingState == ProcessingState.ready) _markPlayable();
+      _broadcastState();
+    });
     _player.errorStream.listen(_onPlayerError);
     _player.playingStream.listen((_) => _broadcastState());
     _player.processingStateStream.listen((state) {
@@ -260,6 +264,7 @@ class TempoAudioHandler extends BaseAudioHandler
     _tracks
       ..clear()
       ..addAll(tracks);
+    _restoredIds.clear();
     _consecutiveFailures = 0;
 
     // Broadcast immediately so mini player + notification show up
@@ -301,6 +306,75 @@ class TempoAudioHandler extends BaseAudioHandler
     unawaited(_restoreEqualizer());
   }
 
+  /// Ids of tracks that came back from the last launch and have not played
+  /// since. One that fails to load is dropped from the queue, so a track the
+  /// server no longer has never blocks the rest.
+  final Set<int> _restoredIds = {};
+  bool _restoring = false;
+
+  /// Loads [tracks] with the one at [index] current and the player at
+  /// [position], and leaves it paused. This is how a queue from the last
+  /// launch comes back: nothing plays until the listener asks. A track that
+  /// will not load is dropped and the next one takes its place, until
+  /// [_maxConsecutiveFailures] in a row fail, which means the server is out
+  /// of reach: then no queue is loaded and the saved copy is left alone.
+  Future<void> restoreQueue(
+    List<TrackModel> tracks,
+    int index,
+    Duration position,
+  ) async {
+    _restoring = true;
+    try {
+      await _restore(tracks, index, position);
+    } finally {
+      _restoring = false;
+    }
+  }
+
+  Future<void> _restore(
+    List<TrackModel> tracks,
+    int index,
+    Duration position,
+  ) async {
+    final remaining = List.of(tracks);
+    var start = index;
+    var at = position;
+    for (var failures = 0; remaining.isNotEmpty; failures++) {
+      start = start.clamp(0, remaining.length - 1);
+      _tracks
+        ..clear()
+        ..addAll(remaining);
+      _restoredIds
+        ..clear()
+        ..addAll(remaining.map((t) => t.id));
+      _consecutiveFailures = 0;
+      mediaItem.add(mediaItemFor(remaining[start], _media));
+      try {
+        _shuffleOrder = _QueueShuffleOrder();
+        await _player.setAudioSources(
+          remaining.map(_sourceFor).toList(),
+          initialIndex: start,
+          initialPosition: at,
+          // Loaded now, unlike a queue the listener starts, so the player
+          // reports the restored track and position before anything plays.
+          shuffleOrder: _shuffleOrder,
+        );
+        unawaited(_restoreEqualizer());
+        return;
+      } on PlayerInterruptedException {
+        return;
+      } on PlayerException {
+        if (failures + 1 >= _maxConsecutiveFailures) break;
+        remaining.removeAt(start);
+        at = Duration.zero;
+      }
+    }
+    _tracks.clear();
+    _restoredIds.clear();
+    mediaItem.add(null);
+    await _player.clearAudioSources();
+  }
+
   AudioSource _sourceFor(TrackModel t) {
     final media = _media;
     return AudioSource.uri(
@@ -319,8 +393,17 @@ class TempoAudioHandler extends BaseAudioHandler
     }
   }
 
+  /// The track that is ready to play is on the server, so it is no longer a
+  /// restored track that may have gone.
+  void _markPlayable() {
+    final current = currentTrack;
+    if (current != null) _restoredIds.remove(current.id);
+  }
+
   void _onPlayerError(PlayerException error) {
     if (error.code == _interruptedErrorCode) return;
+    // restoreQueue handles the failures of its own load.
+    if (_restoring) return;
     unawaited(_handleFailedTrack(error.index ?? _player.currentIndex));
   }
 
@@ -344,9 +427,20 @@ class TempoAudioHandler extends BaseAudioHandler
       failures: _consecutiveFailures,
       hasNext: next != null && next != index,
     );
+    // A track from the last launch that cannot be played is taken out of the
+    // queue once the player has moved off it.
+    Future<void> dropIfRestored() async {
+      if (track == null || index == null) return;
+      if (!_restoredIds.remove(track.id)) return;
+      if (index < _tracks.length && _tracks[index].id == track.id) {
+        await removeFromQueue(index);
+      }
+    }
+
     if (action == ErrorAction.skip) {
       try {
         await _player.seek(Duration.zero, index: next);
+        await dropIfRestored();
         return;
       } catch (_) {
         // fall through to stop
@@ -354,6 +448,7 @@ class TempoAudioHandler extends BaseAudioHandler
     }
     _consecutiveFailures = 0;
     await _player.stop();
+    await dropIfRestored();
   }
 
   Future<void> appendToQueue(List<TrackModel> newTracks) async {
@@ -409,6 +504,9 @@ class TempoAudioHandler extends BaseAudioHandler
   }
 
   int? get currentIndex => _player.currentIndex;
+
+  /// How far into the current track the player is.
+  Duration get position => _player.position;
 
   TrackModel? get currentTrack {
     final idx = _player.currentIndex;
