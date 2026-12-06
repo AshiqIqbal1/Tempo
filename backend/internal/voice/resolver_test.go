@@ -260,7 +260,7 @@ func TestResolveSpokenPhrases(t *testing.T) {
 		{say: "play happy", action: PlaySong, name: "Happy", confident: true}, // a mood word that is exactly a song's name
 
 		// Two things with the same name: it picks one, and says it is not sure.
-		{say: "play hello", action: PlaySong, name: "Hello", confident: false},
+		{say: "play hello", action: ChooseSong, confident: false, tracks: []string{"Hello", "Hello"}}, // two songs with one title: asked which
 		{say: "play hello by adele", action: PlaySong, name: "Hello", subtitle: "Adele", confident: true},
 		{say: "play hello by lionel richie", action: PlaySong, name: "Hello", subtitle: "Lionel Richie", confident: true},
 

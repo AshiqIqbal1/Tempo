@@ -41,6 +41,36 @@ func softWordKey(w string) string {
 	return wordKey(w)
 }
 
+// looseKey is a word key with the sounds that Tamil spellings and recognizers
+// swap folded together: the script has one letter for each of d and t, b and p,
+// g and k, so "nedu", "netu" and "nethu" are one word in it, and "tr" is a t
+// ("netru" is how "nethu" is written in the formal word). It is a third key,
+// compared only for being equal, and scores under the other two: a word that
+// differs from another in nothing more is a guess, not a match.
+func looseKey(key string) string {
+	r := make([]rune, 0, len(key))
+	for _, c := range key {
+		switch c {
+		case 'd':
+			c = 't'
+		case 'b':
+			c = 'p'
+		case 'g':
+			c = 'k'
+		case 'r':
+			// A t before r is the t of "tr": "netru" is "netu".
+			if n := len(r); n > 0 && r[n-1] == 't' {
+				continue
+			}
+		}
+		if n := len(r); n > 0 && r[n-1] == c {
+			continue
+		}
+		r = append(r, c)
+	}
+	return string(r)
+}
+
 func isVowel(r rune) bool {
 	switch r {
 	case 'a', 'e', 'i', 'o', 'u':

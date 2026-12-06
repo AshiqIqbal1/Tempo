@@ -133,11 +133,11 @@ func TestVoiceModeReadsEveryCommandAsTypedChatDoes(t *testing.T) {
 
 // A bare title needs more than a guess. Every sentence here plays something
 // when it follows a play word, or at least looks like a guess, and is left to
-// the assistant when it does not.
+// the assistant when it does not. (Two songs with one title are not here: the
+// resolver asks which one, see TestVoiceModeAsksAboutAnExactTie.)
 func TestBareTitleNeedsAClearWinner(t *testing.T) {
 	l := bareLib(t)
 	tests := []struct{ say, why string }{
-		{"yesterday", "two songs have this title, so neither is a clear winner"},
 		{"bohemian", "part of a title"},
 		{"mister minor", "part of a title"},
 		{"hey mister", "part of a title"},

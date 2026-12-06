@@ -13,6 +13,7 @@ import 'package:tempo/src/assistant/local_commands.dart';
 import 'package:tempo/src/assistant/playback.dart';
 import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/assistant/request.dart';
+import 'package:tempo/src/assistant/song_question.dart';
 import 'package:tempo/src/assistant/voice_command.dart';
 import 'package:tempo/src/calls/call_answer.dart';
 import 'package:tempo/src/calls/call_phrase.dart';
@@ -47,6 +48,10 @@ class ChatController extends Notifier<ChatState> {
   // Takes back a change to a playlist, by the id of the command that made it.
   // A change to the player is taken back by the executor.
   final Map<String, Future<bool> Function()> _undoers = {};
+
+  // "Did you mean A or B?" while it waits for the person to pick. The next
+  // sentence is read as the answer, on the phone, and is not sent anywhere.
+  SongQuestion? _songQuestion;
   ChatCall? _call;
   bool _cancelRequested = false;
   bool _disposed = false;
@@ -128,6 +133,22 @@ class ChatController extends Notifier<ChatState> {
       _dropCall();
     }
 
+    // "Did you mean A or B?" is waiting. A pick plays that song and "none of
+    // these" ends the question. Anything else drops it and goes on as the new
+    // sentence it is, so the question never holds the person up.
+    final asked = _songQuestion;
+    if (asked != null) {
+      _songQuestion = null;
+      switch (readSongAnswer(message, asked.songs)) {
+        case PickedSong(:final index):
+          return _pickSong(asked, index, message, voice, onAnnounce);
+        case NoSong():
+          return _dropSongQuestion(message, voice);
+        case NotAnAnswer():
+          break;
+      }
+    }
+
     final local = matchLocalCommand(message);
     if (local != null) return _runLocal(message, local, voice);
 
@@ -201,6 +222,7 @@ class ChatController extends Notifier<ChatState> {
   void newChat() {
     cancel();
     _resetCalls();
+    _songQuestion = null;
     _thread++;
     _undoers.clear();
     ref.read(actionExecutorProvider).forgetUndo();
@@ -510,6 +532,7 @@ class ChatController extends Notifier<ChatState> {
     if (_disposed) return false;
     cancel();
     _resetCalls();
+    _songQuestion = null;
     _thread++;
     _undoers.clear();
     ref.read(actionExecutorProvider).forgetUndo();
@@ -600,7 +623,15 @@ class ChatController extends Notifier<ChatState> {
       state = state.copyWith(busy: false);
       return null;
     }
+    return _carryOut(found, onAnnounce);
+  }
 
+  /// Does what the server's command reader found, and shows what it did. The
+  /// chat is already busy.
+  Future<TurnResult> _carryOut(
+    VoiceResolution found,
+    Future<bool> Function(String line)? onAnnounce,
+  ) async {
     final executor = ref.read(actionExecutorProvider);
     final id = 'voice-${++_voiceCommands}';
     final replyId = _nextMessageId++;
@@ -638,6 +669,29 @@ class ChatController extends Notifier<ChatState> {
       return const TurnResult(TurnEnd.canceled);
     }
 
+    // Two or three songs are as near as each other: they are asked about, as
+    // choice cards under the question, and the next sentence answers.
+    final question = run.question;
+    if (question != null) {
+      _songQuestion = question;
+      _edit(
+        replyId,
+        (m) => m.copyWith(
+          text: run.line,
+          finished: true,
+          choices: ChoicesBlock(
+            question: run.line,
+            items: [
+              for (final song in question.songs)
+                AssistantChoice(card: song, reason: song.artist),
+            ],
+          ),
+        ),
+      );
+      state = state.copyWith(busy: false);
+      return TurnResult(TurnEnd.songAsk, reply: run.line);
+    }
+
     final undo = run.undo;
     if (undo != null) _undoers[id] = undo;
     final label = run.label;
@@ -666,6 +720,73 @@ class ChatController extends Notifier<ChatState> {
       undoId: undoable == id ? id : null,
     );
   }
+
+  /// The person picked song [index] of [asked]. It is played the way the
+  /// sentence asked for it (now, next or at the end), and said as a sure
+  /// answer: the person chose it.
+  Future<TurnResult> _pickSong(
+    SongQuestion asked,
+    int index,
+    String said,
+    bool voice,
+    Future<bool> Function(String line)? onAnnounce,
+  ) {
+    _addMessage(
+      ChatMessage(
+        id: _nextMessageId++,
+        role: ChatRole.user,
+        text: said,
+        voice: voice,
+      ),
+    );
+    final song = asked.songs[index];
+    state = state.copyWith(busy: true);
+    _cancelRequested = false;
+    return _carryOut(
+      VoiceResolution(
+        action: switch (asked.mode) {
+          PlayMode.next => VoiceAction.playNext,
+          PlayMode.append => VoiceAction.addToQueue,
+          PlayMode.replace => VoiceAction.playSong,
+        },
+        confident: true,
+        confidence: 100,
+        name: song.title,
+        subtitle: song.artist,
+        mode: asked.mode,
+        shuffle: asked.shuffle,
+        tracks: [song],
+        total: 1,
+      ),
+      onAnnounce,
+    );
+  }
+
+  /// "None of these": nothing is played, and the question is over.
+  TurnResult _dropSongQuestion(String said, bool voice) {
+    const line = 'Okay.';
+    _addMessage(
+      ChatMessage(
+        id: _nextMessageId++,
+        role: ChatRole.user,
+        text: said,
+        voice: voice,
+      ),
+    );
+    _addMessage(
+      ChatMessage(
+        id: _nextMessageId++,
+        role: ChatRole.assistant,
+        text: line,
+        finished: true,
+      ),
+    );
+    return const TurnResult(TurnEnd.command, reply: line);
+  }
+
+  /// Whether "Did you mean A or B?" is waiting for an answer, so that a
+  /// sentence said now is the answer to it.
+  bool get asksWhichSong => _songQuestion != null;
 
   /// The songs a command starts, for the Now playing card under its reply, or
   /// null when it starts none.
@@ -1172,6 +1293,8 @@ class ChatController extends Notifier<ChatState> {
 
   /// Plays [cards] from the one at [index] on. Returns whether it started.
   Future<bool> playCards(List<AssistantCard> cards, int index) async {
+    // A tap on a card is an answer to "Did you mean A or B?" too.
+    _songQuestion = null;
     final tracks = [for (final c in cards.skip(index)) c.toTrack()];
     if (tracks.isEmpty) return false;
     try {

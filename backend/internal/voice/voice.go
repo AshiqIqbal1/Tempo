@@ -12,6 +12,10 @@
 // A sentence needs its play word, with one exception. Said in voice mode (see
 // Options), a title with no play word is played when the resolver is sure which
 // song it is; typed chat never gets this.
+//
+// When two or three songs are as near as each other, the resolver does not
+// choose one for the person: it answers with ChooseSong and the songs, and the
+// app asks which.
 package voice
 
 import (
@@ -47,6 +51,8 @@ const (
 	// MaxTracks is the most tracks one action carries, the same cap as the
 	// assistant's play tool.
 	MaxTracks = 100
+	// MaxChoices is the most songs a question offers.
+	MaxChoices = 3
 )
 
 // confident reports whether a best score and the runner-up's are enough to act
@@ -69,6 +75,8 @@ const (
 	Like          Action = "like"
 	AddToPlaylist Action = "add_to_playlist"
 	WhatIsPlaying Action = "what_is_playing"
+	// ChooseSong is a question: the sentence may mean any of the songs in Tracks.
+	ChooseSong Action = "choose_song"
 )
 
 // LikedSongs is the playlist that "like this" adds to. It is an ordinary
@@ -97,7 +105,8 @@ type Result struct {
 	Action Action `json:"action,omitempty"`
 	// Confident is true when Confidence is at least ConfidentScore and the
 	// runner-up is at least ConfidentMargin behind. When it is false the app
-	// still acts, and says what it chose.
+	// still acts, and says what it chose, unless the Action is ChooseSong: then
+	// two or three songs are as near as each other and the app asks which.
 	Confident  bool `json:"confident"`
 	Confidence int  `json:"confidence"` // 0 to 100
 	RunnerUp   int  `json:"runner_up"`  // the best score of a different thing, 0 to 100
@@ -109,7 +118,9 @@ type Result struct {
 	Mode    string `json:"mode,omitempty"`
 	Shuffle bool   `json:"shuffle,omitempty"`
 	// Tracks are what to play or queue, at most MaxTracks, and Total is how many
-	// there are in all.
+	// there are in all. For ChooseSong they are the songs to ask about, best
+	// first, and Mode and Shuffle say how the one that is picked is to join the
+	// queue.
 	Tracks []Card `json:"tracks,omitempty"`
 	Total  int    `json:"total,omitempty"`
 	// PlaylistID is the playlist to play, or to add to. It is 0 for a like when
@@ -344,14 +355,47 @@ func (r *Resolver) music(ctx context.Context, userID int64, cmd Command, tr *Tra
 		top, runner = pick(cands)
 	}
 	if top == nil || top.score < MinScore {
-		return Result{}, nil
-	}
-	if cmd.Bare && (top.score < BareScore || !confident(top.score, runner)) {
-		tr.Reason = "not sure"
-		return Result{}, nil
+		// Nothing is named by all the words: try the title without the "song" after it.
+		tail := cmd.withoutSongTail()
+		if tail == nil {
+			return Result{}, nil
+		}
+		start := time.Now()
+		all, err := r.indexFor(ctx)
+		if err != nil {
+			return Result{}, err
+		}
+		cands = scoreAll(tail, all.groups(KindSong)...)
+		tr.Scan += time.Since(start)
+		tr.Stage = StageScan
+		tr.Candidates = len(cands)
+		if top, runner = pick(cands); top == nil || top.score < MinScore {
+			return Result{}, nil
+		}
 	}
 	if cmd.Soft != "" && top.score < 100 {
 		tr.Reason = cmd.Soft
+		return Result{}, nil
+	}
+	// Two or three songs as near as each other are asked about, not chosen for
+	// the person. A title said with no play word is asked about only when each
+	// song is the same name or sound; anything less is left to the assistant.
+	if !confident(top.score, runner) {
+		floor := MinScore
+		if cmd.Bare {
+			floor = BareScore
+		}
+		if ask := closeSongs(cands, top, floor); len(ask) >= 2 {
+			start := time.Now()
+			res, err := r.ask(ctx, cmd, ask)
+			tr.Build += time.Since(start)
+			if err != nil || res.Match {
+				return res, err
+			}
+		}
+	}
+	if cmd.Bare && (top.score < BareScore || !confident(top.score, runner)) {
+		tr.Reason = "not sure"
 		return Result{}, nil
 	}
 
@@ -363,6 +407,80 @@ func (r *Resolver) music(ctx context.Context, userID int64, cmd Command, tr *Tra
 	}
 	res.Confidence, res.RunnerUp, res.Confident = top.score, runner, confident(top.score, runner)
 	return res, nil
+}
+
+// closeSongs returns the songs that are as near what was said as the best one:
+// within ConfidentMargin of it, at least floor, at most MaxChoices, the best
+// first. It returns none when the best match is not a song, since a question
+// is about songs only.
+func closeSongs(cands []*cand, top *cand, floor int) []*cand {
+	if top.e.kind != KindSong {
+		return nil
+	}
+	var out []*cand
+	for _, c := range cands {
+		if c.e.kind == KindSong && c.score >= floor && c.score > top.score-ConfidentMargin {
+			out = append(out, c)
+		}
+	}
+	slices.SortFunc(out, func(a, b *cand) int {
+		switch {
+		case better(a, b):
+			return -1
+		case better(b, a):
+			return 1
+		}
+		return 0
+	})
+	return out[:min(len(out), MaxChoices)]
+}
+
+// ask makes the songs a sentence may mean into a question. The tracks are the
+// songs, best first, and the mode is how the one that is chosen is to join
+// the queue. It returns no match when a song went missing and fewer than two
+// are left, and the sentence is then settled as if it had not been asked.
+func (r *Resolver) ask(ctx context.Context, cmd Command, songs []*cand) (Result, error) {
+	ids := make([]int64, len(songs))
+	for i, c := range songs {
+		ids[i] = c.e.id
+	}
+	found, err := r.lib.Songs(ctx, ids)
+	if err != nil {
+		return Result{}, err
+	}
+	byID := make(map[int64]Card, len(found))
+	for _, c := range found {
+		byID[c.ID] = c
+	}
+	var cards []Card
+	for _, id := range ids {
+		if c, ok := byID[id]; ok {
+			cards = append(cards, c)
+		}
+	}
+	if len(cards) < 2 {
+		return Result{}, nil
+	}
+	res := Result{
+		Match: true, Action: ChooseSong, Confident: false,
+		Confidence: songs[0].score, Mode: modeOf(cmd.Intent), Shuffle: cmd.Shuffle,
+		Tracks: cards, Total: len(cards),
+	}
+	for _, c := range songs[1:] {
+		res.RunnerUp = max(res.RunnerUp, c.score)
+	}
+	return res, nil
+}
+
+// modeOf is how the tracks of an intent join the queue.
+func modeOf(i Intent) string {
+	switch i {
+	case IntentPlayNext:
+		return "next"
+	case IntentQueue:
+		return "append"
+	}
+	return "replace"
 }
 
 // build makes the tracks of what was chosen into an action.
@@ -386,13 +504,13 @@ func (r *Resolver) build(ctx context.Context, cmd Command, e *entity) (Result, e
 		return Result{}, err // a track that went missing since the names were read
 	}
 	res := Result{Match: true, Name: e.name, Subtitle: e.subtitle, Tracks: cards, Total: max(total, len(cards)), Shuffle: cmd.Shuffle}
+	res.Mode = modeOf(cmd.Intent)
 	switch cmd.Intent {
 	case IntentPlayNext:
-		res.Action, res.Mode = PlayNext, "next"
+		res.Action = PlayNext
 	case IntentQueue:
-		res.Action, res.Mode = AddToQueue, "append"
+		res.Action = AddToQueue
 	default:
-		res.Mode = "replace"
 		res.Action = map[Kind]Action{KindSong: PlaySong, KindAlbum: PlayAlbum, KindArtist: PlayArtist, KindPlaylist: PlayPlaylist}[e.kind]
 	}
 	if e.kind == KindPlaylist {
@@ -458,6 +576,7 @@ func (c Command) interps() []interp {
 	if c.Kind == KindArtist || c.Kind == KindPlaylist {
 		return out
 	}
+
 	parts := strings.Split(c.Target, " by ")
 	for i := 1; i < len(parts); i++ {
 		title, artist := newText(strings.Join(parts[:i], " by ")), newText(strings.Join(parts[i:], " by "))
@@ -466,6 +585,27 @@ func (c Command) interps() []interp {
 		}
 	}
 	return out
+}
+
+// songTails are the words a person may add after a title.
+var songTails = []string{" song", " track", " tune"}
+
+// withoutSongTail reads "nethu song" as the song "nethu". It is only a second
+// reading, tried when the whole sentence names nothing, so a title that ends in
+// "song" is still found by its whole name, and it is never used for a title
+// said with no play word.
+func (c Command) withoutSongTail() []interp {
+	if c.Kind != KindAny || c.Bare {
+		return nil
+	}
+	for _, tail := range songTails {
+		if title, ok := strings.CutSuffix(c.Target, tail); ok {
+			if t := newText(title); t.squash != "" {
+				return []interp{{q: t}}
+			}
+		}
+	}
+	return nil
 }
 
 // interp is one reading of what was said: a name, and maybe an artist.
