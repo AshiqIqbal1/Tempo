@@ -104,7 +104,7 @@ type Store interface {
 	RegenerateMFABackupCodes(userID int64, code db.MFACode, hashes [][]byte, now time.Time, open db.MFAOpener) error
 	GetMFAStatus(userID int64, now time.Time) (db.MFAStatus, error)
 	CreateMFAChallenge(tokenHash []byte, userID int64, now time.Time) (time.Time, error)
-	VerifyMFAChallenge(tokenHash []byte, code db.MFACode, now time.Time, open db.MFAOpener) (int64, db.MFAMethod, error)
+	VerifyMFAChallenge(tokenHash []byte, code db.MFACode, now time.Time, open db.MFAOpener, session db.NewSession) (int64, db.MFAMethod, error)
 	ResetMFAAs(actor db.AdminActor, targetID int64, now time.Time) (bool, error)
 }
 

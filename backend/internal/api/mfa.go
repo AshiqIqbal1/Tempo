@@ -249,6 +249,10 @@ type mfaStatusBody struct {
 	// Required says the server requires this account to use two-step verification
 	// (an admin, while the operator's policy is on), so it cannot be turned off.
 	Required bool `json:"required"`
+	// EnrollmentRequired is Required and not enabled: the account is an admin who
+	// has to set it up before using anything else. The app reads it to go straight
+	// to the setup; a restricted admin may call this route for that reason.
+	EnrollmentRequired bool `json:"enrollment_required"`
 }
 
 func (a *Router) mfaStatus(w http.ResponseWriter, r *http.Request) error {
@@ -259,6 +263,7 @@ func (a *Router) mfaStatus(w http.ResponseWriter, r *http.Request) error {
 	}
 	body := mfaStatusBody{Enabled: st.Enabled, BackupCodesRemaining: st.BackupCodesRemaining}
 	body.Required = a.mfaRequiredFor(p.user)
+	body.EnrollmentRequired = body.Required && !st.Enabled
 	if st.Enabled {
 		enabledAt := st.EnabledAt.UTC()
 		body.EnabledAt = &enabledAt
@@ -498,7 +503,14 @@ func (a *Router) loginMFA(w http.ResponseWriter, r *http.Request) error {
 	if len(body.MFAToken) <= maxChallengeBytes {
 		hash = auth.HashToken(body.MFAToken)
 	} // a longer one is not a challenge: nil is looked up as unknown
-	userID, method, err := a.store.VerifyMFAChallenge(hash, code, a.now(), a.mfaOpener())
+	// The session is stored by the transaction that checks the code and uses the
+	// challenge up, so an administrator's reset or a new password that comes after
+	// the code check ends this session with the others instead of missing it.
+	si, err := a.prepareSession(r, strings.TrimSpace(device))
+	if err != nil {
+		return err
+	}
+	userID, method, err := a.store.VerifyMFAChallenge(hash, code, a.now(), a.mfaOpener(), si.row)
 	switch {
 	case errors.Is(err, db.ErrMFAChallengeInvalid):
 		return errChallengeExpired
@@ -507,13 +519,18 @@ func (a *Router) loginMFA(w http.ResponseWriter, r *http.Request) error {
 	}
 	att.refund()
 	user, err := a.store.GetUser(userID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return errChallengeExpired
-	} else if err != nil {
+	if err != nil {
+		// The session was stored and its token will never reach the client.
+		if delErr := a.store.DeleteSession(si.row.TokenHash); delErr != nil {
+			a.logger.Warn("could not remove the session of a sign-in that failed", "request_id", infoFrom(r).id, "user_id", userID, "error", delErr)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return errChallengeExpired
+		}
 		return internalError(err)
 	}
 	if method == db.MFAMethodBackup {
 		a.logger.Info("signed in with a backup code", "request_id", infoFrom(r).id, "user_id", userID)
 	}
-	return a.issueSession(w, r, http.StatusOK, user, strings.TrimSpace(device))
+	return a.replySession(w, r, http.StatusOK, user, si)
 }

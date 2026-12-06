@@ -52,6 +52,12 @@ func logAdminPolicy(cfg config.Config, store userLister, logger *slog.Logger) {
 			without++
 		}
 	}
-	logger.Info("two-step verification is required for administrators: an admin who has not set it up can only set it up until they do",
-		"admins_without_it", without)
+	const msg = "two-step verification is required for administrators: an admin who has not set it up can only set it up until they do"
+	if without > 0 {
+		// Until they have, whoever knows such an admin's password can set it up
+		// first and so hold the account: that is not news, it is a risk.
+		logger.Warn(msg, "admins_without_it", without)
+		return
+	}
+	logger.Info(msg, "admins_without_it", without)
 }

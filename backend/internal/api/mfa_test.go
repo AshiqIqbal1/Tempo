@@ -595,13 +595,13 @@ func TestStatusNeverCarriesASecretALinkOrACode(t *testing.T) {
 	_ = json.Unmarshal(on.Body.Bytes(), &keys)
 	for k := range keys {
 		switch k {
-		case "enabled", "enabled_at", "backup_codes_remaining", "required":
+		case "enabled", "enabled_at", "backup_codes_remaining", "required", "enrollment_required":
 		default:
 			t.Errorf("status has a field %q the contract does not name", k)
 		}
 	}
-	if !strings.Contains(on.Body.String(), `"required":false`) {
-		t.Errorf("a server without the administrator policy should say required is false: %s", on.Body.String())
+	if b := on.Body.String(); !strings.Contains(b, `"required":false`) || !strings.Contains(b, `"enrollment_required":false`) {
+		t.Errorf("a server without the administrator policy should say required and enrollment_required are false: %s", b)
 	}
 	body := on.Body.String()
 	for _, secret := range append([]string{totp.EncodeSecret(a.secret), "otpauth"}, a.backups...) {

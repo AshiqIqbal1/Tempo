@@ -108,7 +108,7 @@ func resetPasswordCommand(args []string, env adminIO) int {
 	}
 
 	// A password reset needs no key, so a bad key setting must not stop it.
-	database, _, code := openAdminDatabase(env, withoutMFAKey(env.getenv))
+	database, code := openAdminDatabase(env, withoutMFASettings(env.getenv))
 	if database == nil {
 		return code
 	}
@@ -154,10 +154,11 @@ func resetMFACommand(args []string, env adminIO) int {
 		return 2
 	}
 
-	// The key settings are hidden from the configuration check: a lost key is
-	// what this command is for, and a TEMPO_MFA_KEY_FILE that points at the
-	// deleted file must not stop it.
-	database, cfg, code := openAdminDatabase(env, withoutMFAKey(env.getenv))
+	// The two-step verification settings are hidden from the configuration check:
+	// a lost key is what this command is for, a TEMPO_MFA_KEY_FILE that points at
+	// the deleted file must not stop it, and neither must a policy value that
+	// cannot be read (see adminPolicy).
+	database, code := openAdminDatabase(env, withoutMFASettings(env.getenv))
 	if database == nil {
 		return code
 	}
@@ -169,7 +170,26 @@ func resetMFACommand(args []string, env adminIO) int {
 	case *unlock:
 		return unlockMFA(env, database, username)
 	}
-	return resetOneMFA(env, database, username, cfg.MFARequireAdmin)
+	return resetOneMFA(env, database, username, adminPolicy(env))
+}
+
+// adminPolicy reports whether the server requires two-step verification of
+// administrators, for the one line of advice reset-mfa gives. The server refuses
+// to start on a value it cannot read, but this command is what an operator runs
+// when something is already wrong, so it warns, reads the policy as unknown (not
+// required) and goes on.
+func adminPolicy(env adminIO) bool {
+	const name = "TEMPO_MFA_REQUIRE_ADMIN"
+	v := env.getenv(name)
+	if v == "" {
+		return false
+	}
+	on, err := config.ParseSwitch(name, v)
+	if err != nil {
+		fmt.Fprintf(env.stderr, "tempo: warning: %v. This command ignores it, but the server will not start until it is fixed.\n", err)
+		return false
+	}
+	return on
 }
 
 // adminAccount finds the account an admin command names. On failure it prints
@@ -331,11 +351,13 @@ func plural(n int) string {
 	return "s"
 }
 
-// withoutMFAKey returns getenv with the two-step verification key settings
-// blanked.
-func withoutMFAKey(getenv func(string) string) func(string) string {
+// withoutMFASettings returns getenv with the two-step verification settings
+// blanked: the key, which a lost key must not make unusable, and the policy for
+// administrators, which a value that cannot be read must not either.
+func withoutMFASettings(getenv func(string) string) func(string) string {
 	return func(name string) string {
-		if name == "TEMPO_MFA_KEY" || name == "TEMPO_MFA_KEY_FILE" {
+		switch name {
+		case "TEMPO_MFA_KEY", "TEMPO_MFA_KEY_FILE", "TEMPO_MFA_REQUIRE_ADMIN":
 			return ""
 		}
 		return getenv(name)
@@ -345,18 +367,18 @@ func withoutMFAKey(getenv func(string) string) func(string) string {
 // openAdminDatabase loads the configuration and opens the database for an admin
 // command. On failure it prints the reason and returns a nil database and the
 // exit status.
-func openAdminDatabase(env adminIO, getenv func(string) string) (*db.DB, config.Config, int) {
+func openAdminDatabase(env adminIO, getenv func(string) string) (*db.DB, int) {
 	cfg, err := config.Load(getenv)
 	if err != nil {
 		fmt.Fprintf(env.stderr, "tempo: invalid configuration:\n  - %s\n", strings.ReplaceAll(err.Error(), "\n", "\n  - "))
-		return nil, cfg, 2
+		return nil, 2
 	}
 	database, err := db.New(cfg.DBPath)
 	if err != nil {
 		fmt.Fprintf(env.stderr, "tempo: open database %q: %v\n", cfg.DBPath, err)
-		return nil, cfg, 1
+		return nil, 1
 	}
-	return database, cfg, 0
+	return database, 0
 }
 
 // newPassword reads the new password from the named file, or from the first

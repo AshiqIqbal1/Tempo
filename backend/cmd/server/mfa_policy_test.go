@@ -23,7 +23,9 @@ func TestTheServerSaysAtStartupWhenAdminsMustUseTwoStepAndHowManyHaveNotYet(t *t
 	logAdminPolicy(config.Config{MFARequireAdmin: true}, w.d, logger)
 
 	out := logs.String()
-	for _, want := range []string{"required for administrators", "admins_without_it=2"} {
+	// Until they have set it up, whoever knows such an admin's password can set it
+	// up first: that is a warning, not news.
+	for _, want := range []string{"level=WARN", "required for administrators", "admins_without_it=2"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the startup line lacks %q: %s", want, out)
 		}
@@ -32,6 +34,17 @@ func TestTheServerSaysAtStartupWhenAdminsMustUseTwoStepAndHowManyHaveNotYet(t *t
 		if strings.Contains(out, name) {
 			t.Errorf("the startup line names the account %q: %s", name, out)
 		}
+	}
+}
+
+func TestTheStartupLineIsOnlyInformationOnceEveryAdminHasSetItUp(t *testing.T) {
+	w := newMFAWorld(t)
+	w.account("root", models.RoleAdmin, true)
+	logger, logs := mfaLogger()
+	logAdminPolicy(config.Config{MFARequireAdmin: true}, w.d, logger)
+	out := logs.String()
+	if !strings.Contains(out, "level=INFO") || strings.Contains(out, "level=WARN") || !strings.Contains(out, "admins_without_it=0") {
+		t.Errorf("log = %s, want an INFO line with admins_without_it=0", out)
 	}
 }
 
@@ -99,16 +112,48 @@ func TestResetMFAWithoutThePolicyDoesNotMentionIt(t *testing.T) {
 	}
 }
 
-// An unreadable policy value stops the server, and it stops the admin command
-// too, because they read the same configuration. The fix is the same for both.
-func TestAnUnreadableAdminPolicyStopsTheAdminCommandLikeTheServer(t *testing.T) {
+// An unreadable policy value stops the server, because it must not start with the
+// policy in an unknown state. It does not stop the commands the operator runs to
+// get back in: they are for the night something is already wrong, they need
+// nothing from the policy but one line of advice, and the server has to be fixed
+// anyway. They say so on stderr and go on.
+func TestAnUnreadableAdminPolicyDoesNotStopTheResetMFACommand(t *testing.T) {
 	w := newMFAWorld(t)
 	root := w.account("root", models.RoleAdmin, true)
 	w.close()
 	r := runAdminWith(t, w.dbPath, "", false, map[string]string{"TEMPO_MFA_REQUIRE_ADMIN": "ture"}, "reset-mfa", "root")
-	if r.code != 2 || !strings.Contains(r.errOut.String(), "TEMPO_MFA_REQUIRE_ADMIN") {
-		t.Errorf("exit %d stderr %q, want 2 naming TEMPO_MFA_REQUIRE_ADMIN", r.code, r.errOut.String())
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.errOut.String())
+	}
+	if e := r.errOut.String(); !strings.Contains(e, "TEMPO_MFA_REQUIRE_ADMIN") || !strings.Contains(e, "ture") || !strings.Contains(e, "server will not start") {
+		t.Errorf("stderr = %q, want a warning that names the variable and says the server will not start until it is fixed", e)
+	}
+	if strings.Contains(r.out.String(), "required for administrators") {
+		t.Errorf("stdout claims the policy is on: %q", r.out.String())
 	}
 	w.reopen()
-	w.stillEnrolled(root)
+	if st := w.status(root); st.Enabled {
+		t.Errorf("root still has two-step verification: %+v", st)
+	}
+}
+
+func TestAnUnreadableAdminPolicyDoesNotStopTheResetPasswordCommand(t *testing.T) {
+	w := newMFAWorld(t)
+	w.account("root", models.RoleAdmin, true)
+	w.close()
+	r := runAdminWith(t, w.dbPath, "a brand new password\n", false, map[string]string{"TEMPO_MFA_REQUIRE_ADMIN": "ture"}, "reset-password", "root")
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.errOut.String())
+	}
+}
+
+// A policy that can be read is still read by the command, so it can give its advice.
+func TestAReadablePolicyIsStillUsedByTheResetMFACommandAndItSaysNothingElse(t *testing.T) {
+	w := newMFAWorld(t)
+	w.account("root", models.RoleAdmin, true)
+	w.close()
+	r := runAdminWith(t, w.dbPath, "", false, map[string]string{"TEMPO_MFA_REQUIRE_ADMIN": "yes"}, "reset-mfa", "root")
+	if r.code != 0 || !strings.Contains(r.out.String(), "required for administrators") || r.errOut.Len() != 0 {
+		t.Errorf("exit %d, stdout %q, stderr %q", r.code, r.out.String(), r.errOut.String())
+	}
 }

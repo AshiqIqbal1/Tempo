@@ -215,26 +215,51 @@ func (a *Router) issuePasswordSession(w http.ResponseWriter, r *http.Request, us
 
 func (a *Router) issueSessionWith(w http.ResponseWriter, r *http.Request, status int, user models.User, deviceName string,
 	create func(db.NewSession) (bool, error)) (bool, error) {
-	token, hash, err := auth.NewToken()
+	si, err := a.prepareSession(r, deviceName)
 	if err != nil {
-		return false, internalError(err)
+		return false, err
 	}
-	now := a.now()
-	if err := a.store.PurgeSessions(now); err != nil {
-		a.logger.Warn("could not purge expired sessions", "request_id", infoFrom(r).id, "error", err)
-	}
-	expires := now.Add(sessionTTL)
-	stored, err := create(db.NewSession{TokenHash: hash, UserID: user.ID, DeviceName: deviceName, CreatedAt: now, ExpiresAt: expires})
+	si.row.UserID = user.ID
+	stored, err := create(si.row)
 	if err != nil {
 		return false, internalError(err)
 	}
 	if !stored {
 		return false, nil
 	}
+	return true, a.replySession(w, r, status, user, si)
+}
+
+// pendingSession is a session a sign-in is about to store: the token that only
+// the client will have, and the row that holds its hash.
+type pendingSession struct {
+	token   string
+	expires time.Time
+	row     db.NewSession // without its user, which the sign-in knows best
+}
+
+// prepareSession makes the token and the row of a new session, and purges the
+// sessions that have expired, without storing anything.
+func (a *Router) prepareSession(r *http.Request, deviceName string) (pendingSession, error) {
+	token, hash, err := auth.NewToken()
+	if err != nil {
+		return pendingSession{}, internalError(err)
+	}
+	now := a.now()
+	if err := a.store.PurgeSessions(now); err != nil {
+		a.logger.Warn("could not purge expired sessions", "request_id", infoFrom(r).id, "error", err)
+	}
+	expires := now.Add(sessionTTL)
+	return pendingSession{token: token, expires: expires,
+		row: db.NewSession{TokenHash: hash, DeviceName: deviceName, CreatedAt: now, ExpiresAt: expires}}, nil
+}
+
+// replySession answers a sign-in with the session's token. The reply says whether
+// the policy restricts this account right now, so the app can go straight to
+// setting up two-step verification.
+func (a *Router) replySession(w http.ResponseWriter, r *http.Request, status int, user models.User, si pendingSession) error {
 	w.Header().Set("Cache-Control", "no-store")
-	// The reply says whether the policy restricts this account right now, so the
-	// app can go straight to setting up two-step verification.
-	return true, writeJSON(w, r, status, sessionBody{Token: token, ExpiresAt: expires, User: a.withPolicy(user)})
+	return writeJSON(w, r, status, sessionBody{Token: si.token, ExpiresAt: si.expires, User: a.withPolicy(user)})
 }
 
 // ---- rate limiting ----

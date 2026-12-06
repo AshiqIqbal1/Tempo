@@ -202,19 +202,67 @@ func TestAResetOfAnAccountWithNothingSetUpChangesNothing(t *testing.T) {
 	}
 }
 
-func TestAResetOfAPendingSetupClearsIt(t *testing.T) {
+// A setup that was started and not confirmed is not two-step verification: there
+// is nothing an administrator could be asked to take away, and the account's
+// sessions are not worth ending for it. The reset says there was nothing, and
+// changes nothing, the pending setup and the sessions included.
+func TestAResetOfAPendingSetupHasNothingToResetAndChangesNothing(t *testing.T) {
 	w := newResetWorld(t)
 	bob := w.bystander
 	if err := w.db.StartMFAEnrollment(bob.ID, fakeSeal(bob.ID, testKeyID, w.secret), testKeyID, w.now); err != nil {
 		t.Fatal(err)
 	}
 	had, err := w.db.ResetMFAAs(w.actor(false), bob.ID, w.now)
-	if err != nil || !had {
-		t.Fatalf("ResetMFAAs = %v, %v, want true", had, err)
+	if err != nil || had {
+		t.Fatalf("ResetMFAAs = %v, %v, want false and no error", had, err)
 	}
 	st, err := w.db.GetMFAStatus(bob.ID, w.now)
-	if err != nil || st.Pending || st.Enabled {
+	if err != nil || !st.Pending || st.Enabled {
+		t.Errorf("the pending setup was touched: %+v, %v", st, err)
+	}
+	if !w.alive(tokenHash("bobs")) {
+		t.Errorf("a reset that had nothing to do ended the account's sessions")
+	}
+}
+
+// The command line is the operator's way in and clears whatever there is, a
+// pending setup included.
+func TestTheOperatorsResetStillClearsAPendingSetup(t *testing.T) {
+	w := newResetWorld(t)
+	bob := w.bystander
+	if err := w.db.StartMFAEnrollment(bob.ID, fakeSeal(bob.ID, testKeyID, w.secret), testKeyID, w.now); err != nil {
+		t.Fatal(err)
+	}
+	had, err := w.db.ResetMFA(bob.ID)
+	if err != nil || !had {
+		t.Fatalf("ResetMFA = %v, %v, want true", had, err)
+	}
+	if st, err := w.db.GetMFAStatus(bob.ID, w.now); err != nil || st.Pending || st.Enabled {
 		t.Errorf("status = %+v, %v", st, err)
+	}
+}
+
+// An administrator's reset of their own account is refused by the store as well
+// as by the handler, before anything is changed, so that a caller that forgot
+// the handler's check could not use the reset to get around the code that
+// turning it off asks for.
+func TestTheStoreRefusesAnAdminsResetOfTheirOwnAccount(t *testing.T) {
+	w := newResetWorld(t)
+	w.raw("INSERT INTO user_mfa (user_id, secret_enc, key_id, created_at, confirmed_at) VALUES (?, x'00', 'k1', ?, ?)",
+		w.admin.ID, w.now.Unix(), w.now.Unix())
+	other := w.session(w.admin, "second-device")
+	for _, needsMFA := range []bool{false, true} {
+		had, err := w.db.ResetMFAAs(w.actor(needsMFA), w.admin.ID, w.now)
+		if !errors.Is(err, ErrActorIsTarget) || had {
+			t.Fatalf("needsMFA=%v: ResetMFAAs = %v, %v, want ErrActorIsTarget", needsMFA, had, err)
+		}
+	}
+	st, err := w.db.GetMFAStatus(w.admin.ID, w.now)
+	if err != nil || !st.Enabled {
+		t.Errorf("the admin's two-step verification was removed: %+v, %v", st, err)
+	}
+	if !w.alive(w.actorSession) || !w.alive(other) {
+		t.Errorf("the admin's sessions were ended by a refused reset")
 	}
 }
 

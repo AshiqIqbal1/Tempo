@@ -119,7 +119,7 @@ func TestTheWholeFlowWithRealSealingTOTPAndBackupCodes(t *testing.T) {
 	if _, err := f.db.CreateMFAChallenge(chalHash, f.user.ID, f.now); err != nil {
 		t.Fatal(err)
 	}
-	uid, method, err := f.db.VerifyMFAChallenge(auth.HashToken(chal), f.code(), f.now, f.ring)
+	uid, method, err := f.db.VerifyMFAChallenge(auth.HashToken(chal), f.code(), f.now, f.ring, db.NewSession{TokenHash: auth.HashToken("flow-session-" + chal), DeviceName: "flow", CreatedAt: f.now, ExpiresAt: f.now.Add(time.Hour)})
 	if err != nil || uid != f.user.ID || method != db.MFAMethodTOTP {
 		t.Fatalf("challenge: uid %d method %v err %v", uid, method, err)
 	}

@@ -286,7 +286,7 @@ func TestAChallengeFailureNamesTheAccountOnceTheChallengeIsFound(t *testing.T) {
 		return h
 	}
 
-	id, _, err := e.db.VerifyMFAChallenge(challenge("c1"), e.wrong(), e.now, e.open)
+	id, _, err := e.db.VerifyMFAChallenge(challenge("c1"), e.wrong(), e.now, e.open, e.anySession())
 	if !errors.Is(err, ErrMFAInvalidCode) || id != e.user.ID {
 		t.Errorf("a wrong code: user %d, %v, want user %d and a wrong code", id, err, e.user.ID)
 	}
@@ -296,23 +296,23 @@ func TestAChallengeFailureNamesTheAccountOnceTheChallengeIsFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.advance(-120) // the server clock steps back
-	id, _, err = e.db.VerifyMFAChallenge(challenge("c2"), e.code(), e.now, e.open)
+	id, _, err = e.db.VerifyMFAChallenge(challenge("c2"), e.code(), e.now, e.open, e.anySession())
 	if !errors.Is(err, ErrMFAClockBehind) || id != e.user.ID {
 		t.Errorf("a clock that is behind: user %d, %v, want user %d and the clock error", id, err, e.user.ID)
 	}
 
 	e.advance(121)
 	e.fail(MFAMaxFailures)
-	id, _, err = e.db.VerifyMFAChallenge(challenge("c3"), e.code(), e.now, e.open)
+	id, _, err = e.db.VerifyMFAChallenge(challenge("c3"), e.code(), e.now, e.open, e.anySession())
 	if !errors.Is(err, ErrMFALocked) || id != e.user.ID {
 		t.Errorf("a locked account: user %d, %v, want user %d and a lock", id, err, e.user.ID)
 	}
 
-	id, _, err = e.db.VerifyMFAChallenge(tokenHash("no-such-challenge"), e.code(), e.now, e.open)
+	id, _, err = e.db.VerifyMFAChallenge(tokenHash("no-such-challenge"), e.code(), e.now, e.open, e.anySession())
 	if !errors.Is(err, ErrMFAChallengeInvalid) || id != 0 {
 		t.Errorf("an unknown challenge: user %d, %v, want user 0 and an invalid challenge", id, err)
 	}
-	id, _, err = e.db.VerifyMFAChallenge(challenge("c4"), e.code(), e.now.Add(MFAChallengeTTL), e.open)
+	id, _, err = e.db.VerifyMFAChallenge(challenge("c4"), e.code(), e.now.Add(MFAChallengeTTL), e.open, e.anySession())
 	if !errors.Is(err, ErrMFAChallengeInvalid) || id != 0 {
 		t.Errorf("an expired challenge: user %d, %v, want user 0 and an invalid challenge", id, err)
 	}

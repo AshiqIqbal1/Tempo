@@ -69,6 +69,11 @@ var (
 	// live session of the acting account any more: it ended, it expired, the
 	// account was disabled or deleted, or the session is someone else's.
 	ErrActorGone = errors.New("the acting session is no longer a live session of the acting account")
+	// ErrActorIsTarget is returned by ResetMFAAs when an administrator asks to
+	// reset their own two-step verification. Turning it off asks for a code and a
+	// reset does not, so that is not a way to get around the code. Nothing was
+	// changed.
+	ErrActorIsTarget = errors.New("an administrator cannot reset their own two-step verification")
 	// ErrActorNotAdmin is returned by ResetMFAAs when the acting account is not an
 	// admin at the moment of the reset.
 	ErrActorNotAdmin = errors.New("the acting account is no longer an administrator")
@@ -441,13 +446,23 @@ func (db *DB) VerifyMFA(userID int64, code MFACode, now time.Time, open MFAOpene
 // every other code, and a wrong one is also counted against the challenge,
 // which is dead after MFAChallengeAttempts of them.
 //
+// The session the sign-in ends with is stored in the same transaction that uses
+// the challenge up, for the challenge's account (session.UserID is not looked at).
+// A sign-in that has passed its code check therefore cannot be followed by
+// anything that ends the account's sessions without ending it too: an
+// administrator's reset, a new password or turning two-step verification off
+// either ran first, and then the challenge is gone and this answers
+// ErrMFAChallengeInvalid, or runs after, and ends the session with the others.
+// If the session cannot be stored the code step did not happen: the challenge is
+// not used up and the code is not spent.
+//
 // ErrMFAChallengeInvalid covers a challenge that is unknown, malformed, expired
 // (now at or after its expiry), used up, dead, or whose account was disabled,
 // deleted or reset since. None of those counts as a wrong code. An account that
 // is locked gets a *MFALockedError and the challenge keeps its attempts. With any
 // other error the account's id is returned too once the challenge was found, so
 // the caller can log whose code it was; for a challenge that is not valid it is 0.
-func (db *DB) VerifyMFAChallenge(tokenHash []byte, code MFACode, now time.Time, open MFAOpener) (int64, MFAMethod, error) {
+func (db *DB) VerifyMFAChallenge(tokenHash []byte, code MFACode, now time.Time, open MFAOpener, session NewSession) (int64, MFAMethod, error) {
 	if len(tokenHash) != 32 {
 		return 0, 0, ErrMFAChallengeInvalid
 	}
@@ -488,7 +503,12 @@ func (db *DB) VerifyMFAChallenge(tokenHash []byte, code MFACode, now time.Time, 
 		case v.locked:
 			return nil
 		case v.ok:
-			_, err = tx.Exec("DELETE FROM mfa_challenges WHERE token_hash = ?", tokenHash)
+			if _, err = tx.Exec("DELETE FROM mfa_challenges WHERE token_hash = ?", tokenHash); err == nil {
+				_, err = tx.Exec(`
+					INSERT INTO sessions (token_hash, user_id, created_at, last_used_at, expires_at, device_name)
+					VALUES (?, ?, ?, ?, ?, ?)`,
+					session.TokenHash, userID, session.CreatedAt.Unix(), session.CreatedAt.Unix(), session.ExpiresAt.Unix(), session.DeviceName)
+			}
 		case v.clockBehind:
 			// No code could have matched, so this was not a guess to count.
 		default:
@@ -728,13 +748,28 @@ type AdminActor struct {
 // that was authorised before that does nothing: it returns ErrActorGone,
 // ErrActorNotAdmin or ErrActorMustEnroll, and nothing is changed.
 //
-// Otherwise it is ResetMFA: it reports whether there was anything to reset, and
-// returns sql.ErrNoRows if the target does not exist.
+// An administrator cannot reset their own account (ErrActorIsTarget): turning it
+// off asks for a code, and a reset does not.
+//
+// Otherwise it is ResetMFA, except that a setup that was started and not
+// confirmed is not two-step verification and is left alone: it reports false and
+// changes nothing, the account's sessions included, as for an account with
+// nothing set up. (ResetMFA, the operator's command, clears a pending setup too.)
+// It returns sql.ErrNoRows if the target does not exist.
 func (db *DB) ResetMFAAs(actor AdminActor, targetID int64, now time.Time) (bool, error) {
+	if actor.UserID == targetID {
+		return false, ErrActorIsTarget
+	}
 	var had bool
 	err := db.inTx(func(tx *sql.Tx) (err error) {
 		if err := checkActor(tx, actor, now); err != nil {
 			return err
+		}
+		var enabled bool
+		if err := tx.QueryRow("SELECT "+mfaOn("u")+" FROM users u WHERE u.id = ?", targetID).Scan(&enabled); err != nil {
+			return err // sql.ErrNoRows for a target that does not exist
+		} else if !enabled {
+			return nil
 		}
 		had, err = resetMFA(tx, targetID)
 		return err

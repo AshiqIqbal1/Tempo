@@ -159,7 +159,7 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg.MFAKey = mfaKey
 
 	if v := strings.TrimSpace(getenv("TEMPO_MFA_REQUIRE_ADMIN")); v != "" {
-		on, err := parseYesNo("TEMPO_MFA_REQUIRE_ADMIN", v)
+		on, err := ParseSwitch("TEMPO_MFA_REQUIRE_ADMIN", v)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -169,9 +169,10 @@ func Load(getenv func(string) string) (Config, error) {
 	return cfg, errors.Join(errs...)
 }
 
-// parseYesNo reads a switch: true, 1, yes or on, or false, 0, no or off, in any
-// case. Anything else is an error that names the variable and what it accepts.
-func parseYesNo(name, v string) (bool, error) {
+// ParseSwitch reads the value of an on-or-off setting: true, 1, yes or on, or
+// false, 0, no or off, in any case. Anything else is an error that names the
+// variable and what it accepts, and never decides for the caller.
+func ParseSwitch(name, v string) (bool, error) {
 	switch strings.ToLower(v) {
 	case "true", "1", "yes", "on":
 		return true, nil

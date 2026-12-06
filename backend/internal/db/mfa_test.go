@@ -509,7 +509,7 @@ func TestAnAcceptedCodeIsRefusedAgainOnEveryPath(t *testing.T) {
 	if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, e.now); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), code, e.now, e.open); !errors.Is(err, ErrMFAInvalidCode) {
+	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), code, e.now, e.open, e.anySession()); !errors.Is(err, ErrMFAInvalidCode) {
 		t.Errorf("challenge replay: %v", err)
 	}
 	if err := e.db.DisableMFA(e.user.ID, code, e.now, e.open, nil, false); !errors.Is(err, ErrMFAInvalidCode) {
@@ -853,7 +853,7 @@ func TestEveryWayToCheckACodeSharesOneFailureCounter(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("chal"), e.wrong(), e.now, e.open); !errors.Is(err, ErrMFAInvalidCode) {
+	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("chal"), e.wrong(), e.now, e.open, e.anySession()); !errors.Is(err, ErrMFAInvalidCode) {
 		t.Fatal(err)
 	}
 	if f, _, _, _ := e.row(); f != 9 {
@@ -861,7 +861,7 @@ func TestEveryWayToCheckACodeSharesOneFailureCounter(t *testing.T) {
 	}
 	// The tenth, by a fifth route: a wrong confirm cannot happen on an enrolled
 	// account, so use the challenge again; then everything is locked.
-	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("chal"), e.wrong(), e.now, e.open); !errors.Is(err, ErrMFAInvalidCode) {
+	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("chal"), e.wrong(), e.now, e.open, e.anySession()); !errors.Is(err, ErrMFAInvalidCode) {
 		t.Fatal(err)
 	}
 	if err := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, nil, false); !errors.Is(err, ErrMFALocked) {
@@ -905,7 +905,7 @@ func TestWhenTheSecretCannotBeOpenedNothingIsAcceptedAndNothingIsCounted(t *test
 	e.open.fail = errors.New("the key is gone")
 	_, err1 := e.db.VerifyMFA(e.user.ID, e.code(), e.now, e.open)
 	_, err2 := e.db.VerifyMFA(e.user.ID, backupCodeOf(0), e.now, e.open) // even a valid backup code
-	_, _, err3 := e.db.VerifyMFAChallenge(tokenHash("chal"), e.code(), e.now, e.open)
+	_, _, err3 := e.db.VerifyMFAChallenge(tokenHash("chal"), e.code(), e.now, e.open, e.anySession())
 	err4 := e.db.DisableMFA(e.user.ID, e.code(), e.now, e.open, nil, false)
 	err5 := e.db.RegenerateMFABackupCodes(e.user.ID, e.code(), backupHashes(10), e.now, e.open)
 	for i, err := range []error{err1, err2, err3, err4, err5} {
@@ -1081,13 +1081,13 @@ func TestAChallengeLetsOneCorrectCodeThrough(t *testing.T) {
 	if want := e.now.Add(MFAChallengeTTL); !expires.Equal(want) || MFAChallengeTTL != 5*time.Minute {
 		t.Errorf("expires %v, want %v (5 minutes)", expires, want)
 	}
-	uid, method, err := e.db.VerifyMFAChallenge(tokenHash("c1"), e.code(), e.now, e.open)
+	uid, method, err := e.db.VerifyMFAChallenge(tokenHash("c1"), e.code(), e.now, e.open, e.anySession())
 	if err != nil || uid != e.user.ID || method != MFAMethodTOTP {
 		t.Fatalf("uid %d method %v err %v", uid, method, err)
 	}
 	// The challenge is consumed: the next code does not reopen it.
 	e.advance(1)
-	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), e.code(), e.now, e.open); !errors.Is(err, ErrMFAChallengeInvalid) {
+	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), e.code(), e.now, e.open, e.anySession()); !errors.Is(err, ErrMFAChallengeInvalid) {
 		t.Errorf("a consumed challenge: %v, want ErrMFAChallengeInvalid", err)
 	}
 }
@@ -1098,7 +1098,7 @@ func TestAChallengeAcceptsABackupCodeAndConsumesBoth(t *testing.T) {
 	if _, err := e.db.CreateMFAChallenge(tokenHash("c1"), e.user.ID, e.now); err != nil {
 		t.Fatal(err)
 	}
-	uid, method, err := e.db.VerifyMFAChallenge(tokenHash("c1"), backupCodeOf(2), e.now, e.open)
+	uid, method, err := e.db.VerifyMFAChallenge(tokenHash("c1"), backupCodeOf(2), e.now, e.open, e.anySession())
 	if err != nil || uid != e.user.ID || method != MFAMethodBackup {
 		t.Fatalf("uid %d method %v err %v", uid, method, err)
 	}
@@ -1117,13 +1117,13 @@ func TestAWrongCodeCountsAgainstTheChallengeAndFiveKillIt(t *testing.T) {
 		t.Fatalf("MFAChallengeAttempts = %d, want 5", MFAChallengeAttempts)
 	}
 	for i := 1; i <= MFAChallengeAttempts; i++ {
-		_, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), e.wrong(), e.now, e.open)
+		_, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), e.wrong(), e.now, e.open, e.anySession())
 		if !errors.Is(err, ErrMFAInvalidCode) { // the 5th wrong one is still an ordinary wrong code
 			t.Fatalf("wrong attempt %d: %v, want ErrMFAInvalidCode", i, err)
 		}
 	}
 	// The 6th: dead, even with the correct code, and no session identity comes back.
-	uid, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), e.code(), e.now, e.open)
+	uid, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), e.code(), e.now, e.open, e.anySession())
 	if !errors.Is(err, ErrMFAChallengeInvalid) || uid != 0 {
 		t.Errorf("after 5 wrong attempts: uid %d err %v, want 0 and ErrMFAChallengeInvalid", uid, err)
 	}
@@ -1131,7 +1131,7 @@ func TestAWrongCodeCountsAgainstTheChallengeAndFiveKillIt(t *testing.T) {
 	if _, err := e.db.CreateMFAChallenge(tokenHash("c2"), e.user.ID, e.now); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c2"), e.code(), e.now, e.open); err != nil {
+	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c2"), e.code(), e.now, e.open, e.anySession()); err != nil {
 		t.Errorf("a fresh challenge: %v", err)
 	}
 }
@@ -1143,9 +1143,9 @@ func TestOnlyTheFourthWrongAttemptLeavesTheChallengeAlive(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < MFAChallengeAttempts-1; i++ {
-		_, _, _ = e.db.VerifyMFAChallenge(tokenHash("c1"), e.wrong(), e.now, e.open)
+		_, _, _ = e.db.VerifyMFAChallenge(tokenHash("c1"), e.wrong(), e.now, e.open, e.anySession())
 	}
-	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), e.code(), e.now, e.open); err != nil {
+	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), e.code(), e.now, e.open, e.anySession()); err != nil {
 		t.Errorf("the correct code on the 5th attempt: %v", err)
 	}
 }
@@ -1171,7 +1171,7 @@ func TestExpiredConsumedUnknownAndMalformedChallengesAnswerAlike(t *testing.T) {
 		"wrong length":             {[]byte("short"), e.now},
 		"a code instead of a hash": {[]byte(code.TOTP), e.now},
 	} {
-		uid, _, err := e.db.VerifyMFAChallenge(tc.hash, code, tc.at, e.open)
+		uid, _, err := e.db.VerifyMFAChallenge(tc.hash, code, tc.at, e.open, e.anySession())
 		if !errors.Is(err, ErrMFAChallengeInvalid) || uid != 0 {
 			t.Errorf("%s: uid %d err %v, want 0 and ErrMFAChallengeInvalid", name, uid, err)
 		}
@@ -1182,7 +1182,7 @@ func TestExpiredConsumedUnknownAndMalformedChallengesAnswerAlike(t *testing.T) {
 		t.Errorf("failures = %d, want 0: a dead challenge is not a code guess", f)
 	}
 	justBefore := expires.Add(-time.Second)
-	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), MFACode{TOTP: totp.CodeAt(e.secret, justBefore)}, justBefore, e.open); err != nil {
+	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), MFACode{TOTP: totp.CodeAt(e.secret, justBefore)}, justBefore, e.open, e.anySession()); err != nil {
 		t.Errorf("one second before the expiry: %v", err)
 	}
 }
@@ -1200,7 +1200,7 @@ func TestAChallengeDiesWithADisabledDeletedOrResetAccount(t *testing.T) {
 	}
 	check := func(t *testing.T, e *mfaEnv) {
 		t.Helper()
-		if uid, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), e.code(), e.now, e.open); !errors.Is(err, ErrMFAChallengeInvalid) || uid != 0 {
+		if uid, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), e.code(), e.now, e.open, e.anySession()); !errors.Is(err, ErrMFAChallengeInvalid) || uid != 0 {
 			t.Errorf("uid %d err %v, want 0 and ErrMFAChallengeInvalid", uid, err)
 		}
 	}
@@ -1267,10 +1267,10 @@ func TestChallengesAreCappedPerUserAndExpiredOnesArePurged(t *testing.T) {
 	}
 	// The oldest were dropped, the newest kept.
 	later := e.now.Add(8 * time.Second)
-	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c0"), e.code(), later, e.open); !errors.Is(err, ErrMFAChallengeInvalid) {
+	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c0"), e.code(), later, e.open, e.anySession()); !errors.Is(err, ErrMFAChallengeInvalid) {
 		t.Errorf("the oldest challenge survived: %v", err)
 	}
-	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c7"), e.code(), later, e.open); err != nil {
+	if _, _, err := e.db.VerifyMFAChallenge(tokenHash("c7"), e.code(), later, e.open, e.anySession()); err != nil {
 		t.Errorf("the newest challenge: %v", err)
 	}
 	// Another account's challenges are not touched by this one's cap.
@@ -1309,7 +1309,7 @@ func TestALockedAccountIsLockedAtTheChallengeToo(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.fail(MFAMaxFailures)
-	uid, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), e.code(), e.now, e.open)
+	uid, _, err := e.db.VerifyMFAChallenge(tokenHash("c1"), e.code(), e.now, e.open, e.anySession())
 	until := lockedUntil(t, err)
 	// Once the challenge is found the account's id comes back with the error, so a
 	// caller can log whose code it was.

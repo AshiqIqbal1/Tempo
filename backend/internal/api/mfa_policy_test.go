@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -129,6 +130,7 @@ func enrollmentFlag(u map[string]any) (present, value bool) {
 var enrollmentRoutes = map[string]bool{
 	"GET /me": true, "GET " + apiV1 + "/me": true,
 	"POST /logout": true, "POST " + apiV1 + "/logout": true,
+	"GET " + apiV1 + "/me/mfa":                 true,
 	"POST " + apiV1 + "/me/mfa/enroll":         true,
 	"POST " + apiV1 + "/me/mfa/enroll/confirm": true,
 }
@@ -242,7 +244,7 @@ func TestEnrollingLiftsTheRestrictionAtOnce(t *testing.T) {
 	assertRestricted(t, e.get(apiV1+"/tracks", bearer(a.token)...))
 	// Enrolment, /me and /logout work on the way.
 	a.start()
-	assertRestricted(t, e.get(apiV1+"/me/mfa", bearer(a.token)...))
+	assertRestricted(t, e.get(apiV1+"/tracks", bearer(a.token)...))
 	a.enroll()
 	if rec := e.get(apiV1+"/tracks", bearer(a.token)...); rec.Code != http.StatusOK {
 		t.Fatalf("after enrolling: %d %s", rec.Code, rec.Body.String())
@@ -581,8 +583,9 @@ func TestAnAccountPromotedDuringADisableIsStillRefused(t *testing.T) {
 
 func TestTheStatusSaysWhetherTheAccountMustHaveTwoStep(t *testing.T) {
 	type reply struct {
-		Enabled  bool  `json:"enabled"`
-		Required *bool `json:"required"`
+		Enabled            bool  `json:"enabled"`
+		Required           *bool `json:"required"`
+		EnrollmentRequired *bool `json:"enrollment_required"`
 	}
 	read := func(e *testEnv, a *mfaAccount) reply {
 		t.Helper()
@@ -592,24 +595,44 @@ func TestTheStatusSaysWhetherTheAccountMustHaveTwoStep(t *testing.T) {
 		}
 		return dec[reply](t, rec)
 	}
-	want := func(name string, r reply, enabled, required bool) {
+	want := func(name string, r reply, enabled, required, enrol bool) {
 		t.Helper()
-		if r.Required == nil {
-			t.Errorf("%s: the status lacks required: %+v", name, r)
+		if r.Required == nil || r.EnrollmentRequired == nil {
+			t.Errorf("%s: the status lacks required or enrollment_required: %+v", name, r)
 			return
 		}
-		if r.Enabled != enabled || *r.Required != required {
-			t.Errorf("%s: enabled=%v required=%v, want %v %v", name, r.Enabled, *r.Required, enabled, required)
+		if r.Enabled != enabled || *r.Required != required || *r.EnrollmentRequired != enrol {
+			t.Errorf("%s: enabled=%v required=%v enrollment_required=%v, want %v %v %v", name, r.Enabled, *r.Required, *r.EnrollmentRequired, enabled, required, enrol)
 		}
 	}
 	e := newEnv(t, withAdminMFARequired())
 	root := e.adminAccount()
 	carol := e.newMFAAccount("carol")
+	want("an admin who has not set it up, policy on", read(e, root), false, true, true)
+	want("a regular user, policy on", read(e, carol), false, false, false)
 	root.enroll()
-	want("an enrolled admin, policy on", read(e, root), true, true)
-	want("a regular user, policy on", read(e, carol), false, false)
+	want("an enrolled admin, policy on", read(e, root), true, true, false)
 	e.setPolicy(false)
-	want("an enrolled admin, policy off", read(e, root), true, false)
+	want("an enrolled admin, policy off", read(e, root), true, false, false)
+}
+
+// SF-1: the app opens its two-step screen with this route, so a restricted admin
+// must be able to read it: it is their own status, with no secret in it, and it
+// says what is required of them.
+func TestARestrictedAdminCanReadTheirTwoStepStatusAndSetItUpFromThere(t *testing.T) {
+	e := newEnv(t, withAdminMFARequired())
+	a := e.adminAccount()
+	rec := e.get(apiV1+"/me/mfa", bearer(a.token)...)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /me/mfa as a restricted admin: %d %s", rec.Code, rec.Body.String())
+	}
+	if body := rec.Body.String(); !strings.Contains(body, `"required":true`) || !strings.Contains(body, `"enrollment_required":true`) || !strings.Contains(body, `"enabled":false`) {
+		t.Errorf("status = %s, want enabled false, required true and enrollment_required true", body)
+	}
+	a.enroll()
+	if st := e.get(apiV1+"/me/mfa", bearer(a.token)...); !strings.Contains(st.Body.String(), `"enrollment_required":false`) {
+		t.Errorf("status after enrolling = %s", st.Body.String())
+	}
 }
 
 // The user JSON never carries the flag for anyone the policy does not restrict.
@@ -851,6 +874,7 @@ func TestAResetIsRefusedWhenTheActingSessionEndsDuringThePasswordCheck(t *testin
 	if !carol.status().Enabled || e.sessionCount(carol.user.ID) != 1 {
 		t.Errorf("the target was changed: enabled %v, %d sessions", carol.status().Enabled, e.sessionCount(carol.user.ID))
 	}
+	wantRefusal(t, e, "session_ended", e.admin.ID, carol.user.ID)
 }
 
 func TestAResetIsRefusedWhenTheActingAdminIsDemotedDuringThePasswordCheck(t *testing.T) {
@@ -867,6 +891,7 @@ func TestAResetIsRefusedWhenTheActingAdminIsDemotedDuringThePasswordCheck(t *tes
 	if !carol.status().Enabled {
 		t.Errorf("the target was reset")
 	}
+	wantRefusal(t, e, "not_admin", e.admin.ID, carol.user.ID)
 }
 
 func TestAResetIsRefusedWhenTheActingAdminLosesTwoStepDuringThePasswordCheckUnderThePolicy(t *testing.T) {
@@ -887,6 +912,7 @@ func TestAResetIsRefusedWhenTheActingAdminLosesTwoStepDuringThePasswordCheckUnde
 	if !carol.status().Enabled {
 		t.Errorf("the target was reset by an admin the policy had restricted")
 	}
+	wantRefusal(t, e, "must_enrol", root.user.ID, carol.user.ID)
 }
 
 // ---- routes ----
@@ -911,5 +937,271 @@ func TestTheResetRouteIsAdminOnlyAndUnderV1Only(t *testing.T) {
 	rec := e.do(http.MethodPost, "/users/1/mfa/reset", strings.NewReader("{}"), "Content-Type", "application/json")
 	if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("the unprefixed reset route answers %d", rec.Code)
+	}
+}
+
+// ---- refusals that suggest abuse are logged ----
+
+// refusedResets returns the log records of refused resets.
+func (e *testEnv) refusedResets(t *testing.T) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, m := range e.logs.entries(t) {
+		if m["msg"] == resetRefusedMsg {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// wantRefusal expects one WARN record of a refused reset with this reason, by
+// this admin about this account, and no secret anywhere in the log.
+func wantRefusal(t *testing.T, e *testEnv, reason string, adminID, userID int64) {
+	t.Helper()
+	n := 0
+	for _, m := range e.refusedResets(t) {
+		if m["reason"] != reason {
+			continue
+		}
+		n++
+		if m["level"] != "WARN" || m["admin_id"] != float64(adminID) || m["user_id"] != float64(userID) {
+			t.Errorf("record for %q = %v, want WARN with admin_id %d and user_id %d", reason, m, adminID, userID)
+		}
+		if id, _ := m["request_id"].(string); id == "" {
+			t.Errorf("record for %q has no request_id: %v", reason, m)
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d records of a refused reset with reason %q, want 1; log:\n%s", n, reason, e.logs.String())
+	}
+	if strings.Contains(e.logs.String(), adminPassword) {
+		t.Errorf("the log contains a password")
+	}
+}
+
+func TestAWrongPasswordForAResetIsLoggedAsARefusalAndSoIsTheLimit(t *testing.T) {
+	e := newEnv(t)
+	carol := e.newMFAAccount("carol")
+	carol.enroll()
+	for range 10 {
+		assertError(t, e.resetMFA(e.adminToken, carol.user.ID, "wrong-password"), http.StatusUnauthorized, "invalid_credentials")
+	}
+	assertError(t, e.resetMFA(e.adminToken, carol.user.ID, adminPassword), http.StatusTooManyRequests, "rate_limited")
+	byReason := map[string]int{}
+	for _, m := range e.refusedResets(t) {
+		byReason[fmt.Sprint(m["reason"])]++
+		if m["level"] != "WARN" || m["admin_id"] != float64(e.admin.ID) || m["user_id"] != float64(carol.user.ID) {
+			t.Errorf("record = %v", m)
+		}
+	}
+	if byReason["wrong_password"] != 10 || byReason["rate_limited"] != 1 {
+		t.Errorf("refusals by reason = %v, want 10 wrong_password and 1 rate_limited", byReason)
+	}
+	for _, secret := range []string{"wrong-password", adminPassword} {
+		if strings.Contains(e.logs.String(), secret) {
+			t.Errorf("the log contains the password %q", secret)
+		}
+	}
+}
+
+func TestAnAdminsAttemptToResetTheirOwnAccountIsLogged(t *testing.T) {
+	for _, policy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("policy %v", policy), func(t *testing.T) {
+			e := newEnv(t)
+			root := e.adminAccount()
+			if policy {
+				e.setPolicy(true)
+				root.enroll()
+			}
+			rec := e.resetMFA(root.token, root.user.ID, root.password)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("self reset: %d %s", rec.Code, rec.Body.String())
+			}
+			wantRefusal(t, e, "own_account", root.user.ID, root.user.ID)
+		})
+	}
+}
+
+// ---- the store refuses a self reset too ----
+
+type selfResetStore struct{ Store }
+
+func (selfResetStore) ResetMFAAs(db.AdminActor, int64, time.Time) (bool, error) {
+	return false, db.ErrActorIsTarget
+}
+
+// If a self reset ever reached the store, its refusal is answered like the
+// handler's own and logged.
+func TestTheStoresRefusalOfASelfResetIsAnsweredAsForbiddenAndLogged(t *testing.T) {
+	e := newEnv(t, withStore(func(d *db.DB) Store { return selfResetStore{d} }))
+	carol := e.newMFAAccount("carol")
+	carol.enroll()
+	assertError(t, e.resetMFA(e.adminToken, carol.user.ID, adminPassword), http.StatusForbidden, "forbidden")
+	wantRefusal(t, e, "own_account", e.admin.ID, carol.user.ID)
+}
+
+// ---- a reset of a setup that was never finished ----
+
+func (e *testEnv) rawCount(query string, args ...any) int {
+	e.t.Helper()
+	raw, err := sql.Open("sqlite", "file:"+e.dbPath+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer raw.Close()
+	var n int
+	if err := raw.QueryRow(query, args...).Scan(&n); err != nil {
+		e.t.Fatalf("%s: %v", query, err)
+	}
+	return n
+}
+
+// A pending setup is not two-step verification, so there is nothing to reset: it
+// is the same answer as for an account with nothing set up, and the person in the
+// middle of the setup is not signed out of everything.
+func TestAResetOfAnAccountMidSetupIsAConflictAndSignsNobodyOut(t *testing.T) {
+	e := newEnv(t)
+	carol := e.newMFAAccount("carol")
+	carol.start()
+	assertError(t, e.resetMFA(e.adminToken, carol.user.ID, adminPassword), http.StatusConflict, "mfa_not_enabled")
+	if n := e.sessionCount(carol.user.ID); n != 1 {
+		t.Errorf("the account has %d sessions after a reset that had nothing to do, want 1", n)
+	}
+	if n := e.rawCount("SELECT COUNT(*) FROM user_mfa WHERE user_id = ?", carol.user.ID); n != 1 {
+		t.Errorf("the pending setup was removed")
+	}
+}
+
+// ---- a code step that has passed its check does not outlive a reset ----
+
+// holdingStore holds the first GetUser of one account, which is what the code
+// step does after it has checked the code and before it writes its reply, until
+// the test lets it go. Whatever the test does in between happens at the moment
+// that matters: after the code check, before the sign-in is finished.
+type holdingStore struct {
+	Store
+	id      atomic.Int64
+	armed   atomic.Bool
+	reached chan struct{}
+	release chan struct{}
+}
+
+func (s *holdingStore) hold(id int64) {
+	s.id.Store(id)
+	s.armed.Store(true)
+}
+
+func (s *holdingStore) GetUser(id int64) (models.User, error) {
+	if id == s.id.Load() && s.armed.CompareAndSwap(true, false) {
+		close(s.reached)
+		select {
+		case <-s.release:
+		case <-time.After(10 * time.Second):
+		}
+	}
+	return s.Store.GetUser(id)
+}
+
+func TestACodeStepThatPassedItsCodeCheckDoesNotOutliveTheEndOfTheAccountsSessions(t *testing.T) {
+	cases := []struct {
+		name string
+		end  func(t *testing.T, e *testEnv, carol *mfaAccount)
+	}{
+		{"an administrator's reset of two-step verification", func(t *testing.T, e *testEnv, carol *mfaAccount) {
+			if rec := e.resetMFA(e.adminToken, carol.user.ID, adminPassword); rec.Code != http.StatusNoContent {
+				t.Fatalf("reset: %d %s", rec.Code, rec.Body.String())
+			}
+		}},
+		{"a new password set by an administrator", func(t *testing.T, e *testEnv, carol *mfaAccount) {
+			rec := e.sendJSON(http.MethodPatch, fmt.Sprintf("%s/users/%d", apiV1, carol.user.ID), `{"password":"a-new-password-9"}`, bearer(e.adminToken)...)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("password change: %d %s", rec.Code, rec.Body.String())
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var held *holdingStore
+			e := newEnv(t, withStore(func(d *db.DB) Store {
+				held = &holdingStore{Store: d, reached: make(chan struct{}), release: make(chan struct{})}
+				return held
+			}))
+			carol := e.newMFAAccount("carol")
+			carol.enroll()
+			challenge := carol.challenge()
+			code := carol.code()
+			held.hold(carol.user.ID)
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() { done <- carol.step2(challenge, "code", code) }()
+			select {
+			case <-held.reached:
+			case rec := <-done:
+				t.Fatalf("the code step ended before it was held: %d %s", rec.Code, rec.Body.String())
+			case <-time.After(10 * time.Second):
+				t.Fatal("the code step never got past its code check")
+			}
+			tc.end(t, e, carol)
+			close(held.release)
+			var rec *httptest.ResponseRecorder
+			select {
+			case rec = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the code step did not finish")
+			}
+			// The person is told what happened or handed a token that is already
+			// dead; either way no session of the account is left.
+			if rec.Code == http.StatusOK {
+				tok := decodeSession(t, rec, http.StatusOK).Token
+				assertError(t, e.get(apiV1+"/me", bearer(tok)...), http.StatusUnauthorized, "session_expired")
+			}
+			if n := e.sessionCount(carol.user.ID); n != 0 {
+				t.Errorf("%d sessions of the account are left after %s, want 0", n, tc.name)
+			}
+		})
+	}
+}
+
+// If the account cannot be read after the code step stored its session, the person
+// is not signed in and the session, whose token nobody has, is removed.
+type userLookupFails struct {
+	Store
+	id  atomic.Int64
+	err error
+}
+
+func (s *userLookupFails) GetUser(id int64) (models.User, error) {
+	if id == s.id.Load() {
+		return models.User{}, s.err
+	}
+	return s.Store.GetUser(id)
+}
+
+func TestACodeStepWhoseAccountCannotBeReadLeavesNoSessionBehind(t *testing.T) {
+	cases := []struct {
+		name   string
+		err    error
+		status int
+		code   string
+	}{
+		{"a store failure", fmt.Errorf("disk is gone"), http.StatusInternalServerError, "internal_error"},
+		{"an account that is gone", sql.ErrNoRows, http.StatusUnauthorized, "mfa_challenge_expired"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var broken *userLookupFails
+			e := newEnv(t, withStore(func(d *db.DB) Store {
+				broken = &userLookupFails{Store: d, err: tc.err}
+				return broken
+			}))
+			carol := e.newMFAAccount("carol")
+			carol.enroll()
+			before := e.sessionCount(carol.user.ID)
+			challenge, code := carol.challenge(), carol.code()
+			broken.id.Store(carol.user.ID)
+			assertError(t, carol.step2(challenge, "code", code), tc.status, tc.code)
+			if n := e.sessionCount(carol.user.ID); n != before {
+				t.Errorf("%d sessions after the failed sign-in, want the %d there were", n, before)
+			}
+		})
 	}
 }

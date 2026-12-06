@@ -15,7 +15,8 @@ import (
 // The operator turns it on with TEMPO_MFA_REQUIRE_ADMIN, which is read once at
 // startup, so it is constant for the life of a Router. It restricts an admin who
 // has not set up two-step verification: every route but the ones in
-// restrictedAdminRoutes answers 403 mfa_enrollment_required.
+// restrictedAdminRoutes (setting it up, reading its status, asking who they are
+// and signing out) answers 403 mfa_enrollment_required.
 //
 // There is one place that decides, requireSession, and it decides on every
 // request from what the request's own session lookup read: the role and whether
@@ -26,6 +27,9 @@ import (
 // through setup, an admin created by another admin, and an account that was
 // promoted after it signed in. Turning the switch off lifts it at once and
 // changes no data. Regular users are never touched: the check starts with the role.
+
+// resetRefusedMsg is the log message of a refused reset.
+const resetRefusedMsg = "an administrator's two-step reset was refused"
 
 var (
 	errMFAEnrollmentRequired = &apiError{
@@ -46,20 +50,22 @@ var (
 	errNothingToReset = &apiError{
 		status:  http.StatusConflict,
 		code:    "mfa_not_enabled",
-		message: "That account has no two-step verification set up, so there is nothing to reset.",
+		message: "That account has no two-step verification set up, so there is nothing to reset. A setup that was started and not finished does not count.",
 	}
 )
 
 // restrictedAdminRoutes are the routes an admin who must still set up two-step
 // verification may call, by the pattern they are registered with: setting it up,
-// asking who they are (the reply says what is required), and signing out. Every
-// other route, present and future, is restricted, because a route is only exempt
-// if it is on this list.
+// reading the status of their own two-step verification (the app's screen for it
+// opens with that, and the reply says what is required), asking who they are, and
+// signing out. Every other route, present and future, is restricted, because a
+// route is only exempt if it is on this list.
 var restrictedAdminRoutes = map[string]bool{
 	"GET /me":                                true,
 	v1Pattern("GET /me"):                     true,
 	"POST /logout":                           true,
 	v1Pattern("POST /logout"):                true,
+	v1Pattern("GET /me/mfa"):                 true,
 	v1Pattern("POST /me/mfa/enroll"):         true,
 	v1Pattern("POST /me/mfa/enroll/confirm"): true,
 }
@@ -90,7 +96,8 @@ func (a *Router) withPolicy(u models.User) models.User {
 // counts guesses at that password against the sign-in limits, like every other
 // place that asks for a password. It ends all of the target's sessions and
 // changes nothing else about the account: not the password, not the role, not
-// whether it is disabled.
+// whether it is disabled. An account whose setup was never finished has nothing
+// to reset.
 //
 // An admin cannot use it on their own account. Turning it off asks for the
 // password and a code; a reset asks for the password only, so it would be a way
@@ -98,6 +105,9 @@ func (a *Router) withPolicy(u models.User) models.User {
 //
 // The acting session's authority is checked again inside the transaction that
 // does the reset (db.ResetMFAAs), because the password check takes time.
+//
+// Every refusal that suggests someone is misusing a session or guessing the
+// password is logged at WARN, with the acting admin, the target and the reason.
 func (a *Router) mfaReset(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r, "id", "User")
 	if err != nil {
@@ -110,16 +120,27 @@ func (a *Router) mfaReset(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	p := principalFrom(r)
-	if id == p.user.ID {
+	refuse := func(reason string, err error) error {
+		a.logger.Warn(resetRefusedMsg, "request_id", infoFrom(r).id, "reason", reason,
+			"admin_id", p.user.ID, "user_id", id, "remote_ip", auth.RequestKey(r, a.trustedProxies))
+		return err
+	}
+	ownAccount := func() error {
 		if a.mfaRequiredFor(p.user) {
-			return errMFARequiredByPolicy
+			return refuse("own_account", errMFARequiredByPolicy)
 		}
-		return errResetOwnMFA
+		return refuse("own_account", errResetOwnMFA)
+	}
+	if id == p.user.ID {
+		return ownAccount()
 	}
 	if err := a.confirmPassword(r, p, body.Password); err != nil {
-		if err == errWrongPassword {
-			a.logger.Warn("an administrator's password was wrong for a two-step reset",
-				"request_id", infoFrom(r).id, "admin_id", p.user.ID, "user_id", id, "remote_ip", auth.RequestKey(r, a.trustedProxies))
+		var limited *apiError
+		switch {
+		case err == errWrongPassword:
+			return refuse("wrong_password", err)
+		case errors.As(err, &limited) && limited.status == http.StatusTooManyRequests:
+			return refuse("rate_limited", err)
 		}
 		return err
 	}
@@ -128,12 +149,14 @@ func (a *Router) mfaReset(w http.ResponseWriter, r *http.Request) error {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return errUserNotFound
+	case errors.Is(err, db.ErrActorIsTarget):
+		return ownAccount()
 	case errors.Is(err, db.ErrActorGone):
-		return errSessionExpired
+		return refuse("session_ended", errSessionExpired)
 	case errors.Is(err, db.ErrActorNotAdmin):
-		return errAdminOnly
+		return refuse("not_admin", errAdminOnly)
 	case errors.Is(err, db.ErrActorMustEnroll):
-		return errMFAEnrollmentRequired
+		return refuse("must_enrol", errMFAEnrollmentRequired)
 	case err != nil:
 		return internalError(err)
 	case !had:
