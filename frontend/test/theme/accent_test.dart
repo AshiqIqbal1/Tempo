@@ -335,6 +335,23 @@ void main() {
     });
   });
 
+  group('the colour of the voice mode orb', () {
+    test('is the cover as it is, never lightened', () {
+      // #1F3A93 is too dark for text on the page, so the accent lightens it.
+      expect(coverOrbColor('#1F3A93'), const Color(0xFF1F3A93));
+      expect(resolveAccent('#1F3A93').color, isNot(const Color(0xFF1F3A93)));
+      expect(coverOrbColor('#3FD6D3'), const Color(0xFF3FD6D3));
+    });
+
+    test('falls back for nothing, rubbish, greys and near black', () {
+      final fallback = TempoTokens.colors.fallbackAccent;
+      expect(coverOrbColor(null), fallback);
+      expect(coverOrbColor('nope'), fallback);
+      expect(coverOrbColor('#808080'), fallback);
+      expect(coverOrbColor('#050507'), fallback);
+    });
+  });
+
   test('the accent tokens come from the token class', () {
     expect(resolveAccent(null).color, TempoTokens.colors.fallbackAccent);
     // The page is Dark grey; the ink drawn on an accent stays the old near-black.

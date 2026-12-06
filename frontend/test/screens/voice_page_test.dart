@@ -8,10 +8,11 @@ import 'package:tempo/src/assistant/voice_ports.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/assistant/voice_orb.dart';
 import 'package:tempo/src/views/assistant/voice_page.dart';
+import 'package:tempo/src/widgets/wash.dart';
 
 import '../assistant/support.dart';
 import '../assistant/ui_support.dart';
-import '../support/screen_harness.dart' show FakeHandler, track;
+import '../support/screen_harness.dart' show FakeHandler, TestCovers, track;
 
 List<AssistantEvent> _reply(String text) => [
   const StatusEvent(step: 'thinking', text: 'Thinking'),
@@ -39,17 +40,26 @@ class _Opener extends StatelessWidget {
   );
 }
 
-Color _orbColour(WidgetTester tester) {
-  final box = tester.widget<DecoratedBox>(
-    find.descendant(
-      of: find.byKey(const Key('voice-orb-core')),
-      matching: find.byType(DecoratedBox),
-    ),
-  );
-  return ((box.decoration as BoxDecoration).gradient! as RadialGradient)
-      .colors
-      .first;
+VoiceOrb _orb(WidgetTester tester) =>
+    tester.widget<VoiceOrb>(find.byType(VoiceOrb));
+
+/// The words of the main line, whether it is a headline, a live transcript or
+/// a reply.
+String? _say(WidgetTester tester) {
+  for (final key in ['voice-caption', 'voice-headline']) {
+    final found = find.byKey(Key(key));
+    if (found.evaluate().isEmpty) continue;
+    final widget = tester.widget(found);
+    if (widget is Text) {
+      return widget.textSpan?.toPlainText(includePlaceholders: false) ??
+          widget.data;
+    }
+  }
+  return null;
 }
+
+String? _hint(WidgetTester tester) =>
+    tester.widget<Text>(find.byKey(const Key('voice-hint'))).data;
 
 void main() {
   late AssistantUi ui;
@@ -77,46 +87,112 @@ void main() {
       handle.dispose();
     });
 
-    testWidgets('the orb takes its colour from the cover accent', (
-      tester,
-    ) async {
-      final handler = FakeHandler()..nowPlaying(track(1, accent: '#3FD6D3'));
+    testWidgets('the orb is the colour of the cover, as it is', (tester) async {
+      // Too dark to read as text on the page, so the app's accent lightens
+      // it. The orb is a picture and keeps the cover's own colour.
+      final handler = FakeHandler()..nowPlaying(track(1, accent: '#1F3A93'));
       await openVoice(tester, handler: handler);
-      final accent = tester.element(find.byKey(const Key('voice-orb'))).accent;
-      expect(accent.isFallback, isFalse);
-      expect(_orbColour(tester), orbColor(OrbPhase.listening, accent.color));
+      expect(_orb(tester).accent, const Color(0xFF1F3A93));
     });
 
-    testWidgets('music that was playing is paused, and the page says so', (
+    testWidgets('with no cover colour the orb is the fallback orange', (
+      tester,
+    ) async {
+      await openVoice(tester);
+      expect(_orb(tester).accent, TempoTokens.colors.fallbackAccent);
+    });
+
+    testWidgets('it says to go ahead, with something to try', (tester) async {
+      await openVoice(tester);
+      expect(_say(tester), "Go ahead, I'm listening");
+      expect(find.byKey(const Key('voice-sub')), findsOneWidget);
+      expect(find.textContaining('Try:', findRichText: true), findsOneWidget);
+    });
+
+    testWidgets('music that was playing is paused, and the hint says so', (
       tester,
     ) async {
       ui.player.startWith([card(1).toTrack()]);
       await openVoice(tester);
       expect(ui.player.playing, isFalse);
-      expect(find.text('Music paused while listening'), findsOneWidget);
+      expect(_hint(tester), 'Music is paused while we talk.');
+    });
+
+    testWidgets('there is a handle at the top and no buttons', (tester) async {
+      await openVoice(tester);
+      expect(find.byKey(const Key('voice-handle')), findsOneWidget);
+      expect(find.byKey(const Key('voice-close')), findsNothing);
+      expect(find.byType(IconButton), findsNothing);
+      expect(find.byType(FilledButton), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+    });
+
+    testWidgets('behind the orb: the shallow wash and the board glow', (
+      tester,
+    ) async {
+      await openVoice(tester);
+      expect(find.byType(AccentWash), findsOneWidget);
+      expect(find.byKey(const Key('voice-glow')), findsOneWidget);
     });
   });
 
   group('captions', () {
-    testWidgets('what is heard shows while it is said', (tester) async {
+    testWidgets('what is heard shows while it is said, with a caret', (
+      tester,
+    ) async {
       await openVoice(tester);
       ui.input.partial('play some');
       await tester.pump();
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('voice-caption')),
-          matching: find.text('play some'),
-        ),
-        findsOneWidget,
-      );
+      expect(_say(tester), 'play some');
+      expect(find.byKey(const Key('voice-caret')), findsOneWidget);
+      expect(_orb(tester).hearing, isTrue);
+      expect(_hint(tester), isNotEmpty);
     });
 
-    testWidgets('the reply shows as it is written', (tester) async {
+    testWidgets('the reply shows as it is said', (tester) async {
       ui.backend.script = (_) => _reply('Here you go.');
+      ui.client.autoFinish = false;
       await openVoice(tester);
       ui.input.say('hello there');
       await settleUi(tester);
-      expect(find.text('Here you go.'), findsOneWidget);
+      expect(_say(tester), 'Here you go.');
+      expect(_orb(tester).phase, OrbPhase.speaking);
+      expect(_hint(tester), 'Tap the orb to talk over me.');
+    });
+
+    testWidgets('the heard sentence and the reply are not stacked', (
+      tester,
+    ) async {
+      ui.backend.script = (_) => _reply('Here you go.');
+      ui.client.autoFinish = false;
+      await openVoice(tester);
+      ui.input.say('hello there');
+      await settleUi(tester);
+      expect(
+        find.textContaining('hello there', findRichText: true),
+        findsNothing,
+      );
+    });
+
+    testWidgets('while it thinks it says what it is doing', (tester) async {
+      await openVoice(tester);
+      ui.input.say('something calm');
+      await settleUi(tester);
+      ui.backend.last.emit(
+        const StatusEvent(
+          step: 'tool',
+          tool: 'search_library',
+          text: 'Searching your library',
+        ),
+      );
+      await settleUi(tester);
+      expect(_say(tester), 'Looking in your library');
+      expect(
+        find.textContaining('Searching your library', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('voice-dots')), findsOneWidget);
+      expect(_hint(tester), 'Tap the orb to cancel.');
     });
 
     testWidgets('with captions off there are no words under the orb', (
@@ -130,40 +206,42 @@ void main() {
       expect(find.byKey(const Key('voice-caption')), findsNothing);
       ui.input.say('play some music');
       await settleUi(tester);
-      expect(find.text('Here you go.'), findsNothing);
+      expect(find.text('Here you go.', findRichText: true), findsNothing);
       expect(ui.backend.requests, hasLength(1), reason: 'still heard and sent');
     });
   });
 
   group('what was heard', () {
-    testWidgets(
-      'an unsure sentence is an editable line and Send sends the fix',
-      (tester) async {
-        ui.backend.script = (_) => _reply('Ok.');
-        await openVoice(tester);
-        ui.input.say('play jass', confidence: 0.2);
-        await settleUi(tester);
-        expect(ui.backend.requests, isEmpty);
-        final field = find.byKey(const Key('voice-pending-field'));
-        expect(tester.widget<TextField>(field).controller!.text, 'play jass');
-        await tester.enterText(field, 'play jazz');
-        await tester.tap(find.byKey(const Key('voice-pending-send')));
-        await settleUi(tester);
-        expect(ui.backend.requests.single.message, 'play jazz');
-        expect(ui.backend.requests.single.voice, isTrue);
-        expect(find.byKey(const Key('voice-pending-field')), findsNothing);
-      },
-    );
+    testWidgets('an unsure sentence is asked back, and yes sends it', (
+      tester,
+    ) async {
+      ui.backend.script = (_) => _reply('Ok.');
+      await openVoice(tester);
+      ui.input.say('play jass', confidence: 0.2);
+      await settleUi(tester);
+      expect(ui.backend.requests, isEmpty);
+      expect(_say(tester), 'play jass');
+      expect(
+        find.textContaining('Say yes', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(FilledButton), findsNothing);
 
-    testWidgets('Discard throws it away and listens again', (tester) async {
+      ui.input.say('yes');
+      await settleUi(tester);
+      expect(ui.backend.requests.single.message, 'play jass');
+      expect(ui.backend.requests.single.voice, isTrue);
+    });
+
+    testWidgets('no throws it away and listens again', (tester) async {
       await openVoice(tester);
       ui.input.say('mumble', confidence: 0.2);
       await settleUi(tester);
-      await tester.tap(find.byKey(const Key('voice-pending-discard')));
+      ui.input.say('no');
       await settleUi(tester);
       expect(ui.backend.requests, isEmpty);
-      expect(ui.input.listens, 2);
-      expect(find.byKey(const Key('voice-pending-field')), findsNothing);
+      expect(_say(tester), "Go ahead, I'm listening");
     });
   });
 
@@ -191,9 +269,50 @@ void main() {
       await expectLeft(tester);
     });
 
-    testWidgets('the Close button leaves', (tester) async {
+    testWidgets('a slow, short swipe does not leave: the page springs back', (
+      tester,
+    ) async {
       await openVoice(tester);
-      await tester.tap(find.byKey(const Key('voice-close')));
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(const Key('voice-page'))),
+      );
+      // The first move only gets past the touch slop.
+      await gesture.moveBy(const Offset(0, 40));
+      await gesture.moveBy(const Offset(0, 60));
+      await tester.pump();
+      final dragged = tester.getTopLeft(find.byType(VoicePage)).dy;
+      expect(dragged, greaterThan(0), reason: 'the page follows the finger');
+      await gesture.up();
+      await settleUi(tester, rounds: 12);
+      expect(find.byType(VoicePage), findsOneWidget);
+      expect(tester.getTopLeft(find.byType(VoicePage)).dy, 0);
+      expect(ui.audio.ends, 0);
+    });
+
+    testWidgets('a long swipe leaves, even when slow', (tester) async {
+      await openVoice(tester);
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(const Key('voice-page'))),
+      );
+      await gesture.moveBy(const Offset(0, 300));
+      await gesture.moveBy(const Offset(0, 300));
+      await gesture.up();
+      await expectLeft(tester);
+    });
+
+    testWidgets('a swipe leaves when the words are long', (tester) async {
+      ui.backend.script = (_) => _reply(
+        List.filled(40, 'This is a long answer that goes on.').join(' '),
+      );
+      ui.client.autoFinish = false;
+      await openVoice(tester);
+      ui.input.say('tell me everything');
+      await settleUi(tester);
+      await tester.fling(
+        find.byKey(const Key('voice-say')),
+        const Offset(0, 500),
+        1500,
+      );
       await expectLeft(tester);
     });
 
@@ -212,7 +331,7 @@ void main() {
       ui.player.startWith([card(1).toTrack()]);
       await openVoice(tester);
       expect(ui.player.playing, isFalse);
-      await tester.tap(find.byKey(const Key('voice-close')));
+      await tester.binding.handlePopRoute();
       await settleUi(tester, rounds: 12);
       expect(ui.player.playing, isTrue);
     });
@@ -237,11 +356,10 @@ void main() {
   group('a command the server reads', () {
     const timings = VoiceTimings(
       silence: Duration(seconds: 30),
-      afterMusic: Duration(milliseconds: 100),
-      afterCommand: Duration(seconds: 2),
+      afterMusic: Duration(milliseconds: 600),
     );
 
-    testWidgets('shows what was heard and picked, with an Undo that works', (
+    testWidgets('says what it picked, and that Undo is in the chat', (
       tester,
     ) async {
       ui.timings = timings;
@@ -251,19 +369,20 @@ void main() {
       ui.input.say('play munbe vaa');
       await settleUi(tester);
 
-      expect(find.byType(VoicePage), findsOneWidget, reason: 'time to undo');
-      expect(find.text('play munbe vaa'), findsOneWidget);
-      expect(find.text('Playing Munbe Vaa by A. R. Rahman.'), findsOneWidget);
+      expect(
+        find.byType(VoicePage),
+        findsOneWidget,
+        reason: 'it says so first',
+      );
+      expect(_say(tester), 'Playing Munbe Vaa by A. R. Rahman.');
+      expect(
+        find.textContaining('Undo is in the chat', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('voice-undo')), findsNothing);
       expect(ui.client.spoken, ['Playing Munbe Vaa by A. R. Rahman.']);
       expect(ui.player.queue.map((t) => t.id), [7]);
-
-      await tester.tap(find.byKey(const Key('voice-undo')));
-      await settleUi(tester);
-
-      expect(ui.player.queue.map((t) => t.id), [50]);
-      expect(find.byKey(const Key('voice-undo')), findsNothing);
-      expect(find.text('Undone.'), findsOneWidget);
-      expect(find.byType(VoicePage), findsOneWidget);
+      expect(_orb(tester).phase, OrbPhase.speaking);
     });
 
     testWidgets('left alone, the page closes by itself', (tester) async {
@@ -280,19 +399,9 @@ void main() {
       expect(ui.player.queue.map((t) => t.id), [7]);
     });
 
-    testWidgets('an Undo shows even with captions off', (tester) async {
-      ui.storage.writeSettings(const AssistantSettings(captions: false));
-      ui.timings = timings;
-      ui.backend.resolver = (_) => songResolution();
-      await openVoice(tester);
-      ui.input.say('play munbe vaa');
-      await settleUi(tester);
-
-      expect(find.byKey(const Key('voice-caption')), findsNothing);
-      expect(find.byKey(const Key('voice-undo')), findsOneWidget);
-    });
-
-    testWidgets('a slow assistant is said under the orb', (tester) async {
+    testWidgets('a slow assistant is said, and shown as a failure', (
+      tester,
+    ) async {
       await openVoice(tester);
       ui.input.say('something to relax to');
       await tester.pump(const Duration(seconds: 11));
@@ -300,8 +409,33 @@ void main() {
 
       const message =
           'The assistant is taking too long. Try again, or ask for a song by name.';
-      expect(find.text(message), findsOneWidget);
       expect(ui.client.spoken, [message]);
+      expect(_say(tester), "Couldn't reach the model");
+      expect(
+        find.textContaining('Your music is fine', findRichText: true),
+        findsOneWidget,
+      );
+      expect(_hint(tester), 'Or swipe down to go back to the chat.');
+    });
+  });
+
+  group('a song the assistant started', () {
+    testWidgets('shows its cover and name as Up first', (tester) async {
+      await tester.runAsync(TestCovers.prepare);
+      ui.client.autoFinish = false;
+      ui.backend.script = (_) => [
+        PlayAction('a1', tracks: [card(1)]),
+        const DeltaEvent('Found a song. Starting with it.'),
+        const DoneEvent(conversationId: 1, turns: 1),
+      ];
+      await openVoice(tester);
+      ui.input.say('play something');
+      await settleUi(tester);
+      expect(find.byKey(const Key('voice-up-first')), findsOneWidget);
+      expect(
+        find.textContaining('Up first:', findRichText: true),
+        findsOneWidget,
+      );
     });
   });
 
@@ -320,7 +454,7 @@ void main() {
       expect(ui.input.listens, 2, reason: 'listens again after talking over');
     });
 
-    testWidgets('with Remove animations on it is still and the colour tells '
+    testWidgets('with Remove animations on it is still, and its look tells '
         'the state', (tester) async {
       tester.platformDispatcher.accessibilityFeaturesTestValue =
           const FakeAccessibilityFeatures(disableAnimations: true);
@@ -330,19 +464,40 @@ void main() {
       ui.backend.script = (_) => _reply('Ok.');
       ui.client.autoFinish = false;
       await openVoice(tester);
-      final listening = _orbColour(tester);
+      expect(_orb(tester).phase, OrbPhase.listening);
       expect(tester.hasRunningAnimations, isFalse);
       ui.input.say('hello');
       await settleUi(tester);
       expect(ui.client.speaking, isTrue);
-      final speaking = _orbColour(tester);
-      expect(speaking, isNot(listening));
+      expect(_orb(tester).phase, OrbPhase.speaking);
       expect(tester.hasRunningAnimations, isFalse);
+    });
+
+    testWidgets('eight seconds of silence pauses it, and says how to wake it', (
+      tester,
+    ) async {
+      ui.timings = const VoiceTimings(
+        silence: Duration(milliseconds: 300),
+        afterMusic: Duration(milliseconds: 100),
+      );
+      await openVoice(tester);
+      await tester.pump(const Duration(milliseconds: 400));
+      await settleUi(tester);
+      expect(_orb(tester).phase, OrbPhase.paused);
+      expect(_orb(tester).micOff, isFalse);
+      expect(_say(tester), 'Paused');
+      expect(
+        find.textContaining(
+          'Tap the orb when you want to talk',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
     });
   });
 
   group('when it cannot listen', () {
-    testWidgets('a refused microphone is a grey orb with Open settings', (
+    testWidgets('a refused microphone is a dim orb with Open settings', (
       tester,
     ) async {
       ui.micPort
@@ -351,7 +506,14 @@ void main() {
       final handle = tester.ensureSemantics();
       await openVoice(tester);
       expect(orbLabel(tester), 'Paused');
-      expect(find.text('Microphone is off'), findsOneWidget);
+      expect(_orb(tester).micOff, isTrue);
+      expect(_say(tester), 'Microphone is off');
+      expect(
+        find.textContaining('Allow it in Android settings', findRichText: true),
+        findsOneWidget,
+      );
+      expect(_hint(tester), 'Or swipe down to go back to the chat.');
+      expect(find.byType(FilledButton), findsOneWidget);
       await tester.tap(find.byKey(const Key('voice-open-settings')));
       await settleUi(tester);
       expect(ui.micPort.settingsOpened, 1);
@@ -359,14 +521,52 @@ void main() {
       handle.dispose();
     });
 
-    testWidgets('a failed turn is said under the orb', (tester) async {
+    testWidgets('a phone with no recognizer says so, with no button', (
+      tester,
+    ) async {
+      ui.input.canInitialize = false;
+      await openVoice(tester);
+      expect(_say(tester), 'Speech recognition is off');
+      expect(_orb(tester).micOff, isTrue);
+      expect(find.byKey(const Key('voice-open-settings')), findsNothing);
+    });
+
+    testWidgets('a failed turn is a dim orb that says the music is fine', (
+      tester,
+    ) async {
       ui.backend.script = (_) => const [
         ErrorEvent(code: 'internal_error', message: 'Something broke.'),
       ];
       await openVoice(tester);
       ui.input.say('hello');
       await settleUi(tester);
-      expect(find.text('Something broke.'), findsOneWidget);
+      expect(_say(tester), "Couldn't reach the model");
+      expect(_orb(tester).micOff, isTrue);
+      expect(
+        find.textContaining(
+          'Your music is fine. Tap the orb to try again.',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('the hint at the bottom', () {
+    testWidgets('is the lighter grey, 13 sp, 56 high at least', (tester) async {
+      await openVoice(tester);
+      final text = tester.widget<Text>(find.byKey(const Key('voice-hint')));
+      expect(text.style!.color, TempoTokens.colors.textSecondary);
+      expect(text.style!.fontSize, 13);
+      final box = tester.getSize(
+        find
+            .ancestor(
+              of: find.byKey(const Key('voice-hint')),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      expect(box.height, greaterThanOrEqualTo(56));
     });
   });
 }
