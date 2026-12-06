@@ -237,6 +237,8 @@ class ApiClient {
       _redirectLocation(url, response),
       envelope.code,
       _retryAfter(response),
+      envelope.mfaToken,
+      envelope.mfaExpiresAt,
     );
   }
 
@@ -275,24 +277,33 @@ class ApiClient {
   }
 
   /// The code and message of a `{"error": {"code": "...", "message": "..."}}`
-  /// envelope, each null when the body does not carry it.
-  ({String? code, String? message}) _envelope(http.Response response) {
+  /// envelope, each null when the body does not carry it. A `401
+  /// mfa_required` answer also carries its challenge beside the error, as
+  /// `mfa_token` and `mfa_expires_at`; no other answer's siblings are read.
+  ({String? code, String? message, String? mfaToken, DateTime? mfaExpiresAt})
+  _envelope(http.Response response) {
     try {
       final body = jsonDecode(utf8.decode(response.bodyBytes));
       if (body case {'error': final Map<String, dynamic> error}) {
         final message = error['message'];
         final code = error['code'];
+        final isChallenge =
+            response.statusCode == 401 && code == 'mfa_required';
+        final token = isChallenge ? body['mfa_token'] : null;
+        final expires = isChallenge ? body['mfa_expires_at'] : null;
         return (
           code: code is String && code.isNotEmpty ? code : null,
           message: message is String && message.trim().isNotEmpty
               ? message
               : null,
+          mfaToken: token is String && token.isNotEmpty ? token : null,
+          mfaExpiresAt: expires is String ? DateTime.tryParse(expires) : null,
         );
       }
     } on FormatException {
       // Plain-text error bodies carry no user-facing message.
     }
-    return (code: null, message: null);
+    return (code: null, message: null, mfaToken: null, mfaExpiresAt: null);
   }
 }
 

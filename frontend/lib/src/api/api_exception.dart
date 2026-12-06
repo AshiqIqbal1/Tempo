@@ -33,6 +33,8 @@ final class HttpStatusException extends ApiException {
     this.location,
     this.code,
     this.retryAfter,
+    this.mfaToken,
+    this.mfaExpiresAt,
   ]) : super(
          serverMessage ?? 'The server returned an error (HTTP $statusCode)',
        );
@@ -47,6 +49,12 @@ final class HttpStatusException extends ApiException {
 
   /// How long the server asked the client to wait (`Retry-After`), if it did.
   final Duration? retryAfter;
+
+  /// The one-time challenge that a `401 mfa_required` answer carries next to
+  /// its error: the opaque token to send with the code, and when it stops
+  /// working. Null on every other answer.
+  final String? mfaToken;
+  final DateTime? mfaExpiresAt;
 }
 
 /// The server no longer accepts the session token (it expired, was signed
