@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tempo/src/assistant/call_providers.dart';
 import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/assistant/speech.dart';
 import 'package:tempo/src/assistant/voice_controller.dart';
 import 'package:tempo/src/assistant/voice_labels.dart';
+import 'package:tempo/src/calls/contacts_port.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/widgets/page_header.dart';
 
@@ -23,8 +25,8 @@ const double _selectedTint = 0.14;
 const double _badgeTint = 0.18;
 const Duration _unfold = Duration(milliseconds: 200);
 
-/// Settings, Assistant: the voice the assistant speaks with, and the three
-/// switches for how voice mode behaves.
+/// Settings, Assistant: the voice the assistant speaks with, the switches for
+/// how voice mode behaves, and whether Contacts is allowed for calls.
 class AssistantSettingsPage extends ConsumerStatefulWidget {
   const AssistantSettingsPage({super.key});
 
@@ -33,12 +35,54 @@ class AssistantSettingsPage extends ConsumerStatefulWidget {
       _AssistantSettingsPageState();
 }
 
-class _AssistantSettingsPageState extends ConsumerState<AssistantSettingsPage> {
+class _AssistantSettingsPageState extends ConsumerState<AssistantSettingsPage>
+    with WidgetsBindingObserver {
   bool _open = false;
+
+  /// The Contacts permission as the phone last said. Null until it answers.
+  ContactsStatus? _contacts;
   String? _problem;
 
   /// Counts the samples played, so an older one does not undo a newer one.
   int _sample = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_readContacts());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// The person may have changed the permission in the phone's settings.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_readContacts());
+  }
+
+  /// Only looks. It never shows the system prompt and never reads a contact.
+  Future<void> _readContacts() async {
+    ContactsStatus? status;
+    try {
+      status = await ref.read(contactsPortProvider).status();
+    } on Object {
+      status = null;
+    }
+    if (mounted) setState(() => _contacts = status);
+  }
+
+  Future<void> _openContactsSettings() async {
+    try {
+      await ref.read(contactsPortProvider).openSettings();
+    } on Object {
+      // The phone has no settings page to open. Nothing to tell.
+    }
+  }
 
   SpeechVoice? _current() {
     final s = ref.read(assistantSettingsProvider);
@@ -181,6 +225,12 @@ class _AssistantSettingsPageState extends ConsumerState<AssistantSettingsPage> {
                     value: settings.captions,
                     onChanged: (on) => unawaited(notifier.setCaptions(on)),
                   ),
+                  const SizedBox(height: _gap),
+                  _ContactsCard(
+                    status: _contacts,
+                    refused: ref.watch(contactsPromptRefusedProvider),
+                    onOpenSettings: () => unawaited(_openContactsSettings()),
+                  ),
                 ],
               ),
             ),
@@ -194,7 +244,7 @@ class _AssistantSettingsPageState extends ConsumerState<AssistantSettingsPage> {
 /// A rounded panel on the surface colour. Its [Material] lets the ink of
 /// whatever is tapped inside show above the colour.
 class _Panel extends StatelessWidget {
-  const _Panel({required this.child});
+  const _Panel({super.key, required this.child});
 
   final Widget child;
 
@@ -670,6 +720,98 @@ class _SwitchCard extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The Contacts row: whether "call Mum" may look in the phone's contacts, and
+/// a button for the phone's settings, the one place to change it.
+class _ContactsCard extends StatelessWidget {
+  const _ContactsCard({
+    required this.status,
+    required this.refused,
+    required this.onOpenSettings,
+  });
+
+  final ContactsStatus? status;
+
+  /// The prompt was refused during this run of the app.
+  final bool refused;
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    const t = TempoTokens.type;
+    final (state, subtitle) = switch (status) {
+      ContactsStatus.granted => ('On', 'Calls stay on this phone'),
+      ContactsStatus.permanentlyDenied => (
+        'Off',
+        'Turn it on in the phone settings to call people',
+      ),
+      ContactsStatus.denied when refused => (
+        'Off',
+        'Turn it on in the phone settings to call people',
+      ),
+      ContactsStatus.denied => (
+        'Not asked yet',
+        'Asked the first time you say call',
+      ),
+      null => ('', ''),
+    };
+    return _Panel(
+      key: const Key('settings-row-contacts'),
+      child: Padding(
+        padding: const EdgeInsets.all(_cardPadding),
+        child: Row(
+          children: [
+            Icon(
+              Icons.contacts_outlined,
+              size: TempoTokens.size.icon,
+              color: c.textSecondary,
+            ),
+            SizedBox(width: TempoTokens.space.sm),
+            Expanded(
+              child: MergeSemantics(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Contacts',
+                      style: t.titleSmall.copyWith(color: c.text),
+                    ),
+                    if (state.isNotEmpty)
+                      Wrap(
+                        spacing: TempoTokens.space.xs,
+                        children: [
+                          Text(
+                            state,
+                            style: t.bodySmall.copyWith(
+                              color: status == ContactsStatus.granted
+                                  ? context.accent.color
+                                  : c.text,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            subtitle,
+                            style: t.bodySmall.copyWith(color: c.textSecondary),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            SizedBox(width: TempoTokens.space.sm),
+            TextButton(
+              key: const Key('settings-contacts-open'),
+              onPressed: onOpenSettings,
+              child: const Text('Open settings'),
+            ),
+          ],
         ),
       ),
     );

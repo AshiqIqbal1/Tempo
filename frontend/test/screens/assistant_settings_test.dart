@@ -4,15 +4,18 @@ import 'dart:ui' show Tristate;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tempo/src/assistant/call_providers.dart';
 import 'package:tempo/src/assistant/speech.dart';
 import 'package:tempo/src/assistant/storage.dart';
 import 'package:tempo/src/assistant/voice_controller.dart';
+import 'package:tempo/src/calls/contacts_port.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/assistant/assistant_settings.dart';
 import 'package:tempo/src/views/settings.dart';
 
 import '../assistant/support.dart' show offStatus;
 import '../assistant/ui_support.dart';
+import '../calls/fake_calls.dart';
 import '../support/screen_harness.dart';
 
 const _group = Key('settings-group-Assistant');
@@ -798,6 +801,89 @@ void main() {
         node.getSemanticsData().flagsCollection.isToggled,
         Tristate.isTrue,
       );
+      handle.dispose();
+    });
+  });
+
+  group('the Contacts row', () {
+    Future<FakeContacts> openWith(
+      WidgetTester tester,
+      ContactsStatus status, {
+      bool refused = false,
+    }) async {
+      final contacts = FakeContacts(status);
+      setPhone(tester);
+      await tester.pumpWidget(
+        ui.app(
+          const AssistantSettingsPage(),
+          extraOverrides: [
+            contactsPortProvider.overrideWithValue(contacts),
+            if (refused)
+              contactsPromptRefusedProvider.overrideWith((ref) => true),
+          ],
+        ),
+      );
+      await settleUi(tester);
+      return contacts;
+    }
+
+    Finder inRow(Finder f) =>
+        find.descendant(of: _key('settings-row-contacts'), matching: f);
+
+    testWidgets('says on when Contacts is allowed', (tester) async {
+      await openWith(tester, ContactsStatus.granted);
+      expect(inRow(find.text('Contacts')), findsOneWidget);
+      expect(inRow(find.text('On')), findsOneWidget);
+    });
+
+    testWidgets('says off after a refusal in this run', (tester) async {
+      await openWith(tester, ContactsStatus.denied, refused: true);
+      expect(inRow(find.text('Off')), findsOneWidget);
+    });
+
+    testWidgets('says off when the person chose do not ask again', (
+      tester,
+    ) async {
+      await openWith(tester, ContactsStatus.permanentlyDenied);
+      expect(inRow(find.text('Off')), findsOneWidget);
+    });
+
+    testWidgets('says not asked yet when nothing was refused', (tester) async {
+      await openWith(tester, ContactsStatus.denied);
+      expect(inRow(find.text('Not asked yet')), findsOneWidget);
+    });
+
+    testWidgets('Open settings opens the phone settings', (tester) async {
+      final contacts = await openWith(tester, ContactsStatus.denied);
+      await tester.ensureVisible(_key('settings-contacts-open'));
+      await tester.tap(_key('settings-contacts-open'));
+      await settleUi(tester);
+      expect(contacts.settingsOpened, 1);
+      expect(contacts.requests, 0);
+    });
+
+    testWidgets('never asks for the permission by itself', (tester) async {
+      final contacts = await openWith(tester, ContactsStatus.denied);
+      expect(contacts.requests, 0);
+      expect(contacts.reads, 0);
+    });
+
+    testWidgets('reads the status again when the app comes back', (
+      tester,
+    ) async {
+      final contacts = await openWith(tester, ContactsStatus.denied);
+      expect(inRow(find.text('Not asked yet')), findsOneWidget);
+      contacts.current = ContactsStatus.granted;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await settleUi(tester);
+      expect(inRow(find.text('On')), findsOneWidget);
+    });
+
+    testWidgets('reads as one labelled row to a screen reader', (tester) async {
+      final handle = tester.ensureSemantics();
+      await openWith(tester, ContactsStatus.granted);
+      expect(find.bySemanticsLabel(RegExp(r'Contacts\s+On')), findsWidgets);
       handle.dispose();
     });
   });
