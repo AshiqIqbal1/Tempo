@@ -211,7 +211,8 @@ func (sp *spec) conditions(withText bool) (conds []string, args []any) {
 // columns of the same names. A test keeps it equal to trackColumns.
 func qualifiedTrackColumns(alias string) string {
 	a := alias + "."
-	return a + "id, " + a + "title, " + a + "artist, " + a + "album, " + a + "path, " + a + "year, " + a + "genre, " + a + "duration, COALESCE(" + a + "art_hash, '')"
+	return a + "id, " + a + "title, " + a + "artist, " + a + "album, " + a + "path, " + a + "year, " + a + "genre, " + a + "duration, COALESCE(" + a + "art_hash, ''), " +
+		accentOf(alias)
 }
 
 // selectSQL returns a query for the columns of the tracks that satisfy the

@@ -32,10 +32,16 @@ func storeArt(ctx context.Context, tx *sql.Tx, trackID int64, t NewTrack) error 
 		}
 		if !known {
 			info := artwork.Describe(t.Art)
+			// A cover with no accent is stored as '' and not NULL, which
+			// would mean that nobody has looked yet (see BackfillAccents).
+			accent := t.ArtAccent
+			if accent == "" {
+				accent, _ = artwork.CoverAccent(t.Art, t.Thumbnail)
+			}
 			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO artwork (hash, mime, width, height, full, thumb)
-				VALUES (?, ?, ?, ?, ?, COALESCE(?, x''))
-			`, h, info.MIME, info.Width, info.Height, t.Art, t.Thumbnail); err != nil {
+				INSERT INTO artwork (hash, mime, width, height, full, thumb, accent)
+				VALUES (?, ?, ?, ?, ?, COALESCE(?, x''), ?)
+			`, h, info.MIME, info.Width, info.Height, t.Art, t.Thumbnail, accent); err != nil {
 				return err
 			}
 		}

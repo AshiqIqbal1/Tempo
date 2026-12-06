@@ -15,6 +15,12 @@ type Track struct {
 	// with the same cover have the same hash. It is empty, and left out of
 	// the JSON, for a track without a cover.
 	ArtHash string `json:"art_hash,omitempty"`
+	// Accent is the dominant colour of the track's cover as "#RRGGBB" (see
+	// artwork.Accent), for the app to tint its player with. It is empty, and
+	// left out of the JSON, for a track without a cover, a cover with no
+	// colour (greyscale, near black or near white) and a cover whose accent
+	// has not been worked out yet.
+	Accent string `json:"accent,omitempty"`
 }
 
 // ArtSize picks the full cover or its thumbnail.
@@ -64,6 +70,10 @@ type AlbumGroup struct {
 	TrackCount   int    `json:"track_count"`
 	Year         int    `json:"year"`
 	FirstTrackID int64  `json:"first_track_id"`
+	// Accent is the accent of the cover of the album's first track, as
+	// Track.Accent describes it. The album lists (GetAlbums and ListAlbums) set
+	// it; the assistant's album lookup does not.
+	Accent string `json:"accent,omitempty"`
 }
 
 // Playlist is a playlist as the lists show it. A smart playlist fills itself

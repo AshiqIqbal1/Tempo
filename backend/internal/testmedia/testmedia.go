@@ -70,6 +70,28 @@ func Image(w, h, seed int, asPNG bool) []byte {
 	return buf.Bytes()
 }
 
+// Solid returns a w by h picture of one colour, a PNG if asPNG is set and a
+// JPEG otherwise. Use it for covers whose colour matters.
+func Solid(w, h int, c color.RGBA, asPNG bool) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	var err error
+	if asPNG {
+		err = png.Encode(&buf, img)
+	} else {
+		err = jpeg.Encode(&buf, img, nil)
+	}
+	if err != nil {
+		panic(err)
+	}
+	return buf.Bytes()
+}
+
 // Bytes returns the file content for m.
 func (m MP3) Bytes() []byte {
 	var frames bytes.Buffer

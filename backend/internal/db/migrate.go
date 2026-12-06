@@ -41,6 +41,7 @@ var migrations = []migration{
 	{9, "full-text index of track title, artist, album and genre", migrateV9, nil},
 	{10, "when each track was added, smart playlists and settings", migrateV10, nil},
 	{11, "artist photo records", migrateV11, nil},
+	{12, "accent colour of each cover", migrateV12, nil},
 }
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
@@ -740,5 +741,30 @@ func migrateV11(ctx context.Context, tx *sql.Tx) error {
 			source_id  TEXT NOT NULL DEFAULT '',
 			checked_at INTEGER NOT NULL
 		)`,
+	)
+}
+
+// migrateV12 adds artwork.accent, the dominant colour of a cover as "#RRGGBB"
+// (see artwork.Accent), which the API sends with every track and album so the
+// app can tint its player with the cover.
+//
+// The column is NULL for a cover whose accent has not been worked out yet and
+// empty for one that has no accent (greyscale, near black or near white, or not
+// an image), so the two are not mistaken for each other. New covers are stored
+// with theirs. The migration does not work out the accents of the covers
+// already stored: that decodes every thumbnail, which would hold up the start
+// of a large library. DB.BackfillAccents does it in the background, in small
+// steps, and a track whose cover is still waiting just has no accent for now.
+//
+// The accent is the last column of a row that holds the cover and its
+// thumbnail, which SQLite writes in pages of their own, and reading the last
+// column of a row reads past all of them. The index on (hash, accent) holds the
+// accent next to the hash, so the lookup that every track list does for each
+// of its rows is answered from the index alone, and so is the search for covers
+// that are still waiting.
+func migrateV12(ctx context.Context, tx *sql.Tx) error {
+	return execAll(ctx, tx,
+		`ALTER TABLE artwork ADD COLUMN accent TEXT`,
+		`CREATE INDEX idx_artwork_accent ON artwork(hash, accent)`,
 	)
 }

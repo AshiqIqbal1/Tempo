@@ -358,7 +358,7 @@ func trackRows(ts []Track) []map[string]any {
 func trackCard(t Track) Card {
 	return Card{
 		ID: t.ID, Title: Clean(t.Title, cellRunes), Artist: Clean(t.Artist, cellRunes),
-		Album: Clean(t.Album, cellRunes), Year: t.Year, Seconds: t.Seconds,
+		Album: Clean(t.Album, cellRunes), Year: t.Year, Seconds: t.Seconds, Accent: t.Accent,
 	}
 }
 

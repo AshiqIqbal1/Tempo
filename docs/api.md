@@ -53,6 +53,19 @@ Each cover is stored once, however many tracks carry it, under the SHA-256 of it
 
 Thumbnails fit in 256x256 and keep the cover's aspect ratio (a 1200x600 cover gets a 256x128 thumbnail); a cover smaller than that is not enlarged.
 
+## Cover colour
+
+A track's JSON also has `accent`, the dominant colour of its cover as `#RRGGBB` in upper-case hex (`"accent":"#C81E1E"`), for the app to tint its player with. An album in `GET /albums` and `GET /api/v1/albums` has the `accent` of the cover of its first track (`first_track_id`). Every route that returns tracks sends it: the lists, search, shuffle, an album's, an artist's and a playlist's tracks (smart playlists too), and the `tracks` of a voice command and the cards and play actions of the assistant, which carry it beside `id` and `title`.
+
+The field is left out when there is nothing to send: the track has no cover, or its cover has no colour worth using (a greyscale, near black or near white cover, or one whose colour is a few stray pixels), or its colour has not been worked out yet. The app then uses its own colour. The server works the colour out once per cover, when the cover is first stored, and not per request:
+
+1. The cover's 256 pixel thumbnail (or the cover itself when there is no usable thumbnail) is scaled to at most 48 pixels on its longest side.
+2. Transparent pixels, nearly grey pixels (saturation under 16%) and nearly black pixels (brightness under 16%) are dropped.
+3. The rest vote for one of 24 hue buckets of 15 degrees, each with a weight of saturation squared times closeness to mid lightness, so a vivid subject on a white or black background, or a small vivid area on a large muted one, wins.
+4. The bucket with the most weight, counting half of each neighbour so that a hue on the edge between two buckets is not split, gives the colour: the weighted mean of its pixels.
+
+The result depends only on the cover's bytes, and the same cover always gives the same colour. A library upgraded from an older release gets the colours of its stored covers in the background after the server starts, so a track's `accent` can be missing for a while after the upgrade; see [the database](operations.md#schema-upgrades).
+
 ## Artist photos
 
 An artist in `GET /artists` and `GET /api/v1/artists` has `photo_hash` when the server has a photo of them (left out otherwise). `GET /api/v1/artist-photos/{hash}` returns the photo. Like a cover, it is named by the SHA-256 of its bytes, so it has `ETag: "<hash>"` and `Cache-Control: private, max-age=31536000, immutable`, a matching `If-None-Match` gets 304, a hash that is not 64 lower-case hexadecimal characters is a 400 and a hash nobody stored is a 404. Any signed-in user may fetch a photo. Every spelling of an artist's name that differs only in case or spacing shares one photo.

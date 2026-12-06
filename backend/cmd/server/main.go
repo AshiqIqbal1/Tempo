@@ -85,6 +85,19 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 		}
 	}()
 
+	// Covers stored before cover colours existed get theirs in the background.
+	// It writes to the database, so it stops (with ctx) and is waited for before
+	// the database closes, on every way out of run.
+	accents := startAccentBackfill(ctx, database, logger)
+	defer func() {
+		stop()
+		stopCtx, cancel := context.WithTimeout(context.Background(), scanStopTimeout)
+		defer cancel()
+		if err := accents.Wait(stopCtx); err != nil {
+			logger.Warn("the cover colour work did not stop in time", "error", err)
+		}
+	}()
+
 	hasher := auth.NewDefaultHasher()
 	setupCode, err := prepareAccounts(ctx, database, hasher, cfg, logger, os.Stderr, time.Now())
 	if err != nil {
@@ -205,6 +218,10 @@ func run(cfg config.Config, tcCfg transcode.Config, logger *slog.Logger) error {
 	defer cancel()
 	if err := scans.Wait(stopCtx); err != nil {
 		logger.Warn("the scan did not stop in time; exiting without closing the database", "error", err)
+		return serveErr
+	}
+	if err := accents.Wait(stopCtx); err != nil {
+		logger.Warn("the cover colour work did not stop in time; exiting without closing the database", "error", err)
 		return serveErr
 	}
 	if err := database.Close(); err != nil {

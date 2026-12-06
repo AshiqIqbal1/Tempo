@@ -166,16 +166,42 @@ func collect[T any](rows *sql.Rows, scan func(*sql.Rows) (T, error)) ([]T, error
 
 // trackColumns is what a track query selects, in the order scanTrack reads it.
 // trackColumnsOf is the same for a query that names the tracks table by alias.
-const trackColumns = "id, title, artist, album, path, year, genre, duration, COALESCE(art_hash, '')"
+//
+// The last column is the accent of the track's cover, looked up by the track's
+// art_hash (see accentIndexed).
+const trackColumns = "id, title, artist, album, path, year, genre, duration, COALESCE(art_hash, ''), " +
+	"COALESCE((SELECT ak.accent FROM artwork ak " + accentIndexed + " WHERE ak.hash = art_hash), '')"
 
 func trackColumnsOf(alias string) string {
 	return alias + ".id, " + alias + ".title, " + alias + ".artist, " + alias + ".album, " +
-		alias + ".path, " + alias + ".year, " + alias + ".genre, " + alias + ".duration, COALESCE(" + alias + ".art_hash, '')"
+		alias + ".path, " + alias + ".year, " + alias + ".genre, " + alias + ".duration, COALESCE(" + alias + ".art_hash, ''), " +
+		accentOf(alias)
+}
+
+// accentIndexed makes a lookup of a cover's accent use idx_artwork_accent, which
+// holds the accent beside the hash, so it never reads the row of the cover
+// itself. SQLite would pick the primary key index of the hash instead, and
+// that lookup reads the row, in which the accent follows the cover and its
+// thumbnail, so it walks every page of both to get to it: on 5,000 tracks with
+// covers of 300 KB that is 570 ms against 5 ms. The index is made by migration
+// 12, which runs before any query does.
+const accentIndexed = "INDEXED BY idx_artwork_accent"
+
+// accentOf is the SQL for the accent of the cover of the track that the table
+// alias stands for, or an empty string when it has none.
+func accentOf(alias string) string {
+	return "COALESCE((SELECT ak.accent FROM artwork ak " + accentIndexed + " WHERE ak.hash = " + alias + ".art_hash), '')"
+}
+
+// trackDests are the places scanTrack and its relatives read a row of
+// trackColumns into.
+func trackDests(t *models.Track) []any {
+	return []any{&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.Year, &t.Genre, &t.Duration, &t.ArtHash, &t.Accent}
 }
 
 func scanTrack(rows *sql.Rows) (models.Track, error) {
 	var t models.Track
-	err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.Year, &t.Genre, &t.Duration, &t.ArtHash)
+	err := rows.Scan(trackDests(&t)...)
 	return t, err
 }
 
@@ -195,6 +221,11 @@ func (db *DB) queryTracks(query string, args ...any) ([]models.Track, error) {
 // is stored can leave Thumbnail out. It can also leave Art out and name the
 // image in ArtRef; the write fails if that image is not stored.
 //
+// ArtAccent is the accent of Art (see artwork.CoverAccent) when the caller has
+// worked it out already, as the scanner does beside the thumbnail. Empty leaves
+// it to the database. It is used only when Art is stored, and the accent of an
+// image that is stored is never changed.
+//
 // Size and MtimeNs describe the file when it was read (its length in bytes and
 // modification time in nanoseconds since the Unix epoch); a scan compares them
 // with the file to decide whether to read it again.
@@ -206,6 +237,7 @@ func (db *DB) queryTracks(query string, args ...any) ([]models.Track, error) {
 type NewTrack struct {
 	models.Track
 	Art, Thumbnail []byte
+	ArtAccent      string
 	ArtRef         string
 	Playlists      []string
 	Size, MtimeNs  int64
@@ -296,7 +328,7 @@ func (db *DB) GetTrack(id int64) (*models.Track, error) {
 		SELECT `+trackColumns+`
 		FROM tracks
 		WHERE id = ? AND `+notMissing+`
-	`, id).Scan(&track.ID, &track.Title, &track.Artist, &track.Album, &track.Path, &track.Year, &track.Genre, &track.Duration, &track.ArtHash)
+	`, id).Scan(trackDests(&track)...)
 	if err != nil {
 		return nil, err
 	}
@@ -437,11 +469,66 @@ func (db *DB) GetAlbums() ([]models.AlbumGroup, error) {
 	if err != nil {
 		return nil, err
 	}
-	return collect(rows, func(rows *sql.Rows) (models.AlbumGroup, error) {
+	albums, err := collect(rows, func(rows *sql.Rows) (models.AlbumGroup, error) {
 		var a models.AlbumGroup
 		err := rows.Scan(&a.Album, &a.Artist, &a.TrackCount, &a.Year, &a.FirstTrackID)
 		return a, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return albums, db.setAlbumAccents(albums)
+}
+
+// albumAccentsSQL is the query for the accents of the covers of the tracks
+// with these n ids: one row (id, accent) for each that has a cover with one.
+// Like the track lists, it reads the accent from idx_artwork_accent alone.
+func albumAccentsSQL(n int) string {
+	return `SELECT t.id, ak.accent FROM tracks t JOIN artwork ak ` + accentIndexed + ` ON ak.hash = t.art_hash
+		WHERE ak.accent <> '' AND t.id IN (?` + strings.Repeat(",?", n-1) + ")"
+}
+
+// setAlbumAccents sets the Accent of each album to the accent of the cover of
+// its first track. It is a query of its own, for the albums of one page, so the
+// grouped queries that list albums keep reading the track index in order.
+func (db *DB) setAlbumAccents(albums []models.AlbumGroup) error {
+	byFirst := make(map[int64][]int, len(albums))
+	ids := make([]int64, 0, len(albums))
+	for i, a := range albums {
+		if _, seen := byFirst[a.FirstTrackID]; !seen {
+			ids = append(ids, a.FirstTrackID)
+		}
+		byFirst[a.FirstTrackID] = append(byFirst[a.FirstTrackID], i)
+	}
+	for len(ids) > 0 {
+		n := min(len(ids), idsPerStatement)
+		args := make([]any, n)
+		for i, id := range ids[:n] {
+			args[i] = id
+		}
+		rows, err := db.read.Query(albumAccentsSQL(n), args...)
+		if err != nil {
+			return err
+		}
+		type found struct {
+			id     int64
+			accent string
+		}
+		accents, err := collect(rows, func(rows *sql.Rows) (found, error) {
+			var f found
+			return f, rows.Scan(&f.id, &f.accent)
+		})
+		if err != nil {
+			return err
+		}
+		for _, f := range accents {
+			for _, i := range byFirst[f.id] {
+				albums[i].Accent = f.accent
+			}
+		}
+		ids = ids[n:]
+	}
+	return nil
 }
 
 func (db *DB) GetTracksByArtist(artist string) ([]models.Track, error) {

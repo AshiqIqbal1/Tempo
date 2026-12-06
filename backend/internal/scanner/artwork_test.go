@@ -2,8 +2,10 @@ package scanner
 
 import (
 	"bytes"
+	"database/sql"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/jpeg"
 	_ "image/png"
 	"sync/atomic"
@@ -215,5 +217,93 @@ func TestScanInManySmallBatchesStoresEachCoverOnce(t *testing.T) {
 	}
 	if got := e.integrity(); got != "ok" {
 		t.Errorf("integrity_check = %q", got)
+	}
+}
+
+// countAccents counts the covers a scan analyses for their accent.
+func countAccents(t *testing.T) *atomic.Int64 {
+	t.Helper()
+	var n atomic.Int64
+	old := accenter
+	accenter = func(full, thumb []byte) (string, bool) {
+		n.Add(1)
+		return old(full, thumb)
+	}
+	t.Cleanup(func() { accenter = old })
+	return &n
+}
+
+// storedAccent is the accent column of a cover, and whether it is NULL.
+func (e *env) storedAccent(cover []byte) (accent string, isNull bool) {
+	e.t.Helper()
+	var v sql.NullString
+	if err := e.conn.QueryRow("SELECT accent FROM artwork WHERE hash = ?", artwork.Hash(cover)).Scan(&v); err != nil {
+		e.t.Fatalf("no stored cover: %v", err)
+	}
+	return v.String, !v.Valid
+}
+
+// A scan stores each cover with its accent, worked out the way
+// artwork.CoverAccent says, and a cover with no colour with an empty one, so no
+// cover a scan stores is left for the backfill.
+func TestScanStoresTheAccentOfEachCover(t *testing.T) {
+	e := newEnv(t)
+	red := testmedia.Solid(300, 300, color.RGBA{200, 30, 30, 255}, false)
+	grey := testmedia.Solid(300, 300, color.RGBA{120, 120, 120, 255}, true)
+	e.writeCover("A/one.mp3", "one", red)
+	e.writeCover("B/two.mp3", "two", grey)
+	e.writeCover("C/three.mp3", "three", nil)
+	e.scan(Options{})
+
+	thumb, err := artwork.Thumbnail(red)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, ok := artwork.CoverAccent(red, thumb)
+	if !ok {
+		t.Fatal("the red cover has no accent")
+	}
+	if got, isNull := e.storedAccent(red); isNull || got != want {
+		t.Errorf("red cover: accent %q (null %v), want %q", got, isNull, want)
+	}
+	if got, isNull := e.storedAccent(grey); isNull || got != "" {
+		t.Errorf("grey cover: accent %q (null %v), want an empty one that is not NULL", got, isNull)
+	}
+	tracks, err := e.db.GetTracks(10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTitle := map[string]string{}
+	for _, tr := range tracks {
+		byTitle[tr.Title] = tr.Accent
+	}
+	if byTitle["one"] != want || byTitle["two"] != "" || byTitle["three"] != "" {
+		t.Errorf("track accents = %v, want one: %q and none for the others", byTitle, want)
+	}
+}
+
+// Each distinct cover is analysed once, however many tracks carry it and
+// however many workers meet it at the same moment, and a later scan does not
+// analyse a cover that is stored.
+func TestScanAnalysesEachCoverOnce(t *testing.T) {
+	e := newEnv(t)
+	coverA, coverB := testmedia.Image(300, 300, 1, false), testmedia.Image(300, 300, 2, true)
+	for i := 0; i < 30; i++ {
+		e.writeCover(fmt.Sprintf("A/%02d.mp3", i), fmt.Sprintf("A%02d", i), coverA)
+	}
+	for i := 0; i < 10; i++ {
+		e.writeCover(fmt.Sprintf("B/%02d.mp3", i), fmt.Sprintf("B%02d", i), coverB)
+	}
+	analysed := countAccents(t)
+	e.scan(Options{Workers: 8, BatchSize: 1})
+	if got := analysed.Load(); got != 2 {
+		t.Errorf("%d covers analysed, want 2 (one per distinct cover)", got)
+	}
+
+	analysed.Store(0)
+	e.writeCover("A/more.mp3", "more", coverA)
+	e.scan(Options{})
+	if got := analysed.Load(); got != 0 {
+		t.Errorf("%d covers analysed by a scan that found only a stored cover, want 0", got)
 	}
 }
