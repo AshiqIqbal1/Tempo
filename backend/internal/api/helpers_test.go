@@ -20,6 +20,7 @@ import (
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/mfa"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/scanner"
 )
@@ -186,6 +187,9 @@ func withContext(ctx context.Context) envOption { return func(c *envConfig) { c.
 
 func withSetupCode(code string) envOption { return func(c *envConfig) { c.SetupCode = code } }
 
+// withoutMFAKeys builds the router as if the server had no key provider at all.
+func withoutMFAKeys() envOption { return func(c *envConfig) { c.MFAKeys = nil } }
+
 // newEnv builds a router over a fresh SQLite database and an empty music
 // folder, with an admin account and a session for it.
 func newEnv(t *testing.T, opts ...envOption) *testEnv { return buildEnv(t, true, opts...) }
@@ -209,6 +213,11 @@ func buildEnv(t *testing.T, withAdmin bool, opts ...envOption) *testEnv {
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	clock := newTestClock()
 	hasher := &spyHasher{Hasher: auth.NewHasher(testHashParams, 4)}
+	// The key file is made in the test's data folder the first time someone enrols.
+	keys, err := mfa.NewKeys(mfa.KeysOptions{Dir: dir, Logger: logger})
+	if err != nil {
+		t.Fatalf("mfa keys: %v", err)
+	}
 	cfg := &envConfig{
 		Options: Options{
 			Store:    store,
@@ -218,6 +227,7 @@ func buildEnv(t *testing.T, withAdmin bool, opts ...envOption) *testEnv {
 			Context:  context.Background(),
 			Hasher:   hasher,
 			Now:      clock.Now,
+			MFAKeys:  keys,
 		},
 		scan: func(context.Context, *scanner.Progress) (scanner.Summary, error) { return scanner.Summary{}, nil },
 	}

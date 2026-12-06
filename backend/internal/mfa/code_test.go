@@ -97,6 +97,10 @@ func TestParseCodeTurnsEverythingElseIntoACandidateThatMatchesNothing(t *testing
 		"a backup-looking one that is too long":  "ABCDE-FGHJK-MNPQR-STVWX-Y",
 		"a backup code with a U":                 "ABCDE-FGHJK-MNPQR-STVWU",
 		"a backup code with a unicode letter":    "ABCDE-FGHJK-MNPQR-STVWé",
+		"dotless i folds to I and then 1":        "ıııı-ıııı-ıııı-ıııı-ıııı",
+		"long s folds to S":                      "ſſſſſſſſſſſſſſſſſſſſ",
+		"a long s in a real-looking code":        "ABCDE-FGHJK-MNPQR-STVWſ",
+		"the Kelvin sign":                        "\u212aaaaaaaaaaaaaaaaaaa",
 		"nul bytes":                              "12\x0034\x0056",
 		"sql":                                    "' OR 1=1 --",
 	} {

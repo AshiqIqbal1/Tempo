@@ -212,6 +212,77 @@ func TestEnsureAdoptsAKeyFileAnotherProcessMadeFirst(t *testing.T) {
 	}
 }
 
+// N10(a): the file appears between the moment Ensure looked for it and the
+// moment createFile links its own in, as another process would make it. The
+// link fails with "exists", and createFile hands back the winner's key without
+// replacing the file and without leaving its temporary file behind. The test
+// calls createFile itself, because Ensure's own look at the file would find it
+// first and never reach this branch.
+func TestCreateFileAdoptsAKeyFileThatAppearedWhileItWasBeingMade(t *testing.T) {
+	dir := t.TempDir()
+	k, logs := openKeys(t, "", dir) // opened while there was no file
+	winner := randomKey(t)
+	want := base64.StdEncoding.EncodeToString(winner) + "\n"
+	if err := os.WriteFile(keyFile(dir), []byte(want), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	key, created, err := k.createFile()
+	if err != nil {
+		t.Fatalf("createFile: %v", err)
+	}
+	if created {
+		t.Errorf("created = true: the file was already there, so this call made nothing")
+	}
+	if !bytes.Equal(key, winner) {
+		t.Errorf("createFile returned a key that is not the winner's")
+	}
+	if got, err := os.ReadFile(keyFile(dir)); err != nil || string(got) != want {
+		t.Errorf("the winner's file was replaced or changed: %q, %v", got, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != KeyFileName {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("the folder holds %v, want only %s (no temporary file left)", names, KeyFileName)
+	}
+	if logs.String() != "" || strings.Contains(logs.String(), base64.StdEncoding.EncodeToString(winner)) {
+		t.Errorf("createFile logged %q: the notice belongs to the call that made the file", logs.String())
+	}
+}
+
+// The same race, but what appeared is not a key. createFile fails and names
+// the file, and leaves what is there alone.
+func TestCreateFileRefusesAFileThatAppearedAndIsNotAKey(t *testing.T) {
+	dir := t.TempDir()
+	k, _ := openKeys(t, "", dir)
+	const junk = "not a key at all"
+	if err := os.WriteFile(keyFile(dir), []byte(junk), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key, created, err := k.createFile()
+	if err == nil {
+		t.Fatalf("createFile accepted a file that is not a key: key %v, created %v", key, created)
+	}
+	if !strings.Contains(err.Error(), keyFile(dir)) {
+		t.Errorf("the error does not name the key file: %v", err)
+	}
+	if strings.Contains(err.Error(), junk) {
+		t.Errorf("the error repeats the file's content: %v", err)
+	}
+	if got, _ := os.ReadFile(keyFile(dir)); string(got) != junk {
+		t.Errorf("the file was replaced: %q", got)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("%d files in the folder, want only the key file (no temporary file left)", len(entries))
+	}
+}
+
 func TestAKeyFileThatIsReadableByOthersWorksButIsReported(t *testing.T) {
 	skipOnWindows(t)
 	dir := t.TempDir()

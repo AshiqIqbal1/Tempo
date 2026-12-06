@@ -388,6 +388,10 @@ func (a *Router) login(w http.ResponseWriter, r *http.Request) error {
 	if stale {
 		a.rehash(r, user.ID, body.Password)
 	}
+	if user.MFAEnabled {
+		// The password is the first step only: no session until the code.
+		return a.mfaChallengeFor(w, r, user, device)
+	}
 	return a.issueSession(w, r, http.StatusOK, user, device)
 }
 

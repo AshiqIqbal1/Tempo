@@ -17,6 +17,9 @@ var publicRoutes = func() map[string]bool {
 		m[route] = true
 		m[v1Pattern(route)] = true
 	}
+	// The code step of a sign-in exists under /api/v1 only, and is public like the
+	// password step that comes before it.
+	m[v1Pattern("POST /login/mfa")] = true
 	return m
 }()
 

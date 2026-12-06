@@ -10,6 +10,7 @@ import (
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/totp"
 )
 
 const day = 24 * time.Hour
@@ -221,12 +222,34 @@ func TestNoSecretsInLogs(t *testing.T) {
 	e.postJSON("/me/password", fmt.Sprintf(`{"current_password":%q,"new_password":%q}`, pw, newPW), bearer(login.Token)...)
 	inv := e.postJSON("/invites", `{}`, bearer(login.Token)...)
 	e.postJSON("/logout", "", bearer(login.Token)...)
+	// Two-step verification: its secret, link, codes and challenge never reach the
+	// log either (the fuller version of this check is in mfa_test.go).
+	signedIn := e.login("owner", newPW)
+	acct := &mfaAccount{t: t, e: e, user: signedIn.User, password: newPW, token: signedIn.Token}
+	enrol := acct.start()
+	acct.post("/me/mfa/enroll/confirm", jsonBody("code", acct.code()))
+	e.clock.Advance(30 * time.Second)
+	challenge := acct.challenge()
+	badCode := acct.wrong()
+	acct.step2(challenge, "code", badCode)
+	mfaSecrets := map[string]string{
+		"authenticator secret": totp.EncodeSecret(acct.secret), "enrolment link": enrol.URI, "challenge token": challenge,
+	}
+
 	// Fail the rate limit too, which logs.
 	for range 12 {
 		e.tryLogin("owner", "wrong-password-xyz")
 	}
 
 	out := e.logs.String()
+	for name, secret := range mfaSecrets {
+		if strings.Contains(out, secret) {
+			t.Errorf("the log contains the %s", name)
+		}
+	}
+	if logContainsCode(out, badCode) {
+		t.Errorf("the log contains a code that was sent")
+	}
 	var inviteCode string
 	if i := strings.Index(inv.Body.String(), `"code":"`); i >= 0 {
 		inviteCode = strings.SplitN(inv.Body.String()[i+8:], `"`, 2)[0]
