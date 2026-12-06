@@ -211,9 +211,6 @@ class _ChatRow extends StatelessWidget {
     final c = context.colors;
     const t = TempoTokens.type;
     const sp = TempoTokens.space;
-    final questions = chat.turns == 1
-        ? '1 question'
-        : '${chat.turns} questions';
     return InkWell(
       key: Key('assistant-history-item-${chat.id}'),
       onTap: onTap,
@@ -238,7 +235,7 @@ class _ChatRow extends StatelessWidget {
                       style: t.titleSmall.copyWith(color: c.text),
                     ),
                     Text(
-                      '$ago · $questions',
+                      ago,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.bodySmall.copyWith(color: c.textSecondary),

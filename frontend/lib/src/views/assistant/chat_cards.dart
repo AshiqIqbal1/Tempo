@@ -131,7 +131,7 @@ class CardsBlockView extends StatelessWidget {
   }
 }
 
-/// One song in a card of songs: cover, title, artist and album, and a round
+/// One song in a card of songs: cover, title and artist, and a round
 /// play button. The whole row plays it, and what follows it in the reply.
 class TrackCardTile extends StatelessWidget {
   const TrackCardTile({
@@ -177,7 +177,7 @@ class TrackCardTile extends StatelessWidget {
                       style: t.titleSmall.copyWith(color: c.text, fontSize: 15),
                     ),
                     Text(
-                      '${card.artist} · ${card.album}',
+                      card.artist,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.bodySmall.copyWith(color: c.textSecondary),
@@ -201,7 +201,7 @@ class TrackCardTile extends StatelessWidget {
 }
 
 /// Tracks of one album gathered into one card: a cover with a round play
-/// button on it, the album's name, and its year and song count.
+/// button on it, the album's name, and its song count.
 class AlbumCardTile extends StatelessWidget {
   const AlbumCardTile({super.key, required this.group, required this.onTap});
 
@@ -214,9 +214,6 @@ class AlbumCardTile extends StatelessWidget {
     const t = TempoTokens.type;
     final accent = context.accent;
     final songs = countLabel(group.items.length, 'song');
-    final year = group.items
-        .map((card) => card.year)
-        .firstWhere((y) => y != null, orElse: () => null);
     return Semantics(
       button: true,
       label:
@@ -266,7 +263,7 @@ class AlbumCardTile extends StatelessWidget {
                     style: t.titleSmall.copyWith(color: c.text, fontSize: 14),
                   ),
                   Text(
-                    year == null ? songs : '$year · $songs',
+                    songs,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: t.bodySmall.copyWith(color: c.textSecondary),
@@ -281,111 +278,19 @@ class AlbumCardTile extends StatelessWidget {
   }
 }
 
-/// What the assistant did to the player, one chip each, for a reply that did
-/// not start any music (a start has its Undo inside [NowPlayingCard]). The
-/// latest can be undone.
-class ActionNotesView extends StatelessWidget {
-  const ActionNotesView({
-    super.key,
-    required this.notes,
-    required this.undoableId,
-    required this.onUndo,
-  });
-
-  final List<ActionNote> notes;
-  final String? undoableId;
-  final void Function(String actionId) onUndo;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    const t = TempoTokens.type;
-    const sp = TempoTokens.space;
-    if (notes.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: EdgeInsets.only(top: sp.xs),
-      child: Wrap(
-        spacing: sp.xs,
-        runSpacing: sp.xxs,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          for (final note in notes)
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: c.surface2,
-                borderRadius: TempoTokens.radius.pillAll,
-              ),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: cardTapSize),
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    left: sp.sm,
-                    right: (note.actionId == undoableId && !note.undone)
-                        ? sp.xxs
-                        : sp.sm,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        note.ok
-                            ? Icons.check_rounded
-                            : Icons.error_outline_rounded,
-                        size: TempoTokens.size.iconSmall,
-                        color: note.ok ? context.accent.color : c.warn,
-                      ),
-                      SizedBox(width: sp.xxs),
-                      Flexible(
-                        child: Text(
-                          note.undone ? 'Undone' : note.label,
-                          style: t.chip.copyWith(color: c.textSecondary),
-                        ),
-                      ),
-                      if (note.actionId == undoableId && !note.undone)
-                        TextButton(
-                          key: const Key('assistant-undo'),
-                          onPressed: () => onUndo(note.actionId),
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(48, cardTapSize),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          child: const Text('Undo'),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 /// The accent's weight in the Now playing card, mixed into surface 1.
 const double _nowPlayingTint = 0.38;
 
-/// The Now playing card: the song that started, with what was done to the
-/// queue and Undo inside it. [block] holds what started; [notes] are the
-/// reply's action notes, whose latest one with words is the card's footer.
+/// The Now playing card: the song that started, with its artist and album.
+/// [block] holds what started.
 ///
 /// The progress line and the pause button are live only while this card's
 /// song is the one playing; for an older card the round button plays its
 /// songs again.
 class NowPlayingCard extends ConsumerWidget {
-  const NowPlayingCard({
-    super.key,
-    required this.block,
-    required this.notes,
-    required this.undoableId,
-    required this.onUndo,
-    required this.onPlay,
-  });
+  const NowPlayingCard({super.key, required this.block, required this.onPlay});
 
   final CardsBlock block;
-  final List<ActionNote> notes;
-  final String? undoableId;
-  final void Function(String actionId) onUndo;
   final PlayCards onPlay;
 
   @override
@@ -396,7 +301,6 @@ class NowPlayingCard extends ConsumerWidget {
     final accent = context.accent;
     final song = block.items.first;
     final handler = ref.read(audioHandlerProvider);
-    final note = _latestWithWords(notes);
     final tint = Color.alphaBlend(
       accent.color.withValues(alpha: _nowPlayingTint),
       c.surface1,
@@ -431,24 +335,11 @@ class NowPlayingCard extends ConsumerWidget {
                   );
                 },
               ),
-              if (note != null)
-                _NowPlayingFooter(
-                  note: note,
-                  canUndo: note.actionId == undoableId && !note.undone,
-                  onUndo: () => onUndo(note.actionId),
-                ),
             ],
           ),
         ),
       ),
     );
-  }
-
-  static ActionNote? _latestWithWords(List<ActionNote> notes) {
-    for (final note in notes.reversed) {
-      if (note.label.trim().isNotEmpty) return note;
-    }
-    return null;
   }
 }
 
@@ -609,72 +500,6 @@ class _NowPlayingProgress extends StatelessWidget {
           ),
         );
       },
-    );
-  }
-}
-
-/// Under the card's song, set apart by a hairline: a check, what was done,
-/// and Undo while it can still be undone.
-class _NowPlayingFooter extends StatelessWidget {
-  const _NowPlayingFooter({
-    required this.note,
-    required this.canUndo,
-    required this.onUndo,
-  });
-
-  final ActionNote note;
-  final bool canUndo;
-  final VoidCallback onUndo;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    const t = TempoTokens.type;
-    const sp = TempoTokens.space;
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(
-              color: c.white.withValues(alpha: 0.12),
-              width: TempoTokens.size.hairlineWidth,
-            ),
-          ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Row(
-            key: const Key('np-footer'),
-            children: [
-              Icon(
-                note.ok ? Icons.check_rounded : Icons.error_outline_rounded,
-                size: TempoTokens.size.iconSmall,
-                color: note.ok ? c.text : c.warn,
-              ),
-              SizedBox(width: sp.xs),
-              Expanded(
-                child: Text(
-                  note.undone ? 'Undone' : note.label,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.bodySmall.copyWith(color: c.onWash),
-                ),
-              ),
-              if (canUndo) ...[
-                SizedBox(width: sp.xs),
-                CardPill(
-                  key: const Key('assistant-undo'),
-                  icon: Icons.undo_rounded,
-                  label: 'Undo',
-                  background: c.scrim.withValues(alpha: 0.28),
-                  onTap: onUndo,
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

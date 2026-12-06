@@ -44,7 +44,7 @@ Every candidate gets a score from 0 to 100. The best score is `confidence` and t
 | 62 to 98 | a typo or two (the share of letters that differ is taken off), or part of a longer name (the more of it you said, the higher) |
 | under 65 | not a match |
 
-The answer is `confident` when `confidence` is at least 85 and at least 10 ahead of `runner_up`. Two songs with the same title by different artists both score 100, so that is never confident. Between 65 and the bar the app still plays its best guess, says what it chose and offers Undo. Under 65 the assistant gets the request. A song on two albums, or with and without a note, counts as one song, and a song and its album of the same name count as one thing.
+The answer is `confident` when `confidence` is at least 85 and at least 10 ahead of `runner_up`. Two songs with the same title by different artists both score 100, so that is never confident. Between 65 and the bar the app still plays its best guess, says what it chose. Under 65 the assistant gets the request. A song on two albums, or with and without a note, counts as one song, and a song and its album of the same name count as one thing.
 
 The three numbers are constants at the top of `backend/internal/voice/voice.go`: `ConfidentScore` (85), `ConfidentMargin` (10) and `MinScore` (65).
 

@@ -102,9 +102,7 @@ class EmptyChat extends ConsumerWidget {
 }
 
 class _Title extends StatelessWidget {
-  const _Title({required this.withLine});
-
-  final bool withLine;
+  const _Title();
 
   @override
   Widget build(BuildContext context) {
@@ -119,13 +117,6 @@ class _Title extends StatelessWidget {
             'What do you want to hear?',
             style: t.titleLarge.copyWith(color: c.text),
           ),
-          if (withLine) ...[
-            const SizedBox(height: 6),
-            Text(
-              'Ask for songs, albums or playlists. I can play them for you.',
-              style: t.body.copyWith(color: c.onWashMuted),
-            ),
-          ],
         ],
       ),
     );
@@ -158,7 +149,7 @@ class _Resting extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 14,
         children: [
-          const _Title(withLine: true),
+          const _Title(),
           if (askAbout case final ask?)
             _AskAboutCard(ask: ask, onTap: () => onAsk(ask.question)),
           if (showExamples) _Examples(onAsk: onAsk),
@@ -186,7 +177,7 @@ class _Dictating extends StatelessWidget {
       children: [
         Padding(
           padding: EdgeInsets.fromLTRB(gutter, sp.lg, gutter, 0),
-          child: const _Title(withLine: false),
+          child: const _Title(),
         ),
         Padding(
           padding: EdgeInsets.fromLTRB(gutter, sp.md, gutter, sp.sm),
@@ -251,10 +242,6 @@ class _AskAboutCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Playing now',
-                      style: t.bodySmall.copyWith(color: c.onWashMuted),
-                    ),
-                    Text(
                       'Ask about ${ask.title}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -292,13 +279,6 @@ class _Examples extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: sp.xs,
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(sp.xxs, 0, sp.xxs, 2),
-          child: Text(
-            'Try asking'.toUpperCase(),
-            style: t.label.copyWith(color: c.onWashMuted),
-          ),
-        ),
         for (var i = 0; i < _examples.length; i++)
           Material(
             color: c.surface1,
@@ -375,8 +355,8 @@ class _PrivacyLine extends StatelessWidget {
             ),
             TextSpan(
               text:
-                  'Your question goes to $_who through your server. '
-                  'Your music and covers never leave it.',
+                  'Questions go to $_who through your server. '
+                  'Your music never leaves it.',
             ),
           ],
         ),

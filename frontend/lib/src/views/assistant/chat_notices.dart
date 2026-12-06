@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:tempo/src/assistant/chat_state.dart';
 import 'package:tempo/src/theme/theme.dart';
 import 'package:tempo/src/views/assistant/chat_messages.dart';
-import 'package:tempo/src/views/assistant/reset_label.dart';
 
 // The panel's inner padding: the 14 px the board draws under the text is 8 px
 // hidden behind the box and 6 px of padding.
@@ -22,7 +21,6 @@ class ChatNotices extends StatelessWidget {
     required this.suggestNewChat,
     required this.micNotice,
     required this.canOpenSettings,
-    required this.now,
     required this.onCommand,
     required this.onUseSearch,
     required this.onNewChat,
@@ -41,7 +39,6 @@ class ChatNotices extends StatelessWidget {
   /// Why the microphone is not listening, in the words for the person.
   final String? micNotice;
   final bool canOpenSettings;
-  final DateTime now;
 
   /// Runs a local command by its words ("Pause").
   final void Function(String text) onCommand;
@@ -55,9 +52,7 @@ class ChatNotices extends StatelessWidget {
       return NoticePanel(
         key: const Key('assistant-offline-banner'),
         icon: Icons.cloud_off_rounded,
-        text:
-            "You're offline. The player still takes Pause, Next, Previous and "
-            'Shuffle.',
+        text: "You're offline.",
         below: CommandChips(
           commands: const ['Pause', 'Next', 'Previous', 'Shuffle'],
           onCommand: onCommand,
@@ -67,7 +62,6 @@ class ChatNotices extends StatelessWidget {
     if (limit != null && !limitToldInThread) {
       return LimitPanel(
         key: const Key('assistant-limit-banner'),
-        back: limitBackLine(context, now, limit!.resetAt),
         onUseSearch: onUseSearch,
         onCommand: onCommand,
       );
@@ -76,7 +70,7 @@ class ChatNotices extends StatelessWidget {
       return NoticePanel(
         icon: Icons.mic_off_rounded,
         text: micNotice == 'Microphone is off'
-            ? 'Microphone is off. You can still type.'
+            ? 'Microphone is off.'
             : micNotice!,
         action: canOpenSettings
             ? TextButton(
@@ -91,7 +85,7 @@ class ChatNotices extends StatelessWidget {
       return NoticePanel(
         key: const Key('assistant-new-chat-hint'),
         icon: Icons.add_comment_outlined,
-        text: 'This chat is getting long. A new one gives better answers.',
+        text: 'This chat is getting long.',
         action: TextButton(onPressed: onNewChat, child: const Text('New chat')),
         onTap: onNewChat,
       );
@@ -99,17 +93,6 @@ class ChatNotices extends StatelessWidget {
     return const SizedBox.shrink();
   }
 }
-
-/// "I'm back at 5:00 PM. Music, search, Pause and Next still work."
-String limitBackLine(BuildContext context, DateTime now, DateTime? resetAt) {
-  final back = resetAt == null
-      ? 'back later.'
-      : _lowerFirst(resetLabel(context, now, resetAt));
-  return "I'm $back Music, search, Pause and Next still work.";
-}
-
-String _lowerFirst(String text) =>
-    text.isEmpty ? text : text[0].toLowerCase() + text.substring(1);
 
 /// A panel that sits on the top edge of the box, as if it were part of it: a
 /// surface a step above the page, rounded at the top only, running a little
@@ -211,17 +194,15 @@ class NoticePanel extends StatelessWidget {
 }
 
 /// The free answers are used up and the thread has not said so yet (it was
-/// learned from the server when the page opened): when they are back, and
-/// what still works.
+/// learned from the server when the page opened). The time they are back is
+/// in the box, and the buttons show what still works.
 class LimitPanel extends StatelessWidget {
   const LimitPanel({
     super.key,
-    required this.back,
     required this.onUseSearch,
     required this.onCommand,
   });
 
-  final String back;
   final VoidCallback onUseSearch;
   final void Function(String text) onCommand;
 
@@ -258,11 +239,6 @@ class LimitPanel extends StatelessWidget {
                   Text(
                     "That's all the free answers for today",
                     style: t.titleSmall.copyWith(color: c.text),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    back,
-                    style: t.bodySmall.copyWith(color: c.textSecondary),
                   ),
                   SizedBox(height: sp.xs),
                   Wrap(

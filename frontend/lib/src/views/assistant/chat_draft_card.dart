@@ -111,7 +111,7 @@ class _DraftCardTileState extends State<DraftCardTile> {
   }
 }
 
-/// The mosaic, then the tag, name, size and description beside it.
+/// The mosaic, then the tag, name and size beside it.
 class _DraftHeader extends StatelessWidget {
   const _DraftHeader({required this.draft, required this.showTag});
 
@@ -123,7 +123,6 @@ class _DraftHeader extends StatelessWidget {
     final c = context.colors;
     const t = TempoTokens.type;
     const sp = TempoTokens.space;
-    final description = draft.description?.trim() ?? '';
     final size = _sizeLabel(draft);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -154,16 +153,6 @@ class _DraftHeader extends StatelessWidget {
                 ),
               ),
               Text(size, style: t.bodySmall.copyWith(color: c.textSecondary)),
-              if (description.isNotEmpty)
-                Padding(
-                  padding: EdgeInsets.only(top: sp.xxs),
-                  child: Text(
-                    description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.bodySmall.copyWith(color: c.textSecondary),
-                  ),
-                ),
             ],
           ),
         ),
@@ -270,7 +259,7 @@ class _DraftMosaic extends StatelessWidget {
   }
 }
 
-/// Every song in the draft: title and artist, and the length. About six rows
+/// Every song in the draft: title and artist. About six rows
 /// show, then it scrolls.
 class _DraftTrackList extends StatelessWidget {
   const _DraftTrackList({super.key, required this.draft});
@@ -316,13 +305,6 @@ class _DraftTrackList extends StatelessWidget {
                         ],
                       ),
                     ),
-                    if (track.seconds != null) ...[
-                      SizedBox(width: sp.sm),
-                      Text(
-                        clockLabel(Duration(seconds: track.seconds!)),
-                        style: t.numeral.copyWith(color: c.textSecondary),
-                      ),
-                    ],
                   ],
                 ),
               ),

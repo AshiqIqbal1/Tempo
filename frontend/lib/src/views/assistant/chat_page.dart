@@ -206,8 +206,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               child: Column(
                 children: [
                   ChatHeader(
-                    providerName: assistantProviderName(status?.provider),
-                    listening: dictation.listening,
                     orbMood: orbMood,
                     level: dictation.level,
                     showNewChat: chat.messages.isNotEmpty,
@@ -259,10 +257,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                 message: message,
                                 isLast: index == lastIndex,
                                 busy: chat.busy,
-                                undoableId: chat.undoableId,
                                 onPlay: (cards, at) =>
                                     unawaited(_play(cards, at)),
-                                onUndo: (id) => unawaited(_chat.undo(id)),
                                 onSave: (draftId) => unawaited(
                                   _chat.saveDraft(message.id, draftId),
                                 ),
@@ -288,7 +284,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     suggestNewChat: chat.suggestNewChat,
                     micNotice: dictation.notice,
                     canOpenSettings: dictation.canOpenSettings,
-                    now: now,
                     onCommand: (text) => unawaited(_chat.send(text)),
                     onUseSearch: widget.onUseSearch,
                     onNewChat: _newChat,
@@ -297,7 +292,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                   if (dictation.listening)
                     ListeningStrip(
                       level: dictation.level,
-                      musicPaused: dictation.musicPaused,
                       onCancel: _dictation.clear,
                       onDone: () => unawaited(_dictation.toggle()),
                     )

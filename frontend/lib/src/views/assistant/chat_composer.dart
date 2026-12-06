@@ -152,11 +152,7 @@ class ChatComposer extends StatelessWidget {
                           border: InputBorder.none,
                           counterText: '',
                           contentPadding: EdgeInsets.symmetric(vertical: 11),
-                          hintText: blocked
-                              ? blockedHint
-                              : busy
-                              ? 'Working on it'
-                              : 'Ask for a song, album or playlist',
+                          hintText: blocked ? blockedHint : 'Ask for music',
                           hintStyle: t.body.copyWith(color: c.textSecondary),
                         ),
                       ),
@@ -209,26 +205,23 @@ class ChatComposer extends StatelessWidget {
 }
 
 /// What takes the place of the box while the microphone is on: Cancel, a
-/// sound line that follows the voice, "Music paused" when it is, and Done.
+/// sound line that follows the voice, and Done.
 class ListeningStrip extends StatelessWidget {
   const ListeningStrip({
     super.key,
     required this.level,
-    required this.musicPaused,
     required this.onCancel,
     required this.onDone,
   });
 
   /// How loud the voice is, 0 to 1.
   final double level;
-  final bool musicPaused;
   final VoidCallback onCancel;
   final VoidCallback onDone;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    const t = TempoTokens.type;
     const sp = TempoTokens.space;
     final accent = context.accent;
     return Padding(
@@ -253,11 +246,6 @@ class ListeningStrip extends StatelessWidget {
                   icon: const Icon(Icons.close_rounded),
                 ),
                 Expanded(child: _SoundLine(level: level)),
-                if (musicPaused)
-                  Text(
-                    'Music paused',
-                    style: t.bodySmall.copyWith(color: c.onWash),
-                  ),
                 _RoundButton(
                   key: const Key('assistant-dictate-done'),
                   tooltip: 'Done',

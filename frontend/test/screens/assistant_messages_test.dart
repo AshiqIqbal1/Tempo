@@ -53,9 +53,7 @@ Widget _view(
   message: message,
   isLast: isLast,
   busy: busy,
-  undoableId: null,
   onPlay: (_, _) {},
-  onUndo: (_) {},
   onSave: (_) {},
   onDiscard: (_) {},
   onRetry: onRetry ?? () {},
@@ -179,22 +177,16 @@ void main() {
   });
 
   group('a reply', () {
-    testWidgets('is words under a small orb and the name, with no box', (
+    testWidgets('is words under a small orb with no name and no box', (
       tester,
     ) async {
       await show(tester, _view(_reply(text: 'Here are three songs.')));
       final orb = tester.widget<AssistantOrb>(find.byType(AssistantOrb));
       expect(orb.size, 20);
-      final name = find.text('Tempo');
-      final c = colors(tester, name);
-      final nameStyle = tester.widget<Text>(name).style!;
-      expect(nameStyle.fontSize, 13);
-      expect(nameStyle.fontWeight, FontWeight.w600);
-      expect(nameStyle.height, closeTo(18 / 13, 0.0001));
-      expect(nameStyle.color, c.text.withValues(alpha: 0.8));
-      // 8 between the orb and the name, 4 under the row.
+      expect(find.text('Tempo'), findsNothing);
+      final c = colors(tester, find.text('Here are three songs.'));
+      // 4 under the orb.
       final orbBox = find.byType(AssistantOrb);
-      expect(tester.getTopLeft(name).dx - tester.getTopRight(orbBox).dx, 8);
       final words = find.text('Here are three songs.');
       expect(tester.getTopLeft(words).dy - tester.getBottomLeft(orbBox).dy, 4);
       final style = tester.widget<Text>(words).style!;
@@ -257,7 +249,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Tempo'), findsOneWidget);
+      expect(find.text('Tempo'), findsNothing);
       expect(find.byType(AssistantOrb), findsOneWidget);
       expect(find.byType(CardsBlockView), findsOneWidget);
     });
@@ -286,20 +278,16 @@ void main() {
                 count: 1,
               ),
             ],
-            actions: const [
-              ActionNote(actionId: 'a1', label: 'Queued a song', ok: true),
-            ],
             error: _error,
           ),
         ),
       );
       double top(Finder f) => tester.getTopLeft(f).dy;
       final order = [
-        top(find.text('Tempo')),
+        top(find.byType(AssistantOrb)),
         top(find.text('Here you go.')),
         top(find.byType(CardsBlockView)),
         top(find.byKey(const Key('draft-card-d1'))),
-        top(find.text('Queued a song')),
         top(find.byKey(const Key('assistant-error'))),
       ];
       expect(order, [...order]..sort());
@@ -310,32 +298,18 @@ void main() {
   group('while it works', () {
     final steps = ['Searched your library', 'Picked 12 songs', 'Starting up'];
 
-    testWidgets('done steps get a check, the current step the orb', (
+    testWidgets('only the current step shows, with the orb and no past steps', (
       tester,
     ) async {
       await show(tester, _view(_reply(finished: false, steps: steps)));
       final block = find.byKey(const Key('assistant-step'));
       expect(block, findsOneWidget);
-      final checks = find.descendant(
-        of: block,
-        matching: find.byIcon(Icons.check_rounded),
-      );
-      expect(checks, findsNWidgets(2));
-      final c = colors(tester, block);
-      final icon = tester.widget<Icon>(checks.first);
-      expect(icon.size, 18);
-      expect(icon.color, c.textSecondary);
-      for (final done in steps.take(2)) {
-        final text = tester.widget<Text>(find.text(done));
-        expect(text.style!.color, c.textSecondary);
-        expect(text.maxLines, 1);
-      }
-      // One line each, 8 apart (an 18 high line plus the gap).
       expect(
-        tester.getTopLeft(find.text(steps[1])).dy -
-            tester.getTopLeft(find.text(steps[0])).dy,
-        26,
+        find.descendant(of: block, matching: find.byIcon(Icons.check_rounded)),
+        findsNothing,
       );
+      expect(find.text(steps[0]), findsNothing);
+      expect(find.text(steps[1]), findsNothing);
       final orb = tester.widget<AssistantOrb>(
         find.descendant(of: block, matching: find.byType(AssistantOrb)),
       );
@@ -389,8 +363,8 @@ void main() {
       );
       expect(find.text('Here are'), findsOneWidget);
       expect(find.byKey(const Key('assistant-step')), findsOneWidget);
-      expect(find.byIcon(Icons.check_rounded), findsNWidgets(2));
-      // The orb that moves is the thinking one; the name's orb waits.
+      expect(find.byIcon(Icons.check_rounded), findsNothing);
+      // The orb that moves is the thinking one; the mark's orb waits.
       final mark = tester
           .widgetList<AssistantOrb>(find.byType(AssistantOrb))
           .firstWhere((o) => o.size == 20);
@@ -542,7 +516,7 @@ void main() {
       expect(find.text('Use search'), findsOneWidget);
     });
 
-    testWidgets('limit: says when it is back, with Pause and Next', (
+    testWidgets('limit: a title with Pause, Next and Use search, no body', (
       tester,
     ) async {
       ui.now = DateTime(2030, 1, 1, 12);
@@ -558,12 +532,8 @@ void main() {
         find.text("That's all the free answers for today"),
         findsOneWidget,
       );
-      expect(
-        find.text(
-          "I'm back at 5:00 PM. Music, search, Pause and Next still work.",
-        ),
-        findsOneWidget,
-      );
+      expect(find.textContaining("I'm back"), findsNothing);
+      expect(find.textContaining('still work'), findsNothing);
       expect(
         find.descendant(
           of: disc(),
@@ -579,15 +549,20 @@ void main() {
       expect(searched, 1);
     });
 
-    testWidgets('limit without a time still says what works', (tester) async {
+    testWidgets('limit without a time is the same title and buttons', (
+      tester,
+    ) async {
       await showError(tester, error(ChatErrorKind.limit));
       expect(
-        find.text('Music, search, Pause and Next still work.'),
+        find.text("That's all the free answers for today"),
         findsOneWidget,
       );
+      expect(find.textContaining('still work'), findsNothing);
+      expect(find.text('Pause'), findsOneWidget);
+      expect(find.text('Use search'), findsOneWidget);
     });
 
-    testWidgets('the sentence for a limit that ends tomorrow', (tester) async {
+    testWidgets('the label for a limit that ends tomorrow', (tester) async {
       late BuildContext at;
       await tester.pumpWidget(
         host(
@@ -602,7 +577,6 @@ void main() {
       final now = DateTime(2030, 1, 1, 22);
       final tomorrow = DateTime(2030, 1, 2, 1).toUtc();
       expect(resetLabel(at, now, tomorrow), 'Back tomorrow at 1:00 AM.');
-      expect(resetSentence(at, now, tomorrow), "I'm back tomorrow at 1:00 AM.");
     });
 
     testWidgets('Try again only when it can be tried, and it is the last', (

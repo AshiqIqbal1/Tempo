@@ -28,7 +28,3 @@ String _resetWhen(BuildContext context, DateTime now, DateTime resetAt) {
 /// in the phone's own time.
 String resetLabel(BuildContext context, DateTime now, DateTime resetAt) =>
     'Back ${_resetWhen(context, now, resetAt)}.';
-
-/// The same moment said by the assistant: "I'm back at 5:00 PM."
-String resetSentence(BuildContext context, DateTime now, DateTime resetAt) =>
-    "I'm back ${_resetWhen(context, now, resetAt)}.";

@@ -24,12 +24,8 @@ const _admin = Session(token: 'admin-token', username: 'ana', role: 'admin');
 const _member = Session(token: 'member-token', username: 'bo', role: 'user');
 
 const _title = 'The assistant is not set up on this server';
-const _adminWords =
-    'An admin can turn it on with a model key in the server settings. '
-    'Search, playlists and playback work as usual.';
-const _memberWords =
-    'Ask the person who runs this server to turn it on. '
-    'Search, playlists and playback work as usual.';
+const _adminWords = 'An admin can turn it on in the server settings.';
+const _memberWords = 'Ask the person who runs this server to turn it on.';
 
 const _off = Key('assistant-off');
 const _loading = Key('assistant-loading');
@@ -105,7 +101,12 @@ void main() {
       expect(find.text(_adminWords), findsOneWidget);
       expect(find.text(_memberWords), findsNothing);
       expect(find.text('Use search'), findsOneWidget);
-      expect(find.text('Who can turn it on?'), findsOneWidget);
+      expect(find.text('Who can turn it on?'), findsNothing);
+      expect(find.byKey(_who), findsNothing);
+      expect(
+        find.textContaining('Search, playlists and playback'),
+        findsNothing,
+      );
     });
 
     testWidgets('tells a member to ask the person who runs the server', (
@@ -178,23 +179,19 @@ void main() {
       expect(taps, 1);
     });
 
-    testWidgets('Who can turn it on? opens one more line, and closes it', (
+    testWidgets('has no Who can turn it on? button and no extra line', (
       tester,
     ) async {
       ui.backend.statusResult = offStatus;
       await _show(tester, ui, _page(), session: _admin);
 
+      expect(find.byKey(_who), findsNothing);
       expect(find.byKey(_whoLine), findsNothing);
-      await tester.tap(find.byKey(_who));
-      await settleUi(tester);
-      expect(find.byKey(_whoLine), findsOneWidget);
+      expect(find.textContaining('environment variables'), findsNothing);
       expect(
         find.textContaining('Nothing about your music or your account changes'),
-        findsOneWidget,
+        findsNothing,
       );
-      await tester.tap(find.byKey(_who));
-      await settleUi(tester);
-      expect(find.byKey(_whoLine), findsNothing);
     });
 
     testWidgets('has the soft wash behind it', (tester) async {
