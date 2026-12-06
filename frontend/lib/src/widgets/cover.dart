@@ -97,7 +97,7 @@ const double coverMatteScale = 1.5;
 /// [size] it fills the space its parent gives it and asks for that.
 ///
 /// Until the sharp image has decoded, a cover shows its own accent as a soft
-/// gradient tile (the fallback accent when the server sent none), then fades
+/// gradient tile (a neutral tile when the server sent no usable accent), then fades
 /// the image in over it. When the thumbnail of the cover is already in the
 /// cache it is drawn over the tile first (see [CoverPreviewProvider]), so the
 /// fade runs from the small version to the sharp one. A missing url, a failed
@@ -388,7 +388,8 @@ class CoverFadeIn extends StatelessWidget {
 }
 
 /// The accent tile: the cover's accent over the page colour, a little
-/// brighter at the top left.
+/// brighter at the top left. Without a usable accent it is the neutral
+/// surface tile instead, never the fallback accent.
 class _Placeholder extends StatelessWidget {
   const _Placeholder({
     this.tileKey,
@@ -408,13 +409,12 @@ class _Placeholder extends StatelessWidget {
     const w = TempoTokens.wash;
     final c = context.colors;
     final tint = accentFor(accent);
-    return DecoratedBox(
-      key: tileKey ?? const Key('cover-placeholder'),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
+    // A cover with no usable accent gets the app's neutral tile. The fallback
+    // accent is orange, which is right for the app's controls but not for a
+    // picture that is still loading.
+    final List<Color> colors = tint.isFallback
+        ? [c.surface2, c.surface1]
+        : [
             Color.alphaBlend(
               tint.color.withValues(alpha: w.coverTileTop),
               c.bg,
@@ -423,7 +423,14 @@ class _Placeholder extends StatelessWidget {
               tint.color.withValues(alpha: w.coverTileBottom),
               c.bg,
             ),
-          ],
+          ];
+    return DecoratedBox(
+      key: tileKey ?? const Key('cover-placeholder'),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: colors,
         ),
       ),
       child: SizedBox.square(

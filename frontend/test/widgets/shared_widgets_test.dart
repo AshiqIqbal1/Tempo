@@ -122,8 +122,6 @@ void main() {
   });
 
   group('E1: a cover shows its accent until the image arrives', () {
-    const fallback = 0xFFFF5A36;
-
     Color tileColor(WidgetTester tester, {required bool top}) {
       final box = tester.widget<DecoratedBox>(
         find.byKey(const Key('cover-placeholder')),
@@ -162,40 +160,38 @@ void main() {
       await TestCovers.settle(tester);
     });
 
-    testWidgets('with no accent from the server the tile is the fallback', (
+    testWidgets('with no accent from the server the tile is the neutral one', (
       tester,
     ) async {
       setPhone(tester);
       await tester.pumpWidget(
         _app(const Center(child: TempoCover(url: 'http://x/a', size: 100))),
       );
-      expect(
-        tileColor(tester, top: true),
-        over(const Color(fallback), TempoTokens.wash.coverTileTop),
-      );
+      expect(tileColor(tester, top: true), TempoTokens.colors.surface2);
       await TestCovers.settle(tester);
     });
 
-    testWidgets('a malformed, grey or black accent also gives the fallback', (
-      tester,
-    ) async {
-      for (final bad in ['teal', '#12', '#808080', '#000000', '']) {
-        setPhone(tester);
-        await tester.pumpWidget(
-          _app(
-            Center(
-              child: TempoCover(url: 'http://x/$bad', size: 100, accent: bad),
+    testWidgets(
+      'a malformed, grey or black accent also gives the neutral tile',
+      (tester) async {
+        for (final bad in ['teal', '#12', '#808080', '#000000', '']) {
+          setPhone(tester);
+          await tester.pumpWidget(
+            _app(
+              Center(
+                child: TempoCover(url: 'http://x/$bad', size: 100, accent: bad),
+              ),
             ),
-          ),
-        );
-        expect(
-          tileColor(tester, top: true),
-          over(const Color(fallback), TempoTokens.wash.coverTileTop),
-          reason: 'accent "$bad"',
-        );
-        await TestCovers.settle(tester);
-      }
-    });
+          );
+          expect(
+            tileColor(tester, top: true),
+            TempoTokens.colors.surface2,
+            reason: 'accent "$bad"',
+          );
+          await TestCovers.settle(tester);
+        }
+      },
+    );
 
     testWidgets('a dark accent is lightened like everywhere else', (
       tester,
