@@ -28,7 +28,7 @@ Filler such as "hey tempo", "can you please" and "for me" is ignored. It stays w
  "tracks":[{"id":12,"title":"Munbe Vaa","artist":"A. R. Rahman","album":"Sillunu Oru Kaadhal","year":2006,"seconds":331}]}
 ```
 
-`tracks` holds at most 100 tracks to play or queue, and `total` how many there are. `mode` is `replace`, `next` or `append`. `playlist_id` is the playlist to play or to add to (`0` for a like when there is no `Liked Songs` yet). The server changes nothing: the app carries the action out, and can undo it.
+`tracks` holds at most 100 tracks to play or queue, and `total` how many there are. A track has `accent`, the colour of its cover as `#RRGGBB`, when its cover has one (see [Cover colour](api.md#cover-colour)). `mode` is `replace`, `next` or `append`. `playlist_id` is the playlist to play or to add to (`0` for a like when there is no `Liked Songs` yet). The server changes nothing: the app carries the action out, and can undo it.
 
 When nothing matches the reply is `{"match":false,"confident":false,"confidence":0,"runner_up":0}` with status 200. The body is `{"text":"..."}`, at most 300 characters. The route needs a session, answers 503 `voice_unavailable` if the server was started without it, and never reads another user's playlists.
 

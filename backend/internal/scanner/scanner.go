@@ -622,6 +622,7 @@ func (s *scan) newTrack(r result) db.NewTrack {
 		},
 		Art:       r.cover.Data,
 		Thumbnail: r.cover.Thumb,
+		ArtAccent: r.cover.Accent,
 		Size:      r.size,
 		MtimeNs:   r.mtimeNs,
 	}

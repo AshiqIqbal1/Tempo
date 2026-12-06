@@ -154,6 +154,11 @@ func (db *DB) ListAlbums(after string, limit int) (models.Page[models.AlbumGroup
 	if err != nil {
 		return page, err
 	}
+	// The extra album that tells whether there is a next page needs no accent,
+	// but it is one id in a query that runs anyway.
+	if err := db.setAlbumAccents(albums); err != nil {
+		return page, err
+	}
 	return makePage(albums, limit, func(i int) string {
 		return encodeCursor(cursorAlbums, []string{albums[i].Album, albums[i].Artist})
 	}), nil
@@ -459,8 +464,7 @@ func (db *DB) ListPlaylistTracks(playlistID int64, after string, limit int) (mod
 	}
 	entries, err := collect(rows, func(rows *sql.Rows) (entry, error) {
 		var e entry
-		t := &e.track
-		err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.Year, &t.Genre, &t.Duration, &t.ArtHash, &e.position)
+		err := rows.Scan(append(trackDests(&e.track), &e.position)...)
 		return e, err
 	})
 	if err != nil {

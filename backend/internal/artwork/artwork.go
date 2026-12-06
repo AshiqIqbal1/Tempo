@@ -90,9 +90,10 @@ func ThumbSize(w, h int) (int, int) {
 	return nw, nh
 }
 
-// Thumbnail decodes a cover and returns its thumbnail as a JPEG. It fails for
-// bytes that are not an image, and for one too large to decode safely.
-func Thumbnail(data []byte) ([]byte, error) {
+// decode decodes a cover after checking the size its header claims, so a
+// picture that would need gigabytes is refused before any pixel is allocated.
+// It fails for bytes that are not an image the decoders know.
+func decode(data []byte) (image.Image, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
@@ -104,10 +105,18 @@ func Thumbnail(data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("the image is %dx%d, too large to decode", cfg.Width, cfg.Height)
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
+	return img, err
+}
+
+// Thumbnail decodes a cover and returns its thumbnail as a JPEG. It fails for
+// bytes that are not an image, and for one too large to decode safely.
+func Thumbnail(data []byte) ([]byte, error) {
+	img, err := decode(data)
 	if err != nil {
 		return nil, err
 	}
-	if w, h := ThumbSize(cfg.Width, cfg.Height); w != cfg.Width || h != cfg.Height {
+	b := img.Bounds()
+	if w, h := ThumbSize(b.Dx(), b.Dy()); w != b.Dx() || h != b.Dy() {
 		img = resize.Resize(uint(w), uint(h), img, resize.Lanczos3)
 	}
 	var buf bytes.Buffer

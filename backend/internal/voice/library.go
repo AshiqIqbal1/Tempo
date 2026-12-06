@@ -122,7 +122,7 @@ func (l *StoreLibrary) Songs(_ context.Context, ids []int64) ([]Card, error) {
 	}
 	out := make([]Card, len(tracks))
 	for i, t := range tracks {
-		out[i] = Card{ID: t.ID, Title: t.Title, Artist: t.Artist, Album: t.Album, Year: t.Year, Seconds: int(t.Duration)}
+		out[i] = Card{ID: t.ID, Title: t.Title, Artist: t.Artist, Album: t.Album, Year: t.Year, Seconds: int(t.Duration), Accent: t.Accent}
 	}
 	return out, nil
 }
@@ -131,7 +131,7 @@ func cards(tracks []models.Track, limit int) ([]Card, int) {
 	total := len(tracks)
 	out := make([]Card, 0, min(total, limit))
 	for _, t := range tracks[:min(total, limit)] {
-		out = append(out, Card{ID: t.ID, Title: t.Title, Artist: t.Artist, Album: t.Album, Year: t.Year, Seconds: int(t.Duration)})
+		out = append(out, Card{ID: t.ID, Title: t.Title, Artist: t.Artist, Album: t.Album, Year: t.Year, Seconds: int(t.Duration), Accent: t.Accent})
 	}
 	return out, total
 }

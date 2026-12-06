@@ -10,6 +10,10 @@ import (
 // covers a scan decodes.
 var thumbnailer = artwork.Thumbnail
 
+// accenter works out the accent of a cover from the cover and its thumbnail.
+// Tests replace it to count the covers a scan analyses.
+var accenter = artwork.CoverAccent
+
 // artCache lets a scan decode and resize each distinct cover once. It knows
 // the images the database holds when the scan starts, and the ones this scan
 // has made a thumbnail for. Workers share it.
@@ -27,6 +31,8 @@ type artEntry struct {
 	stored bool
 	once   sync.Once
 	thumb  []byte
+	// accent is "" for a cover that has none.
+	accent string
 	err    error
 }
 
@@ -39,11 +45,13 @@ func newArtCache(stored map[string]struct{}) *artCache {
 	return c
 }
 
-// coverArt is what a track is stored with. Hash names the image. Data and Thumb
-// are set unless the database already holds the image.
+// coverArt is what a track is stored with. Hash names the image. Data, Thumb
+// and Accent are set unless the database already holds the image, and Accent is
+// empty then too for a cover that has no accent.
 type coverArt struct {
 	Hash        string
 	Data, Thumb []byte
+	Accent      string
 }
 
 // resolve returns the cover to store for the picture in data, or false if the
@@ -62,11 +70,19 @@ func (c *artCache) resolve(data []byte) (coverArt, bool) {
 	if stored {
 		return coverArt{Hash: hash}, true
 	}
-	e.once.Do(func() { e.thumb, e.err = thumbnailer(data) })
+	// The accent is worked out here, from the thumbnail, beside the one resize
+	// of the cover: the workers do it in parallel, where the database would do
+	// it inside the one write that every scan shares.
+	e.once.Do(func() {
+		e.thumb, e.err = thumbnailer(data)
+		if e.err == nil {
+			e.accent, _ = accenter(data, e.thumb)
+		}
+	})
 	if e.err != nil {
 		return coverArt{}, false
 	}
-	return coverArt{Hash: hash, Data: data, Thumb: e.thumb}, true
+	return coverArt{Hash: hash, Data: data, Thumb: e.thumb, Accent: e.accent}, true
 }
 
 // markStored records that the database now holds these images, so the tracks

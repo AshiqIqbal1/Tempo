@@ -30,7 +30,7 @@ func (db *DB) ListeningHistory(userID int64, by string, since time.Time, limit i
 	if !since.IsZero() {
 		cut = since.Unix()
 	}
-	const trackCols = `t.id, t.title, t.artist, t.album, t.year, t.genre, t.duration, ` + albumIDColumn
+	trackCols := libraryColumns
 	const from = ` FROM play_events p JOIN tracks t ON t.id = p.track_id
 		WHERE p.user_id = ? AND p.started_at >= ? AND t.missing_since IS NULL`
 
@@ -60,7 +60,7 @@ func (db *DB) ListeningHistory(userID int64, by string, since time.Time, limit i
 			err = r.Scan(&h.Artist, &h.Plays, &last)
 		} else {
 			var t models.LibraryTrack
-			err = r.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Year, &t.Genre, &t.Duration, &t.AlbumID, &h.Plays, &last)
+			err = r.Scan(append(libraryDests(&t), &h.Plays, &last)...)
 			h.Track = &t
 		}
 		h.LastPlayed = time.Unix(last, 0).UTC()

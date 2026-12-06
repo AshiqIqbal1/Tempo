@@ -124,6 +124,22 @@ TempoAccent resolveAccent(String? hex) {
   );
 }
 
+/// The colour of a cover as it is, for the voice mode orb.
+///
+/// The board draws the orb in the cover's own colour, so unlike
+/// [resolveAccent] this does not lighten it for contrast: the orb is a
+/// picture, not text. A missing, malformed, grey or near-black value still
+/// gives the fallback (`#FF5A36`), so a plain cover does not give a muddy orb.
+Color coverOrbColor(String? hex) {
+  final parsed = parseHexColor(hex);
+  if (parsed == null) return TempoTokens.colors.fallbackAccent;
+  final lch = oklchOf(parsed);
+  if (lch.l < kMinAccentLightness || lch.c < kMinAccentChroma) {
+    return TempoTokens.colors.fallbackAccent;
+  }
+  return parsed;
+}
+
 TempoAccent get _fallbackAccent {
   const colors = TempoTokens.colors;
   return TempoAccent(

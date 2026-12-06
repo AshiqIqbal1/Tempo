@@ -84,9 +84,19 @@ func (f TrackFilter) orderBy() (string, []any) {
 	return "t.artist, t.album, t.id", nil
 }
 
+// libraryColumns is what a query for the assistant's library rows selects from
+// the tracks table named t, in the order scanLibraryTrack reads it. The path is
+// left out on purpose, and so is the art hash: a row has the accent of the
+// cover, for the cards the app shows, and nothing it could fetch the cover by.
+var libraryColumns = `t.id, t.title, t.artist, t.album, t.year, t.genre, t.duration, ` + albumIDColumn + ", " + accentOf("t")
+
+func libraryDests(t *models.LibraryTrack) []any {
+	return []any{&t.ID, &t.Title, &t.Artist, &t.Album, &t.Year, &t.Genre, &t.Duration, &t.AlbumID, &t.Accent}
+}
+
 func scanLibraryTrack(rows *sql.Rows) (models.LibraryTrack, error) {
 	var t models.LibraryTrack
-	err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Year, &t.Genre, &t.Duration, &t.AlbumID)
+	err := rows.Scan(libraryDests(&t)...)
 	return t, err
 }
 
@@ -118,7 +128,7 @@ func (db *DB) FindTracks(f TrackFilter) ([]models.LibraryTrack, int, error) {
 	}
 	order, orderArgs := f.orderBy()
 	rows, err := db.read.Query(`
-		SELECT t.id, t.title, t.artist, t.album, t.year, t.genre, t.duration, `+albumIDColumn+`
+		SELECT `+libraryColumns+`
 		FROM tracks t WHERE `+where+` ORDER BY `+order+` LIMIT ?`,
 		append(append(args, orderArgs...), limit)...)
 	if err != nil {
@@ -166,7 +176,7 @@ func (db *DB) TracksByIDs(ids []int64) ([]models.LibraryTrack, error) {
 		args[i] = id
 	}
 	rows, err := db.read.Query(`
-		SELECT t.id, t.title, t.artist, t.album, t.year, t.genre, t.duration, `+albumIDColumn+`
+		SELECT `+libraryColumns+`
 		FROM tracks t WHERE t.missing_since IS NULL AND t.id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
 	if err != nil {
 		return nil, err
@@ -240,7 +250,7 @@ func (db *DB) LibraryCounts() (tracks, artists, albums int, err error) {
 // out, and an id that is not a track gives nothing.
 func (db *DB) AlbumTracks(trackID int64, limit int) ([]models.LibraryTrack, error) {
 	rows, err := db.read.Query(`
-		SELECT t.id, t.title, t.artist, t.album, t.year, t.genre, t.duration, `+albumIDColumn+`
+		SELECT `+libraryColumns+`
 		FROM tracks t
 		JOIN tracks x ON x.id = ? AND x.album = t.album AND x.artist = t.artist
 		WHERE t.missing_since IS NULL ORDER BY t.id LIMIT ?`, trackID, max(limit, 1))

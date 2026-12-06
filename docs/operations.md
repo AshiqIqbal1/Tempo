@@ -48,10 +48,11 @@ When a new release changes the database schema, the server first copies the data
 
 To go back to the previous release: stop the server, replace `tempo.db` with the backup, delete `tempo.db-wal` and `tempo.db-shm` if they exist, then start the previous release.
 
-Two upgrades are worth knowing about:
+Three upgrades are worth knowing about:
 
 - **Incremental scanning.** The upgrade that adds it leaves every existing track without a stored file size and time, so the first scan after it reads each file once (and refreshes its tags, duration and cover); later scans skip unchanged files.
 - **Covers stored once.** The upgrade that stores each cover once replaces the per-track copies of covers with one row per distinct image. A library that had ten tracks per album keeps about a tenth of the data, and a 526 MB database shrinks to roughly 50 MB. SQLite only hands that space back to the disk with `VACUUM`, which needs free disk about equal to the size of the database, in the data directory, on top of the backup the upgrade already wrote. The server checks first. If there is not enough room it logs a warning that names the space it needs, skips the `VACUUM`, and starts normally; the file then keeps the free space for new data until you compact it by hand, with the server stopped: `sqlite3 /data/tempo.db VACUUM`. The backup is named `tempo.db.pre-v6.bak` for a database that was at schema version 5, and `tempo.db.pre-v7.bak` for one at version 6. Thumbnails that older releases squashed into 256x256 are made again, with the right shape, for covers that are not square; the other thumbnails are kept.
+- **Cover colours.** The upgrade that adds the colour of each cover (migration 12) only adds a column and an index to the `artwork` table, so it is as quick as an upgrade can be however large the library is. It does not look at the covers already stored: the server does that in the background after it starts, one cover at a time from its thumbnail (about 3 ms each with covers of 300 KB, measured on an Apple M3 Pro, so 10,000 albums take about half a minute), and logs `worked out the colour of covers stored before cover colours existed` when it is done. Until a cover has its turn, the tracks and albums that use it have no `accent` in the API and the app uses its own colour. A restart in the middle takes up where it stopped. Covers a scan stores are given theirs at once. The backup is named `tempo.db.pre-v12.bak` for a database that was at schema version 11.
 
 ### Damage from older scans
 

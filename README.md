@@ -428,7 +428,7 @@ backend/
 ├── internal/
 │   ├── api/                   # REST handlers, router, sessions
 │   ├── artistphoto/           # artist photos: lookup, matching, disk cache
-│   ├── artwork/               # cover decoding and thumbnails
+│   ├── artwork/               # cover decoding, thumbnails and accent colours
 │   ├── assistant/             # chat assistant, tools, limits
 │   ├── auth/                  # password hashing, tokens, rate limiter
 │   ├── config/                # environment settings

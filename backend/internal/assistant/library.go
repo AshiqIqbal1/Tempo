@@ -49,6 +49,9 @@ type Track struct {
 	Year    int
 	Seconds int
 	Genre   string
+	// Accent is the dominant colour of the track's cover as "#RRGGBB", or empty.
+	// It goes to the app on the cards and never to the model.
+	Accent string
 }
 
 // Summary counts the library.

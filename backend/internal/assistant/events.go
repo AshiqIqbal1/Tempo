@@ -31,6 +31,10 @@ type Card struct {
 	Album   string `json:"album"`
 	Year    int    `json:"year,omitempty"`
 	Seconds int    `json:"seconds,omitempty"`
+	// Accent is the dominant colour of the track's cover as "#RRGGBB", the same
+	// as the accent of the track in the library lists. It is left out for a
+	// track whose cover has no colour or that has no cover.
+	Accent string `json:"accent,omitempty"`
 }
 
 // CardsEvent carries tracks to show under the reply. Kind is "played" for the

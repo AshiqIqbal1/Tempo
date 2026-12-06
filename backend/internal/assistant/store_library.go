@@ -30,7 +30,7 @@ func (l *StoreLibrary) Summary(context.Context) (Summary, error) {
 }
 
 func fromModel(t models.LibraryTrack) Track {
-	return Track{ID: t.ID, Title: t.Title, Artist: t.Artist, Album: t.Album, AlbumID: t.AlbumID, Year: t.Year, Seconds: int(t.Duration), Genre: t.Genre}
+	return Track{ID: t.ID, Title: t.Title, Artist: t.Artist, Album: t.Album, AlbumID: t.AlbumID, Year: t.Year, Seconds: int(t.Duration), Genre: t.Genre, Accent: t.Accent}
 }
 
 func fromModels(ts []models.LibraryTrack) []Track {
