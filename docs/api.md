@@ -101,9 +101,19 @@ Under `/api/v1` every list answers one envelope:
 
 ## Covers
 
-Each cover is stored once, however many tracks carry it, under the SHA-256 of its bytes. A track's JSON has `art_hash` (left out when it has no cover); tracks with the same cover have the same hash. `GET /api/v1/art/{hash}` returns the cover (`?size=full`, the default) or its thumbnail (`?size=thumb`). The hash names the content, so the response never changes: it has `ETag: "<hash>"` (`"<hash>-thumb"` for the thumbnail) and `Cache-Control: private, max-age=31536000, immutable`, and a request with a matching `If-None-Match` gets 304. `size` other than `full` or `thumb`, or a hash that is not 64 lower-case hexadecimal characters, is a 400; a hash nobody stored is a 404. The per-track routes serve the same bytes with an ETag too, but a track's cover can change, so they are not immutable.
+Each cover is stored once, however many tracks carry it, under the SHA-256 of its bytes. A track's JSON has `art_hash` (left out when it has no cover); tracks with the same cover have the same hash. `GET /api/v1/art/{hash}` returns the cover (`?size=full`, the default), its thumbnail (`?size=thumb`) or the cover scaled to the width a screen needs (`?w=512`, see below). The hash names the content, so the response never changes: it has `ETag: "<hash>"` (`"<hash>-thumb"` for the thumbnail) and `Cache-Control: private, max-age=31536000, immutable`, and a request with a matching `If-None-Match` gets 304. `size` other than `full` or `thumb`, or a hash that is not 64 lower-case hexadecimal characters, is a 400; a hash nobody stored is a 404. The per-track routes serve the same bytes with an ETag too, but a track's cover can change, so they are not immutable.
 
 Thumbnails fit in 256x256 and keep the cover's aspect ratio (a 1200x600 cover gets a 256x128 thumbnail); a cover smaller than that is not enlarged.
+
+### Covers at the width of a screen
+
+A thumbnail of 256 pixels is sharp for a list row but not for a card or a full-width banner, which a phone draws at 400 to 1000 pixels. `?w=` on `GET /api/v1/art/{hash}`, and on the per-track `GET /tracks/{id}/art` and `GET /api/v1/tracks/{id}/art`, asks for the cover at the width the screen needs, so the app downloads what it shows and no more.
+
+- **Steps.** `w` is a whole number of pixels, taken up to the next step of 256, 512, 768, 1024 or 1536. Anything above 1536 gets 1536, so a client cannot make the server keep a variant of every width. A `w` that is not a whole number of at least 1 (`abc`, `0`, `-1`, `1.5`) is a 400, and an empty `w` is no `w`. `w` wins over `size`.
+- **What comes back.** The cover scaled down so that its longest side is the step, in its own aspect ratio, as a JPEG at quality 85. Step 256 is the stored thumbnail, byte for byte. A cover whose longest side is not more than the step is never enlarged or re-encoded: the response is the cover as it is, with its own type and the `ETag` of the full cover. A 640 pixel cover therefore comes back as the original for every step from 768 up, and scaled down for 512.
+- **Caching.** The hash route answers with `ETag: "<hash>-w512"` (the step in the name) and the same immutable `Cache-Control` as the other sizes. The per-track routes use the same `ETag` and the finite lifetime they always had. A client that keeps images by address (the app does) keeps one entry per step, so a small variant is never served in place of a larger one.
+- **Older servers.** A server from before `w` ignores it and sends the full cover, which is sharp, only larger. The app works with both.
+- **Cost.** A variant is made the first time it is asked for, in about 14 ms for a 640 pixel cover (measured on a library of 925 covers), at most four at a time, and shared between requests that arrive together. The server keeps the most recently used ones in memory, up to 32 MB (about 500 variants at 512 pixels), and makes them again after a restart. Nothing is added to the database and no upgrade is needed.
 
 ## Cover colour
 

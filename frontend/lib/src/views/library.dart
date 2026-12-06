@@ -233,6 +233,12 @@ class _Hero extends StatelessWidget {
                           url: item.artUri?.toString(),
                           accent: readAccentField(item.extras?['accent']),
                           radius: BorderRadius.zero,
+                          // Art too small for the card sits toward the side the
+                          // text is not on, with room to the card's edge.
+                          smallArtAlignment: const AlignmentDirectional(
+                            0.75,
+                            0,
+                          ),
                         )
                       : DecoratedBox(
                           decoration: BoxDecoration(

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -150,7 +151,25 @@ func realPath(p string) (string, error) {
 }
 
 func (a *Router) trackArt(w http.ResponseWriter, r *http.Request) error {
-	return a.serveTrackArt(w, r, models.ArtFull, "Album art not found for this track.")
+	step, err := artWidth(r)
+	if err != nil {
+		return err
+	}
+	if step == 0 {
+		return a.serveTrackArt(w, r, models.ArtFull, "Album art not found for this track.")
+	}
+	if step == artwork.ThumbMax {
+		return a.serveTrackArt(w, r, models.ArtThumb, "Album art not found for this track.")
+	}
+	id, err := pathID(r, "id", "Track")
+	if err != nil {
+		return err
+	}
+	art, err := a.store.GetTrackArtwork(id, models.ArtFull)
+	if err != nil {
+		return artError(err, "Album art not found for this track.")
+	}
+	return a.serveVariant(w, r, art.Hash, step, trackArtCacheControl, func() (models.Artwork, error) { return art, nil })
 }
 
 func (a *Router) trackThumbnail(w http.ResponseWriter, r *http.Request) error {
@@ -165,7 +184,45 @@ const (
 	// hash, so it can never change. It is private because the library is for
 	// signed-in users: a shared cache must not hand a cover to anyone else.
 	immutableCacheControl = "private, max-age=31536000, immutable"
+	// variantCacheBytes is how much memory the resized covers may hold (see
+	// artwork.Variants). A cover at 512 pixels is about 60 KB, so this keeps
+	// around five hundred of them.
+	variantCacheBytes = 32 << 20
 )
+
+// artWidth reads the w query parameter of the art routes: the width in pixels
+// the client needs, snapped up to a step of artwork.VariantSteps. It returns 0
+// when there is none (or it is empty), and a 400 for anything that is not a
+// whole number of at least one.
+func artWidth(r *http.Request) (int, error) {
+	s := r.URL.Query().Get("w")
+	if s == "" {
+		return 0, nil
+	}
+	bad := badRequest(fmt.Sprintf("Unknown width %q: use a whole number of pixels, such as 512.", s))
+	if len(s) > 9 {
+		return 0, bad
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, bad
+		}
+	}
+	w, err := strconv.Atoi(s)
+	if err != nil || w < 1 {
+		return 0, bad
+	}
+	return artwork.SnapStep(w), nil
+}
+
+// artError turns a store error into the response for a cover: a 404 with the
+// message when there is none, a 500 otherwise.
+func artError(err error, missing string) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return notFound(missing)
+	}
+	return internalError(err)
+}
 
 // serveTrackArt serves the cover of the track in the path, by its id. It is the
 // route the released app uses; the bytes are the ones /api/v1/art/{hash} serves.
@@ -185,14 +242,19 @@ func (a *Router) serveTrackArt(w http.ResponseWriter, r *http.Request, size mode
 	return nil
 }
 
-// artByHash serves GET /api/v1/art/{hash}?size=full|thumb. A cover is named by
-// the SHA-256 of its bytes, so the response never changes: it carries an ETag
-// and an immutable year-long Cache-Control, and a client that sends the ETag
-// back gets 304.
+// artByHash serves GET /api/v1/art/{hash}?size=full|thumb or ?w=pixels. A
+// cover is named by the SHA-256 of its bytes, so the response never changes: it
+// carries an ETag and an immutable year-long Cache-Control, and a client that
+// sends the ETag back gets 304. w asks for the cover scaled down to the next
+// step of artwork.VariantSteps at or above it, and wins over size.
 func (a *Router) artByHash(w http.ResponseWriter, r *http.Request) error {
 	hash := r.PathValue("hash")
 	if !artwork.ValidHash(hash) {
 		return badRequest("The art hash must be 64 lower-case hexadecimal characters.")
+	}
+	step, err := artWidth(r)
+	if err != nil {
+		return err
 	}
 	var size models.ArtSize
 	switch s := r.URL.Query().Get("size"); s {
@@ -203,21 +265,65 @@ func (a *Router) artByHash(w http.ResponseWriter, r *http.Request) error {
 	default:
 		return badRequest(fmt.Sprintf("Unknown size %q: use full or thumb.", s))
 	}
-	art, err := a.store.GetArtwork(hash, size)
-	if errors.Is(err, sql.ErrNoRows) {
-		return notFound("Album art not found.")
+	switch {
+	case step == artwork.ThumbMax:
+		size = models.ArtThumb
+	case step > artwork.ThumbMax:
+		return a.serveVariant(w, r, hash, step, immutableCacheControl, func() (models.Artwork, error) {
+			return a.store.GetArtwork(hash, models.ArtFull)
+		})
 	}
+	art, err := a.store.GetArtwork(hash, size)
 	if err != nil {
-		return internalError(err)
+		return artError(err, "Album art not found.")
 	}
 	serveArtwork(w, r, art, size, immutableCacheControl)
+	return nil
+}
+
+// serveVariant serves a cover scaled down to step, a width above the
+// thumbnail's. load returns the full cover, and is called only when the answer
+// is not already known. A cover that is not larger than step is sent as it is,
+// with the type and validator of the full cover, and so is one that cannot be
+// decoded (as before variants existed).
+func (a *Router) serveVariant(w http.ResponseWriter, r *http.Request, hash string, step int, cacheControl string, load func() (models.Artwork, error)) error {
+	const missing = "Album art not found."
+	var full models.Artwork
+	var loaded bool
+	var loadErr error
+	data, resized, err := a.variants.Get(hash, step, func() ([]byte, error) {
+		art, err := load()
+		if err != nil {
+			loadErr = err
+			return nil, err
+		}
+		full, loaded = art, true
+		return art.Data, nil
+	})
+	if loadErr != nil {
+		return artError(loadErr, missing)
+	}
+	if err != nil {
+		a.logger.Warn("resizing a cover", "hash", hash, "width", step, "error", err)
+	}
+	if resized && err == nil {
+		serveBytes(w, r, "image/jpeg", `"`+hash+`-w`+strconv.Itoa(step)+`"`, data, cacheControl)
+		return nil
+	}
+	if !loaded {
+		art, err := load()
+		if err != nil {
+			return artError(err, missing)
+		}
+		full = art
+	}
+	serveArtwork(w, r, full, models.ArtFull, cacheControl)
 	return nil
 }
 
 // serveArtwork writes a cover with its type and a validator built from its
 // hash. http.ServeContent answers If-None-Match and Range.
 func serveArtwork(w http.ResponseWriter, r *http.Request, art models.Artwork, size models.ArtSize, cacheControl string) {
-	h := w.Header()
 	etag := `"` + art.Hash + `"`
 	contentType := art.MIME
 	if size == models.ArtThumb {
@@ -225,10 +331,17 @@ func serveArtwork(w http.ResponseWriter, r *http.Request, art models.Artwork, si
 		etag = `"` + art.Hash + `-thumb"`
 		contentType = imageContentType(art.Data)
 	}
+	serveBytes(w, r, contentType, etag, art.Data, cacheControl)
+}
+
+// serveBytes writes an image with its validator. http.ServeContent answers
+// If-None-Match and Range.
+func serveBytes(w http.ResponseWriter, r *http.Request, contentType, etag string, data []byte, cacheControl string) {
+	h := w.Header()
 	h.Set("Content-Type", contentType)
 	h.Set("Cache-Control", cacheControl)
 	h.Set("ETag", etag)
-	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(art.Data))
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
 // imageContentType sniffs a stored image so a PNG is not labeled JPEG.
