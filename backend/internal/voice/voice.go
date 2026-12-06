@@ -8,6 +8,10 @@
 // What it cannot read, or does not own (a mood, music like something, a genre,
 // the listening history), it answers with no match, which the app hands to the
 // assistant.
+//
+// A sentence needs its play word, with one exception. Said in voice mode (see
+// Options), a title with no play word is played when the resolver is sure which
+// song it is; typed chat never gets this.
 package voice
 
 import (
@@ -30,6 +34,12 @@ const (
 	// that is a different thing, in points. A song named like another song by
 	// someone else is a tie, and a tie is never confident.
 	ConfidentMargin = 10
+	// BareScore is the lowest score a title said with no play word may have, in
+	// voice mode, to be played. There is no play word to vouch for the sentence,
+	// so only the same name (100, 99) or the same sound spelled differently (95)
+	// is enough: a typo, or a part of a longer name, is not, and goes to the
+	// assistant. It must also be confident, like any other answer.
+	BareScore = 95
 	// MinScore is the lowest score that still counts as a match. Between this
 	// and ConfidentScore the resolver gives its best guess and says it is not
 	// sure; under it there is no match and the assistant answers.
@@ -133,6 +143,8 @@ type Trace struct {
 	RunnerUp   int
 	// Candidates is how many names were scored.
 	Candidates int
+	// Voice says the sentence was said in voice mode, so a bare title was tried.
+	Voice bool
 	// Parse, Index, Scan and Build are the time spent reading the sentence,
 	// searching the index, comparing every name and fetching the tracks.
 	Parse, Index, Scan, Build, Total time.Duration
@@ -145,7 +157,7 @@ func (t Trace) Attrs() []any {
 		slog.String("intent", t.Intent), slog.String("kind", t.Kind), slog.String("stage", t.Stage),
 		slog.String("outcome", t.Outcome), slog.String("reason", t.Reason), slog.String("action", string(t.Action)),
 		slog.Bool("confident", t.Confident), slog.Int("confidence", t.Confidence), slog.Int("runner_up", t.RunnerUp),
-		slog.Int("candidates", t.Candidates),
+		slog.Int("candidates", t.Candidates), slog.Bool("voice", t.Voice),
 		slog.Float64("parse_ms", ms(t.Parse)), slog.Float64("index_ms", ms(t.Index)),
 		slog.Float64("scan_ms", ms(t.Scan)), slog.Float64("build_ms", ms(t.Build)), slog.Float64("total_ms", ms(t.Total)),
 	}
@@ -162,13 +174,30 @@ type Resolver struct {
 // NewResolver returns a resolver over a library.
 func NewResolver(lib Library) *Resolver { return &Resolver{lib: lib} }
 
-// Resolve reads what userID said and looks it up. A sentence the resolver does
-// not own or cannot match is a Result with Match false and no error; an error
-// is a failure of the library.
+// Options say how a sentence reached the resolver.
+type Options struct {
+	// Spoken is set for a sentence said in voice mode. A title with no play word
+	// is then played when the resolver is sure of it (see BareScore). It is left
+	// unset for typed chat, which keeps reading a sentence with no play word as
+	// no command.
+	Spoken bool
+}
+
+// Resolve reads what userID typed and looks it up. It is ResolveWith with no
+// options. A sentence the resolver does not own or cannot match is a Result with
+// Match false and no error; an error is a failure of the library.
 func (r *Resolver) Resolve(ctx context.Context, userID int64, say string) (Result, Trace, error) {
+	return r.ResolveWith(ctx, userID, say, Options{})
+}
+
+// ResolveWith reads what userID said, as opt says it was said, and looks it up.
+func (r *Resolver) ResolveWith(ctx context.Context, userID int64, say string, opt Options) (Result, Trace, error) {
 	start := time.Now()
 	cmd := ParseCommand(say)
-	tr := Trace{Intent: cmd.Intent.String(), Kind: cmd.Kind.String(), Stage: StageNone, Outcome: "no match", Reason: cmd.Reason, Parse: time.Since(start)}
+	if opt.Spoken {
+		cmd = ParseSpoken(say)
+	}
+	tr := Trace{Intent: cmd.Intent.String(), Kind: cmd.Kind.String(), Stage: StageNone, Outcome: "no match", Reason: cmd.Reason, Voice: opt.Spoken, Parse: time.Since(start)}
 	res, err := r.resolve(ctx, userID, cmd, &tr)
 	tr.Total = time.Since(start)
 	if err != nil {
@@ -300,7 +329,9 @@ func (r *Resolver) music(ctx context.Context, userID int64, cmd Command, tr *Tra
 	top, runner := pick(cands)
 
 	// When that does not settle it, compare every name by spelling and by sound.
-	if cmd.Kind != KindPlaylist && (top == nil || !confident(top.score, runner)) {
+	// A title with no play word is settled only by a score that reaches BareScore.
+	settled := top != nil && confident(top.score, runner) && (!cmd.Bare || top.score >= BareScore)
+	if cmd.Kind != KindPlaylist && !settled {
 		start := time.Now()
 		all, err := r.indexFor(ctx)
 		if err != nil {
@@ -313,6 +344,10 @@ func (r *Resolver) music(ctx context.Context, userID int64, cmd Command, tr *Tra
 		top, runner = pick(cands)
 	}
 	if top == nil || top.score < MinScore {
+		return Result{}, nil
+	}
+	if cmd.Bare && (top.score < BareScore || !confident(top.score, runner)) {
+		tr.Reason = "not sure"
 		return Result{}, nil
 	}
 	if cmd.Soft != "" && top.score < 100 {

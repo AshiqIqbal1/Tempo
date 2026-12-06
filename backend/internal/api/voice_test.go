@@ -72,6 +72,67 @@ func TestVoiceResolveAnswersAPhrase(t *testing.T) {
 	}
 }
 
+// resolveSpoken asks the way voice mode does: with "voice":true.
+func (e *testEnv) resolveSpoken(text string) (voice.Result, int) {
+	e.t.Helper()
+	body, _ := json.Marshal(map[string]any{"text": text, "voice": true})
+	rec := e.postJSON(resolvePath, string(body))
+	var res voice.Result
+	if rec.Code == http.StatusOK {
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			e.t.Fatalf("reply is not a result: %q: %v", rec.Body.String(), err)
+		}
+	}
+	return res, rec.Code
+}
+
+// A title said alone is a request to play it in voice mode, and only there. The
+// typed chat sends no "voice", or false, and is read as before.
+func TestVoiceResolveBareTitleIsForVoiceModeOnly(t *testing.T) {
+	e := newEnv(t)
+	e.useVoice()
+	id := e.addTrack(models.Track{Title: "Aye Mr. Minor!", Artist: "Asha Rao", Album: "Moonlit Reels", Year: 2020, Duration: 200})
+	e.addTrack(models.Track{Title: "Thank You", Artist: "Dido", Album: "No Angel"})
+
+	res, code := e.resolveSpoken("hey mister minor")
+	if code != http.StatusOK || !res.Match || res.Action != voice.PlaySong || !res.Confident || res.Name != "Aye Mr. Minor!" ||
+		len(res.Tracks) != 1 || res.Tracks[0].ID != id {
+		t.Errorf(`{"voice":true} "hey mister minor" = %d %+v, want a confident play of the song`, code, res)
+	}
+
+	for name, body := range map[string]string{
+		"no voice field": `{"text":"hey mister minor"}`,
+		"voice false":    `{"text":"hey mister minor","voice":false}`,
+		"voice null":     `{"text":"hey mister minor","voice":null}`,
+	} {
+		rec := e.postJSON(resolvePath, body)
+		var got voice.Result
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Match {
+			t.Errorf("%s: %s = %d %s, want 200 and no match, as before", name, body, rec.Code, rec.Body.String())
+		}
+	}
+	if res, _ := e.resolve("hey mister minor"); res.Match {
+		t.Errorf("typed chat played %q for a title with no play word", res.Name)
+	}
+
+	// With its own play word a sentence reads the same in both.
+	typed, _ := e.resolve("play hey mister minor")
+	spoken, _ := e.resolveSpoken("play hey mister minor")
+	if !typed.Match || typed.Name != spoken.Name || typed.Confidence != spoken.Confidence {
+		t.Errorf("typed %+v, spoken %+v, want the same", typed, spoken)
+	}
+
+	// Everyday words are never a song, even with a song of that name.
+	for _, say := range []string{"thank you", "never mind", "goodbye", "hello"} {
+		if res, _ := e.resolveSpoken(say); res.Match {
+			t.Errorf("voice mode %q played %q", say, res.Name)
+		}
+	}
+	if res, _ := e.resolveSpoken("play thank you"); !res.Match || res.Name != "Thank You" {
+		t.Errorf("voice mode play thank you = %+v, want the song", res)
+	}
+}
+
 func TestVoiceResolveWithNoMatchIsStillA200(t *testing.T) {
 	e := newEnv(t)
 	e.useVoice()
@@ -108,6 +169,8 @@ func TestVoiceResolveChecksTheRequest(t *testing.T) {
 		{"blank text", `{"text":"   \n "}`},
 		{"text is not a string", `{"text":7}`},
 		{"unknown field", `{"text":"play get lucky","user_id":2}`},
+		{"voice is not a bool", `{"text":"play get lucky","voice":"yes"}`},
+		{"voice is a number", `{"text":"play get lucky","voice":1}`},
 		{"a NUL", `{"text":"play get\u0000 lucky"}`},
 		{"too long", `{"text":"` + strings.Repeat("play ", 100) + `"}`},
 		{"two documents", `{"text":"play get lucky"}{"text":"x"}`},
@@ -181,7 +244,7 @@ func TestVoiceResolveLogsTimingsNotWords(t *testing.T) {
 	}
 	first := lines[0]
 	for _, key := range []string{"request_id", "intent", "kind", "stage", "outcome", "action", "confident", "confidence", "runner_up",
-		"candidates", "parse_ms", "index_ms", "scan_ms", "build_ms", "total_ms"} {
+		"candidates", "voice", "parse_ms", "index_ms", "scan_ms", "build_ms", "total_ms"} {
 		if _, ok := first[key]; !ok {
 			t.Errorf("the log line has no %q: %v", key, first)
 		}

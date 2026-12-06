@@ -1,6 +1,6 @@
 # Voice commands
 
-Voice commands run on the server without the assistant: no model, no key, nothing sent anywhere. The app sends what its speech recognizer heard to `POST /api/v1/voice/resolve`, and the server answers with what to do and how sure it is. When it has no answer, the app hands the request to the [assistant](assistant.md).
+Voice commands run on the server without the assistant: no model, no key, nothing sent anywhere. The app sends what its speech recognizer heard to `POST /api/v1/voice/resolve`, and the server answers with what to do and how sure it is. When it has no answer, the app hands the request to the [assistant](assistant.md). The body is `{"text":"..."}`, and `{"text":"...","voice":true}` for a sentence said in voice mode (see [A title with no play word](#a-title-with-no-play-word-voice-mode-only)).
 
 The app tries three things in order: the exact phrases it handles on the phone (pause, next, previous, shuffle), then this endpoint, then the assistant.
 
@@ -18,6 +18,8 @@ The app tries three things in order: the exact phrases it handles on the phone (
 | `like this song` | `like`: add the playing track to your playlist `Liked Songs`, which the app creates the first time |
 | `add this to my road trip playlist` | `add_to_playlist`, only to a playlist of yours (a shared playlist is read only) |
 
+In voice mode, and only there, a title said alone plays too: `hey mister minor` is the same as `play hey mister minor` when the server is sure which song it is (see below).
+
 Filler such as "hey tempo", "can you please" and "for me" is ignored. It stays with the assistant when you ask for a mood ("something relaxing"), music like something, a genre ("some jazz"), a decade, your listening history, or anything that is not a music command. A bare genre or mood word that is exactly the name of a song, an album or a playlist ("play happy") still plays it.
 
 ## The answer
@@ -30,7 +32,7 @@ Filler such as "hey tempo", "can you please" and "for me" is ignored. It stays w
 
 `tracks` holds at most 100 tracks to play or queue, and `total` how many there are. A track has `accent`, the colour of its cover as `#RRGGBB`, when its cover has one (see [Cover colour](api.md#cover-colour)). `mode` is `replace`, `next` or `append`. `playlist_id` is the playlist to play or to add to (`0` for a like when there is no `Liked Songs` yet). The server changes nothing: the app carries the action out, and can undo it.
 
-When nothing matches the reply is `{"match":false,"confident":false,"confidence":0,"runner_up":0}` with status 200. The body is `{"text":"..."}`, at most 300 characters. The route needs a session, answers 503 `voice_unavailable` if the server was started without it, and never reads another user's playlists.
+When nothing matches the reply is `{"match":false,"confident":false,"confidence":0,"runner_up":0}` with status 200. The body is `{"text":"..."}`, at most 300 characters, with an optional `"voice":true` (a number, a string or any other field is a 400). The route needs a session, answers 503 `voice_unavailable` if the server was started without it, and never reads another user's playlists.
 
 ## How sure it is
 
@@ -46,7 +48,7 @@ Every candidate gets a score from 0 to 100. The best score is `confidence` and t
 
 The answer is `confident` when `confidence` is at least 85 and at least 10 ahead of `runner_up`. Two songs with the same title by different artists both score 100, so that is never confident. Between 65 and the bar the app still plays its best guess, says what it chose. Under 65 the assistant gets the request. A song on two albums, or with and without a note, counts as one song, and a song and its album of the same name count as one thing.
 
-The three numbers are constants at the top of `backend/internal/voice/voice.go`: `ConfidentScore` (85), `ConfidentMargin` (10) and `MinScore` (65).
+The four numbers are constants at the top of `backend/internal/voice/voice.go`: `ConfidentScore` (85), `ConfidentMargin` (10), `MinScore` (65) and `BareScore` (95, used only for a title with no play word, see below).
 
 ## How names are matched
 
@@ -54,12 +56,41 @@ The search index (the same trigram index the search uses) finds every track that
 
 Before any comparison, both what was said and the library's name are written the way they are spoken. `Mr.`, `Mrs.`, `Dr.`, `Jr.`, `Sr.` and `vs.` become mister, missus, doctor, junior, senior and versus (whole words only), and `&` becomes and, so the song `Aye Mr. Minor!` is the same name as "aye mister minor" or "aye mr minor". A name that had an abbreviation is also compared as it is written, and the better score counts, so spelling a word out only ever adds a match.
 
+Numbers up to 99 are read in the spoken form the same way: `7 Rings` is the same name as "seven rings", `Aura 10/10` as "aura ten ten", `21 Guns` as "twenty one guns" and `9 to 5` as "nine to five". Only a whole number is changed. A longer number, a year, a model number or digits inside a word (`505`, `1999`, `24K`, `7up`) are left as written, and a number that is a different one stays a different name (`seven rings` is not `8 Rings`). As with the abbreviations, the name is also compared as it is written, so this only ever adds a match. Two names that differ only in spelling a number out (`1` and `One`) now score the same for either, so a person with both is told it is a guess.
+
 A second phonetic key ignores an h that starts a word before a vowel, so "hey", "ay", "aye" and "eye" have one sound, as do "hai" and "ai". Two names whose second keys are equal score 95, the same as any other same-sound pair. The second key is only compared for being equal: the first key keeps the h and the edits it allows. A recognizer that writes "hey mister minor" for `Aye Mr. Minor!` scores 95, a clear match, where the two spellings were too far apart to score at all before.
 
 The keys are built from spelling rules and have no word list or language model behind them, so an English name and a Tamil name written in English letters are treated the same way. English sound-alike codes such as Soundex and Metaphone were not used: they drop vowels and assume English spelling, and in a transliterated Tamil title the vowels are what tell names apart.
 
-A sentence needs its verb to reach any of this. `hey mister minor` on its own is not a command (see above) and goes to the assistant; `play hey mister minor` is the song.
+## A title with no play word (voice mode only)
+
+Said in voice mode, a sentence that no command reads and that is only a name is tried as a title, as if it began with "play". `hey mister minor` plays `Aye Mr. Minor!`, `get lucky by daft punk` plays that song, and the app says "Playing" and the title as it does for any command.
+
+It is for voice mode only. The app sends `"voice":true` for a sentence it heard in voice mode and for nothing else: typed chat and the chat's microphone button leave it out, and without it a sentence with no play word is not a command, as before. The same sentence typed (`hey mister minor`) goes to the assistant.
+
+With no play word to vouch for the sentence, the server asks for more than it does after one, and otherwise leaves the sentence to the assistant:
+
+- The score must be at least `BareScore`, 95: the same name (100, 99) or the same sound spelled differently (95). A typo, a part of a longer name or a word out of order is not enough, though each of them plays after a play word.
+- It must also be `confident`: at least 10 ahead of the best match of a different thing. Two songs with one title by different artists is a tie, so `yesterday` with two artists goes to the assistant, which can ask which one.
+- A bare mood or genre word (`jazz`, `happy`, `chill`, `something relaxing`) is a request for a kind of music far more often than a title, so it goes to the assistant even when a song has that name. `play happy` still plays the song.
+- What a play word would leave to the assistant stays there: music like something, the listening history, a decade, and only "this" or "it".
+
+Everyday phrases are never tried as a title. The list is short and is the whole list (`everydayPhrases` in `backend/internal/voice/everyday.go`):
+
+| Kind | Phrases |
+|------|---------|
+| Answers | okay, ok, alright, yes, yeah, yep, yup, no, nope, sure, cool |
+| Manners | please, thanks, thank you, thanks a lot, thanks so much, thank you very much, sorry, I'm sorry, excuse me, you're welcome |
+| Hello and goodbye | hello, hi, hey, hello there, hi there, hey there, good morning, good afternoon, good evening, good night, goodbye, bye, bye bye, see you, see you later |
+| Stopping | stop, cancel, never mind, nevermind, forget it, wait |
+| To the assistant | tempo, hey tempo, ok tempo, okay tempo, help, how are you, what's up, who are you, what can you do |
+
+A sentence made of several of them is everyday too (`okay thanks`, `no thank you`, `hey tempo, never mind`). A sentence with any other word in it is not (`thank you for the music`, `stop me now`), and is tried as a title like any other. A song with one of these names still plays when you say it with a play word, in either mode: `play thank you`, `put on goodbye`. The list only applies to a sentence with no play word.
+
+A sentence with its own verb is read the same in both modes, and so is every other command (`clear the queue`, `what's playing`, `like this song`). A title that starts with a play word itself ("Start Me Up", "Hear Me Now") is still read as that verb followed by the rest, so it is not played by its bare title; say `play start me up`.
+
+The log line has a `voice` field (true when the app said it was voice mode), and a sentence that was only an everyday phrase says so as its reason (`everyday phrase`). A bare title that was not sure says `not sure`.
 
 ## Timing
 
-Matching adds almost no delay: with the index it takes well under a millisecond, and the full comparison took about 30 ms on a library of 20,000 tracks. Every request writes one log line, `voice resolve`, with the stage that decided it (`none`, `index` or `scan`), the intent, the action, the scores, how many names were scored and the milliseconds spent reading the sentence, searching the index, comparing names and fetching tracks. The log holds no word of what was said and no name from the library.
+In voice mode a sentence that no command reads is also looked up as a title, so it costs what a command costs; a sentence that is only an everyday phrase is left alone before any lookup. Matching adds almost no delay: with the index it takes well under a millisecond, and the full comparison took about 30 ms on a library of 20,000 tracks. Every request writes one log line, `voice resolve`, with the stage that decided it (`none`, `index` or `scan`), the intent, the action, the scores, how many names were scored and the milliseconds spent reading the sentence, searching the index, comparing names and fetching tracks. The log holds no word of what was said and no name from the library.

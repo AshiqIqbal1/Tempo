@@ -31,7 +31,11 @@ abstract class AssistantBackend {
   /// model ("play munbe vaa", "add this to gym"). Null means it is not, and the
   /// text is for the assistant. It never uses the model, so it is quick and has
   /// no daily limit.
-  Future<VoiceResolution?> resolveVoice(String text);
+  ///
+  /// [voice] is true only for a sentence said in voice mode, where the server
+  /// may also read a bare song title ("hey mister minor") as a request to play
+  /// it. Typed chat and the chat page's microphone button never set it.
+  Future<VoiceResolution?> resolveVoice(String text, {bool voice = false});
 
   /// The person's earlier chats, newest first.
   Future<List<ChatSummary>> chats();
@@ -73,10 +77,15 @@ class AssistantApi implements AssistantBackend {
   }
 
   @override
-  Future<VoiceResolution?> resolveVoice(String text) async =>
-      VoiceResolution.tryParse(
-        await _api.postJson('/api/v1/voice/resolve', {'text': text}),
-      );
+  Future<VoiceResolution?> resolveVoice(
+    String text, {
+    bool voice = false,
+  }) async => VoiceResolution.tryParse(
+    await _api.postJson('/api/v1/voice/resolve', {
+      'text': text,
+      if (voice) 'voice': true,
+    }),
+  );
 
   @override
   Future<List<ChatSummary>> chats() async {

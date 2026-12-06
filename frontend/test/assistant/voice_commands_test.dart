@@ -473,6 +473,67 @@ void main() {
     });
   });
 
+  group('whether the sentence was said in voice mode', () {
+    test('a typed sentence is asked about as typed', () async {
+      rig.resolveTo(null);
+      rig.backend.script = (_) => [
+        const DeltaEvent('Ok.'),
+        const DoneEvent(conversationId: 1, turns: 1),
+      ];
+      await rig.chat.send('hey mister minor');
+
+      expect(rig.backend.resolved, ['hey mister minor']);
+      expect(rig.backend.resolvedVoice, [false]);
+    });
+
+    test('a sentence said in voice mode is asked about as said', () async {
+      rig.resolveTo(songResolution());
+      await rig.chat.send('hey mister minor', voice: true);
+
+      expect(rig.backend.resolved, ['hey mister minor']);
+      expect(rig.backend.resolvedVoice, [true]);
+      expect(rig.queued, [7]);
+    });
+
+    test('a retry after a failed voice turn is still voice', () async {
+      rig.resolveTo(null);
+      rig.backend.script = (_) => [
+        const ErrorEvent(
+          code: 'model_unavailable',
+          message: 'Down.',
+          retryable: true,
+        ),
+      ];
+      await rig.chat.send('hey mister minor', voice: true);
+      rig.backend.script = (_) => [
+        const DeltaEvent('Ok.'),
+        const DoneEvent(conversationId: 1, turns: 1),
+      ];
+      await rig.chat.retry();
+
+      expect(rig.backend.resolvedVoice, [true, true]);
+    });
+
+    test('a retry after a failed typed turn is still typed', () async {
+      rig.resolveTo(null);
+      rig.backend.script = (_) => [
+        const ErrorEvent(
+          code: 'model_unavailable',
+          message: 'Down.',
+          retryable: true,
+        ),
+      ];
+      await rig.chat.send('hey mister minor');
+      rig.backend.script = (_) => [
+        const DeltaEvent('Ok.'),
+        const DoneEvent(conversationId: 1, turns: 1),
+      ];
+      await rig.chat.retry();
+
+      expect(rig.backend.resolvedVoice, [false, false]);
+    });
+  });
+
   group('what is not a command', () {
     test('goes to the assistant, as it was said', () async {
       rig.resolveTo(null);

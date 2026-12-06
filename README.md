@@ -397,7 +397,7 @@ The routes of the server, from its router. Routes are also reachable under `/api
 | POST | `/api/v1/assistant/chat` | session | One message, answered as a stream of server-sent events |
 | GET | `/api/v1/assistant/chats` | session | Your earlier assistant chats, newest first, for the History list; 503 while the assistant is off |
 | GET | `/api/v1/assistant/chats/{id}` | session | One of your earlier chats with its words in order; 404 for a chat that is not yours; 503 while the assistant is off |
-| POST | `/api/v1/voice/resolve` | session | What you said (`{"text":"play munbe vaa"}`) as an action and how sure it is, without the assistant |
+| POST | `/api/v1/voice/resolve` | session | What you said (`{"text":"play munbe vaa"}`, plus `"voice":true` in voice mode) as an action and how sure it is, without the assistant |
 
 ## Frontend
 
