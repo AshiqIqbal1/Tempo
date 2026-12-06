@@ -2,6 +2,9 @@
 class SpeechHeard {
   const SpeechHeard(this.text, {this.isFinal = false, this.confidence = 0});
 
+  /// Everything said in this listen so far, not only the latest phrase. A
+  /// recognizer that starts again after a pause is joined up by the port's
+  /// implementation, so the text only grows or is revised.
   final String text;
 
   /// The recognizer is done with this sentence. Until then [text] may change.
@@ -14,7 +17,9 @@ class SpeechHeard {
 
 /// How a listen ended.
 enum SpeechEnd {
-  /// It heard something and delivered it.
+  /// It heard something and delivered it, as a final [SpeechHeard] just before.
+  /// A recognizer that gave up after words (no match, a timeout) still ends
+  /// this way, with the words it had.
   finished,
 
   /// Nothing usable: silence, or speech it could not match.
@@ -39,7 +44,9 @@ abstract class SpeechInput {
 
   /// Starts listening for one sentence. [onHeard] gets live partial text and
   /// then a final result; [onEnd] says how the listen ended; [onLevel] gets
-  /// the microphone level, 0 to 1, when the recognizer reports it.
+  /// the microphone level, 0 to 1, when the recognizer reports it. A final
+  /// [SpeechHeard] is followed by exactly one [onEnd]; nothing is delivered
+  /// after [cancel].
   Future<void> listen({
     required void Function(SpeechHeard heard) onHeard,
     required void Function(SpeechEnd end) onEnd,

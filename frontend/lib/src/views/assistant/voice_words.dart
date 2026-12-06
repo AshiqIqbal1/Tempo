@@ -73,7 +73,6 @@ class VoiceWords {
 
 const _swipe = 'Swipe down to go back to the chat.';
 const _orSwipe = 'Or swipe down to go back to the chat.';
-const _musicPaused = 'Music is paused while we talk.';
 
 /// The sentence that gives an idea of what to say.
 const voiceTry = 'Try: "something mellow for the evening"';
@@ -93,19 +92,16 @@ String thinkingHeadline(String? tool) => switch (tool) {
 /// [captions] is the setting that shows the words under the orb. When it is
 /// off, what the person said and what the assistant said stay out; the lines
 /// that say what state the orb is in stay, since without them a page that
-/// cannot listen would say nothing. [speak] says whether replies are spoken:
-/// when they are not, the reply is the only answer, so it is shown.
-VoiceWords voiceWords(
-  VoiceState v, {
-  required bool captions,
-  required bool speak,
-}) {
+/// cannot listen would say nothing. Little of a reply is said aloud (only
+/// "Playing" and a song's title), so the reply is shown as it arrives and
+/// stays until the person speaks again.
+VoiceWords voiceWords(VoiceState v, {required bool captions}) {
   final orb = v.orb;
 
   // Voice mode is still checking the microphone. It opens as listening, as
   // the board does, and drops to the mic off look if it cannot listen.
   if (v.opening && orb.phase == OrbPhase.paused) {
-    return _listening(v, captions: captions, speak: speak, hearing: false);
+    return _listening(v, captions: captions, hearing: false);
   }
 
   switch (orb.phase) {
@@ -115,11 +111,10 @@ VoiceWords voiceWords(
       return _listening(
         v,
         captions: captions,
-        speak: speak,
         hearing: v.heard.trim().isNotEmpty || v.level > _loud,
       );
     case OrbPhase.thinking:
-      if (captions && !speak && v.reply.isNotEmpty) {
+      if (captions && v.reply.isNotEmpty) {
         return VoiceWords(
           phase: OrbPhase.thinking,
           reply: _spans(v.reply, v.upFirst),
@@ -150,10 +145,9 @@ const _loud = 0.4;
 VoiceWords _listening(
   VoiceState v, {
   required bool captions,
-  required bool speak,
   required bool hearing,
 }) {
-  final hint = v.musicPaused ? _musicPaused : _swipe;
+  const hint = _swipe;
   final heard = v.heard.trim();
   if (captions && heard.isNotEmpty) {
     return VoiceWords(
@@ -163,8 +157,8 @@ VoiceWords _listening(
       hint: hint,
     );
   }
-  if (captions && !speak && v.reply.isNotEmpty) {
-    // Nothing is said aloud, so the answer stays until the person speaks.
+  if (captions && v.reply.isNotEmpty) {
+    // The answer stays until the person speaks.
     return VoiceWords(
       phase: OrbPhase.listening,
       reply: _spans(v.reply, v.upFirst),
@@ -234,22 +228,7 @@ VoiceWords _paused(VoiceState v, {required bool captions}) {
         sub: 'Did I hear that right? Say yes, or tap the orb and say it again.',
         hint: _swipe,
       );
-    case PauseReason.silence:
     case PauseReason.none:
-      if (v.willClose) {
-        // The music started: voice mode says so and closes, drawn as the
-        // board draws the orb that talks.
-        return VoiceWords(
-          phase: OrbPhase.speaking,
-          reply: captions && v.reply.isNotEmpty
-              ? _spans(v.reply, v.upFirst)
-              : null,
-          sub:
-              'Voice mode closes now so the music can play. '
-              'Undo is in the chat.',
-          hint: _swipe,
-        );
-      }
       return const VoiceWords(
         phase: OrbPhase.paused,
         headline: 'Paused',

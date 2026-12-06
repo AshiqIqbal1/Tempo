@@ -58,10 +58,7 @@ class AssistantUi {
   /// The time the assistant believes it is.
   DateTime now = DateTime.utc(2030, 1, 1, 12);
 
-  VoiceTimings timings = const VoiceTimings(
-    silence: Duration(seconds: 30),
-    afterMusic: Duration(milliseconds: 100),
-  );
+  VoiceTimings timings = const VoiceTimings();
 
   late final PlaylistRepository playlists = PlaylistRepository(
     ApiClient(

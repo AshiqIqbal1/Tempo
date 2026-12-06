@@ -706,7 +706,7 @@ void main() {
     });
   });
 
-  group('the three switches', () {
+  group('the two switches', () {
     Switch sw(WidgetTester tester, String key) =>
         tester.widget<Switch>(_key(key));
 
@@ -716,17 +716,12 @@ void main() {
         'spoken': (
           Icons.record_voice_over_outlined,
           'Speak replies',
-          'Read the answer out loud',
+          'Say "Playing" and the song name',
         ),
         'captions': (
           Icons.closed_caption_outlined,
           'Captions in voice mode',
           'Show the words under the orb',
-        ),
-        'close-after-music': (
-          Icons.timer_outlined,
-          'Close voice mode after music starts',
-          'After about 1.5 seconds',
         ),
       };
       for (final MapEntry(:key, :value) in cards.entries) {
@@ -752,44 +747,34 @@ void main() {
       await openPage(tester);
       expect(sw(tester, 'settings-switch-spoken').value, isTrue);
       expect(sw(tester, 'settings-switch-captions').value, isTrue);
-      expect(sw(tester, 'settings-switch-close-after-music').value, isTrue);
+    });
+
+    testWidgets('voice mode has no switch to close itself after music', (
+      tester,
+    ) async {
+      await openPage(tester);
+      expect(_key('settings-row-close-after-music'), findsNothing);
+      expect(find.text('Close voice mode after music starts'), findsNothing);
     });
 
     testWidgets('start from what was saved and save a change', (tester) async {
       ui = AssistantUi(
-        settings: const AssistantSettings(
-          spokenReplies: false,
-          captions: true,
-          closeAfterMusic: false,
-        ),
+        settings: const AssistantSettings(spokenReplies: false, captions: true),
       );
       await openPage(tester);
       expect(sw(tester, 'settings-switch-spoken').value, isFalse);
-      expect(sw(tester, 'settings-switch-captions').value, isTrue);
-      expect(sw(tester, 'settings-switch-close-after-music').value, isFalse);
 
       await tester.tap(_key('settings-switch-spoken'));
       await tester.tap(_key('settings-switch-captions'));
-      await tester.tap(_key('settings-switch-close-after-music'));
       await tester.pump();
       final saved = ui.storage.readSettings();
       expect(saved.spokenReplies, isTrue);
       expect(saved.captions, isFalse);
-      expect(saved.closeAfterMusic, isTrue);
-      expect(sw(tester, 'settings-switch-close-after-music').value, isTrue);
-    });
-
-    testWidgets('turning Close voice mode off is kept', (tester) async {
-      await openPage(tester);
-      await tester.tap(_key('settings-switch-close-after-music'));
-      await tester.pump();
-      expect(ui.storage.readSettings().closeAfterMusic, isFalse);
-      expect(ui.storage.readSettings().spokenReplies, isTrue);
     });
 
     testWidgets('tapping a card flips its switch', (tester) async {
       await openPage(tester);
-      for (final key in ['spoken', 'captions', 'close-after-music']) {
+      for (final key in ['spoken', 'captions']) {
         await tester.tap(_key('settings-row-$key'));
         await tester.pump();
         expect(sw(tester, 'settings-switch-$key').value, isFalse, reason: key);
@@ -797,10 +782,6 @@ void main() {
       final saved = ui.storage.readSettings();
       expect(saved.spokenReplies, isFalse);
       expect(saved.captions, isFalse);
-      expect(saved.closeAfterMusic, isFalse);
-      await tester.tap(_key('settings-row-close-after-music'));
-      await tester.pump();
-      expect(ui.storage.readSettings().closeAfterMusic, isTrue);
     });
 
     testWidgets('each card reads as one labelled switch', (tester) async {
@@ -808,7 +789,7 @@ void main() {
       await openPage(tester);
       final node = tester.getSemantics(_key('settings-row-spoken'));
       expect(node.label, contains('Speak replies'));
-      expect(node.label, contains('Read the answer out loud'));
+      expect(node.label, contains('Say "Playing" and the song name'));
       expect(
         node.getSemanticsData().flagsCollection.isToggled,
         isNot(Tristate.none),

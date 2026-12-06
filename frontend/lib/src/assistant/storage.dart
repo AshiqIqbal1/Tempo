@@ -7,7 +7,6 @@ class AssistantSettings {
   const AssistantSettings({
     this.spokenReplies = true,
     this.captions = true,
-    this.closeAfterMusic = true,
     this.voiceName,
     this.voiceLocale,
   });
@@ -18,10 +17,6 @@ class AssistantSettings {
   /// Words under the orb.
   final bool captions;
 
-  /// Voice mode closes by itself shortly after music starts. Off, it waits,
-  /// paused with the microphone shut, until the orb is tapped.
-  final bool closeAfterMusic;
-
   /// The phone voice chosen in Settings; null is the phone's own default.
   final String? voiceName;
   final String? voiceLocale;
@@ -29,14 +24,12 @@ class AssistantSettings {
   AssistantSettings copyWith({
     bool? spokenReplies,
     bool? captions,
-    bool? closeAfterMusic,
     String? voiceName,
     String? voiceLocale,
     bool clearVoice = false,
   }) => AssistantSettings(
     spokenReplies: spokenReplies ?? this.spokenReplies,
     captions: captions ?? this.captions,
-    closeAfterMusic: closeAfterMusic ?? this.closeAfterMusic,
     voiceName: clearVoice ? null : voiceName ?? this.voiceName,
     voiceLocale: clearVoice ? null : voiceLocale ?? this.voiceLocale,
   );
@@ -46,18 +39,12 @@ class AssistantSettings {
       other is AssistantSettings &&
       other.spokenReplies == spokenReplies &&
       other.captions == captions &&
-      other.closeAfterMusic == closeAfterMusic &&
       other.voiceName == voiceName &&
       other.voiceLocale == voiceLocale;
 
   @override
-  int get hashCode => Object.hash(
-    spokenReplies,
-    captions,
-    closeAfterMusic,
-    voiceName,
-    voiceLocale,
-  );
+  int get hashCode =>
+      Object.hash(spokenReplies, captions, voiceName, voiceLocale);
 }
 
 /// What the assistant keeps on the phone: whether the tab showed last time,
@@ -80,7 +67,6 @@ abstract final class AssistantKeys {
   static String consent(String scope) => 'assistant.consent.$scope';
   static const spokenReplies = 'assistant.spoken_replies';
   static const captions = 'assistant.captions';
-  static const closeAfterMusic = 'assistant.close_after_music';
   static const voiceName = 'assistant.voice_name';
   static const voiceLocale = 'assistant.voice_locale';
 }
@@ -115,15 +101,11 @@ class PrefsAssistantStorage implements AssistantStorage {
     const d = AssistantSettings();
     final spoken = _prefs.get(AssistantKeys.spokenReplies);
     final captions = _prefs.get(AssistantKeys.captions);
-    final closeAfterMusic = _prefs.get(AssistantKeys.closeAfterMusic);
     final name = _prefs.get(AssistantKeys.voiceName);
     final locale = _prefs.get(AssistantKeys.voiceLocale);
     return AssistantSettings(
       spokenReplies: spoken is bool ? spoken : d.spokenReplies,
       captions: captions is bool ? captions : d.captions,
-      closeAfterMusic: closeAfterMusic is bool
-          ? closeAfterMusic
-          : d.closeAfterMusic,
       voiceName: name is String && name.isNotEmpty ? name : null,
       voiceLocale: locale is String && locale.isNotEmpty ? locale : null,
     );
@@ -134,7 +116,6 @@ class PrefsAssistantStorage implements AssistantStorage {
     await Future.wait([
       _prefs.setBool(AssistantKeys.spokenReplies, s.spokenReplies),
       _prefs.setBool(AssistantKeys.captions, s.captions),
-      _prefs.setBool(AssistantKeys.closeAfterMusic, s.closeAfterMusic),
       s.voiceName == null
           ? _prefs.remove(AssistantKeys.voiceName)
           : _prefs.setString(AssistantKeys.voiceName, s.voiceName!),

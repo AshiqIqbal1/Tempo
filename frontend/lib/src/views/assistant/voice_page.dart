@@ -65,8 +65,9 @@ class VoiceRoute extends PageRouteBuilder<void> {
   bool get moving => controller?.isAnimating ?? false;
 }
 
-/// Voice mode: an orb that listens, thinks and speaks, hands free. Tap the orb
-/// to talk over the voice. Swipe down or press back to leave.
+/// Voice mode: an orb that listens, thinks and speaks, hands free. It listens
+/// until it is left: swipe down or press back, lock the phone or leave the
+/// app. Tap the orb to talk over the voice.
 class VoicePage extends ConsumerStatefulWidget {
   const VoicePage({super.key});
 
@@ -99,8 +100,9 @@ class _VoicePageState extends ConsumerState<VoicePage>
     super.dispose();
   }
 
-  /// A phone that is locked, or an app that went to the background, cannot
-  /// keep the microphone: leave rather than sit on a dead orb.
+  /// A phone that is locked, or an app that went to the background, leaves
+  /// voice mode and with it the microphone, which is never left open behind
+  /// the person's back.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
@@ -191,15 +193,8 @@ class _VoicePageState extends ConsumerState<VoicePage>
   Widget build(BuildContext context) {
     final voice = ref.watch(voiceControllerProvider);
     final settings = ref.watch(assistantSettingsProvider);
-    ref.listen(voiceControllerProvider.select((s) => s.closing), (_, closing) {
-      if (closing) _close();
-    });
     final c = context.colors;
-    final words = voiceWords(
-      voice,
-      captions: settings.captions,
-      speak: settings.spokenReplies,
-    );
+    final words = voiceWords(voice, captions: settings.captions);
 
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {

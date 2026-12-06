@@ -50,20 +50,38 @@ void main() {
   });
 
   group('silence', () {
-    test('eight seconds of silence pauses the orb', () {
-      final s = _run([OrbEvent.opened, OrbEvent.silenceTimeout]);
-      expect(s.phase, OrbPhase.paused);
-      expect(s.reason, PauseReason.silence);
+    test('a listening orb only pauses for the microphone, a sentence to '
+        'confirm, or the audio, never for silence', () {
+      const listening = OrbState(OrbPhase.listening);
+      const allowed = {
+        PauseReason.micOff,
+        PauseReason.confirm,
+        PauseReason.audioTaken,
+      };
+      for (final event in OrbEvent.values) {
+        final next = reduceOrb(listening, event);
+        if (next.phase == OrbPhase.paused) {
+          expect(allowed, contains(next.reason), reason: '$event');
+        }
+      }
+    });
+
+    test('nothing the orb is given in a row of quiet turns pauses it', () {
+      final s = _run([
+        OrbEvent.opened,
+        OrbEvent.transcriptSent,
+        OrbEvent.replyFinished,
+        OrbEvent.transcriptSent,
+        OrbEvent.speechStarted,
+        OrbEvent.replyFinished,
+      ]);
+      expect(s.phase, OrbPhase.listening);
     });
   });
 
   group('tapping the orb', () {
     test('wakes it from paused', () {
-      final s = _run([
-        OrbEvent.opened,
-        OrbEvent.silenceTimeout,
-        OrbEvent.orbTapped,
-      ]);
+      final s = _run([OrbEvent.opened, OrbEvent.audioLost, OrbEvent.orbTapped]);
       expect(s.phase, OrbPhase.listening);
       expect(s.reason, PauseReason.none);
     });
@@ -189,7 +207,7 @@ void main() {
     test('a reply finishing while paused does not wake the mic', () {
       final s = _run([
         OrbEvent.opened,
-        OrbEvent.silenceTimeout,
+        OrbEvent.audioLost,
         OrbEvent.replyFinished,
       ]);
       expect(s.phase, OrbPhase.paused);

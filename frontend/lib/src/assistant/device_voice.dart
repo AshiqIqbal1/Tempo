@@ -7,16 +7,26 @@ import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:tempo/src/assistant/speech.dart';
+import 'package:tempo/src/assistant/speech_transcript.dart';
 import 'package:tempo/src/assistant/voice_ports.dart';
 
 // The classes here are thin wrappers over the phone: the recognizer, the
 // phone's own voices, the microphone permission and the audio session. They
 // hold no logic worth a test; everything that decides something is behind the
-// interfaces in voice_ports.dart and speech.dart and is tested there. How they
-// behave on a real phone has to be checked on a phone.
+// interfaces in voice_ports.dart and speech.dart and is tested there. The one
+// exception is the recognizer's results, which are put together by
+// speech_transcript.dart and tested through the plugin's own channel in
+// speech_input_test.dart. How they behave on a real phone has to be checked on
+// a phone.
 
 /// [SpeechInput] over the phone's recognizer (`speech_to_text`). Audio goes to
 /// the system recognizer, never to the Tempo server.
+///
+/// What the recognizer sends is not always the whole sentence: after a pause
+/// it may start again with only the new words, and it may end with an error or
+/// a status and no final result. [SpeechTranscript] keeps the segments, so
+/// every [SpeechHeard] carries everything said in the listen so far, and a
+/// listen that ends after words delivers them instead of dropping them.
 class SpeechToTextInput implements SpeechInput {
   SpeechToTextInput([SpeechToText? recognizer])
     : _stt = recognizer ?? SpeechToText();
@@ -24,10 +34,12 @@ class SpeechToTextInput implements SpeechInput {
   final SpeechToText _stt;
   bool _ready = false;
   void Function(SpeechHeard)? _onHeard;
+
+  /// Null when no listen is going: before the first one, after it ended, or
+  /// after a cancel. Whatever the recognizer sends then is dropped.
   void Function(SpeechEnd)? _onEnd;
-  String _lastText = '';
-  double _lastConfidence = 0;
-  bool _gotAny = false;
+  final _said = SpeechTranscript();
+  int _listenId = 0;
   Timer? _finalGuard;
 
   @override
@@ -51,11 +63,10 @@ class SpeechToTextInput implements SpeechInput {
     required void Function(SpeechEnd end) onEnd,
     void Function(double level)? onLevel,
   }) async {
+    _listenId++;
     _onHeard = onHeard;
     _onEnd = onEnd;
-    _lastText = '';
-    _lastConfidence = 0;
-    _gotAny = false;
+    _said.clear();
     _finalGuard?.cancel();
     try {
       await _stt.listen(
@@ -77,45 +88,71 @@ class SpeechToTextInput implements SpeechInput {
   }
 
   void _onResult(SpeechRecognitionResult r) {
-    _gotAny = true;
-    _lastText = r.recognizedWords;
-    // The plugin reports a missing confidence as -1; the port says 0.
-    _lastConfidence = r.confidence > 0 ? r.confidence : 0;
-    _onHeard?.call(
-      SpeechHeard(
-        r.recognizedWords,
-        isFinal: r.finalResult,
-        confidence: _lastConfidence,
-      ),
+    if (_onEnd == null) return;
+    final words = _said.add(
+      r.recognizedWords,
+      // The plugin reports a missing confidence as -1; the port says 0.
+      confidence: r.confidence > 0 ? r.confidence : 0,
+      segmentDone: r.resultType == ResultType.intermediate.value,
     );
-    if (r.finalResult) _end(SpeechEnd.finished);
+    if (r.finalResult) {
+      _deliverFinal();
+      return;
+    }
+    // A blank result says nothing new.
+    if (!words) return;
+    // A result after the recognizer said it stopped means it is still going:
+    // the wait for a final starts over from this result.
+    if (_finalGuard?.isActive ?? false) _waitForFinal();
+    _onHeard?.call(_heard(isFinal: false));
   }
+
+  SpeechHeard _heard({required bool isFinal}) =>
+      SpeechHeard(_said.text, isFinal: isFinal, confidence: _said.confidence);
 
   void _onStatus(String status) {
     if (status != 'done' && status != 'notListening') return;
     if (_onEnd == null) return;
-    if (!_gotAny) {
+    if (_said.isEmpty) {
       _end(SpeechEnd.nothingHeard);
       return;
     }
-    // The recognizer owes a final result. If none comes, the last partial
-    // is taken as final, so the loop never waits on a result that is lost.
+    // The recognizer owes a final result. If none comes, what was heard is
+    // taken as final, so the loop never waits on a result that is lost.
+    _waitForFinal();
+  }
+
+  void _waitForFinal() {
     _finalGuard?.cancel();
-    _finalGuard = Timer(const Duration(milliseconds: 1800), () {
-      if (_onEnd == null) return;
-      _onHeard?.call(
-        SpeechHeard(_lastText, isFinal: true, confidence: _lastConfidence),
-      );
-      _end(SpeechEnd.finished);
-    });
+    _finalGuard = Timer(const Duration(milliseconds: 1800), _deliverFinal);
   }
 
   void _onError(SpeechRecognitionError e) {
+    if (_onEnd == null) return;
     final quiet =
         e.errorMsg == 'error_no_match' ||
         e.errorMsg == 'error_speech_timeout' ||
         e.errorMsg == 'error_busy';
-    _end(quiet && !_gotAny ? SpeechEnd.nothingHeard : SpeechEnd.failed);
+    if (quiet) {
+      // The recognizer gave up, not broke. Words it heard before are still what
+      // was said.
+      _deliverFinal();
+    } else {
+      _end(SpeechEnd.failed);
+    }
+  }
+
+  /// Ends the listen with everything said, or with nothing heard.
+  void _deliverFinal() {
+    if (_onEnd == null) return;
+    if (_said.isEmpty) {
+      _end(SpeechEnd.nothingHeard);
+      return;
+    }
+    final id = _listenId;
+    _onHeard?.call(_heard(isFinal: true));
+    // The listener may have cancelled or listened again from inside the call.
+    if (id == _listenId) _end(SpeechEnd.finished);
   }
 
   void _end(SpeechEnd how) {
@@ -136,8 +173,10 @@ class SpeechToTextInput implements SpeechInput {
 
   @override
   Future<void> cancel() async {
+    _listenId++;
     _onEnd = null;
     _onHeard = null;
+    _said.clear();
     _finalGuard?.cancel();
     try {
       await _stt.cancel();

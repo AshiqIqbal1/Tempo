@@ -14,6 +14,9 @@ class FakePlayback implements PlaybackPort {
 
   final List<String> calls = [];
 
+  /// Every volume the player was given, in order.
+  final List<double> volumes = [];
+
   /// When set, the next call throws it.
   Object? failWith;
 
@@ -128,6 +131,7 @@ class FakePlayback implements PlaybackPort {
   @override
   Future<void> setVolume(double value) async {
     _call('setVolume');
+    volumes.add(value);
     volume = value;
   }
 
