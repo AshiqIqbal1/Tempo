@@ -419,6 +419,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     const tabs = _Tab.values;
     // Only build pages that have been visited.
     _visited.add(_selected);
+    // The Ask page has its own Now playing card, and the chat box gets the
+    // whole bottom. Playback goes on while this is hidden.
+    final mini = _selected == _Tab.assistant
+        ? null
+        : MiniPlayer(onAsk: _openAssistant);
+    final nav = TempoNavBar(
+      selectedIndex: _selected.index,
+      onSelected: (i) => _open(tabs[i]),
+      items: [for (final tab in tabs) _items[tab]!],
+    );
     return Scaffold(
       body: IndexedStack(
         index: _selected.index,
@@ -431,14 +441,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // The Ask page has its own Now playing card, and the chat box
-            // gets the whole bottom. Playback goes on while this is hidden.
-            if (_selected != _Tab.assistant) MiniPlayer(onAsk: _openAssistant),
-            TempoNavBar(
-              selectedIndex: _selected.index,
-              onSelected: (i) => _open(tabs[i]),
-              items: [for (final tab in tabs) _items[tab]!],
-            ),
+            // On its side the phone is short, so the mini player and the
+            // tabs share one row instead of stacking. The tabs keep their
+            // place at the end whether or not the mini player shows.
+            if (context.landscape)
+              Row(
+                children: [
+                  Expanded(child: mini ?? const SizedBox.shrink()),
+                  SizedBox(
+                    width: TempoTokens.size.navBarLandscapeWidth,
+                    child: nav,
+                  ),
+                ],
+              )
+            else ...[
+              ?mini,
+              nav,
+            ],
             SizedBox(height: TempoTokens.space.xxs),
           ],
         ),
