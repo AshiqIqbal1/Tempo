@@ -315,6 +315,47 @@ void main() {
     });
   });
 
+  // A pause in the middle of a request must not end it: the recognizer is told
+  // how long a quiet to allow, and a whole command is not held back for it.
+  group('a pause in the middle of a request', () {
+    test('the command listen allows a quiet of 1.5 to 2 seconds', () async {
+      await rig.open();
+
+      expect(
+        rig.input.pauseTolerance,
+        greaterThanOrEqualTo(const Duration(milliseconds: 1500)),
+      );
+      expect(
+        rig.input.pauseTolerance,
+        lessThanOrEqualTo(const Duration(seconds: 2)),
+      );
+    });
+
+    test('pause, next, previous and shuffle are acted on at once, the rest '
+        'wait for the quiet', () async {
+      await rig.open();
+      final now = rig.input.actNow!;
+
+      for (final quick in ['next', 'Pause.', 'skip', 'previous', 'shuffle']) {
+        expect(now(quick), isTrue, reason: quick);
+      }
+      for (final more in ['play', 'play moon river', 'next to me', 'call']) {
+        expect(now(more), isFalse, reason: more);
+      }
+    });
+
+    test('the answer to a question listens as before', () async {
+      rig.backend.script = (_) => _reply('Ok.');
+      await rig.open();
+      rig.input.say('play jazz or maybe', confidence: 0.3);
+      await rig.settle();
+
+      expect(rig.state.orb.reason, PauseReason.confirm);
+      expect(rig.input.pauseTolerance, Duration.zero);
+      expect(rig.input.actNow, isNull);
+    });
+  });
+
   group('what was heard', () {
     test('a sure sentence is sent without asking', () async {
       rig.backend.script = (_) => _reply('Ok.');

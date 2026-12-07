@@ -65,6 +65,8 @@ class _Service implements SpeechInput {
     required void Function(SpeechHeard heard) onHeard,
     required void Function(SpeechEnd end) onEnd,
     void Function(double level)? onLevel,
+    Duration pauseTolerance = Duration.zero,
+    bool Function(String words)? actNow,
   }) async {
     listens++;
     if (_live != null) {
