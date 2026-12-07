@@ -39,7 +39,11 @@ class _Rig {
     phone = PhoneRecognizer(
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger,
     )..install();
-    input = SpeechToTextInput(SpeechToText.withMethodChannel());
+    input = SpeechToTextInput(
+      SpeechToText.withMethodChannel(),
+      null,
+      const Duration(milliseconds: 60),
+    );
     client.autoFinish = true;
     container = ProviderContainer(
       overrides: [
@@ -267,4 +271,45 @@ void main() {
     await rig.say('yes');
     expect(rig.dialer.dialed, isNotEmpty, reason: 'the yes placed the call');
   });
+
+  // The phone turns a listen away, silently, while it still counts itself as
+  // listening after the last session. The orb showed listening, nothing
+  // listened and nothing asked again, so the person could not speak.
+  test('a listen the phone turns away right after a reply is asked again and '
+      'the next sentence is heard', () async {
+    rig.backend.resolver = (text) =>
+        text == 'play munbe vaa' ? songResolution() : null;
+    await rig.open();
+
+    rig.phone.refuse = 1;
+    await rig.say('play munbe vaa');
+    expect(rig.player.playing, isTrue);
+    expect(rig.phone.refused, 1, reason: 'the first listen was turned away');
+    expect(rig.orb, const OrbState(OrbPhase.listening));
+    expect(rig.phone.listening, isTrue, reason: 'asked again, not deaf');
+
+    await rig.say('pause');
+    expect(rig.player.playing, isFalse, reason: 'the next sentence was heard');
+  });
+
+  test(
+    'a listen turned away after a spoken reply is asked again too',
+    () async {
+      rig.backend.resolver = (text) =>
+          text == 'play munbe vaa' ? songResolution() : null;
+      rig.client.autoFinish = false;
+      await rig.open();
+      await rig.say('play munbe vaa');
+      expect(rig.client.speaking, isTrue);
+
+      rig.phone.refuse = 2;
+      rig.client.finish();
+      await rig.settle(400);
+      expect(rig.orb, const OrbState(OrbPhase.listening));
+      expect(rig.phone.listening, isTrue);
+
+      await rig.say('pause');
+      expect(rig.player.playing, isFalse);
+    },
+  );
 }

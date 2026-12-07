@@ -73,6 +73,7 @@ class VoiceWords {
 
 const _swipe = 'Swipe down to go back to the chat.';
 const _orSwipe = 'Or swipe down to go back to the chat.';
+const _listeningAgain = 'Listening. Say what you want next.';
 
 /// The sentence that gives an idea of what to say.
 const voiceTry = 'Try: "something mellow for the evening"';
@@ -170,12 +171,13 @@ VoiceWords _listening(
     );
   }
   if (captions && v.reply.isNotEmpty) {
-    // The answer stays until the person speaks.
+    // The answer stays until the person speaks. It takes the place of the
+    // "Go ahead" line, so the hint says the orb is listening again.
     return VoiceWords(
       phase: OrbPhase.listening,
       reply: _spans(v.reply, v.upFirst),
       upFirst: v.upFirst,
-      hint: hint,
+      hint: _listeningAgain,
     );
   }
   return VoiceWords(

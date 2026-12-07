@@ -14,22 +14,51 @@ class FakeSpeechClient implements SpeechClient {
 
   /// Every sentence ends as soon as it starts.
   bool autoFinish = false;
+
+  /// The phone's speech engine asks for the audio focus itself when it starts
+  /// to speak (it is not the app's own session) and gives it back when it is
+  /// done or stopped. When set, that is played on this audio.
+  FakeVoiceAudio? focusAudio;
+  bool _holdingFocus = false;
+
+  void _takeFocus() {
+    final audio = focusAudio;
+    if (audio == null || _holdingFocus) return;
+    _holdingFocus = true;
+    // The real request arrives a moment after the speak call.
+    Timer.run(audio.takeAudio);
+  }
+
+  void _giveFocusBack() {
+    final audio = focusAudio;
+    if (audio == null || !_holdingFocus) return;
+    _holdingFocus = false;
+    Timer.run(audio.giveAudioBack);
+  }
+
   List<SpeechVoice> available = const [];
   SpeechVoice? chosen;
 
   @override
   Future<void> speak(String text) {
     spoken.add(text);
+    _takeFocus();
     if (failNext) {
       failNext = false;
+      _giveFocusBack();
       return Future.error(StateError('no voice'));
     }
-    if (autoFinish) return Future<void>.delayed(Duration.zero);
+    if (autoFinish) {
+      return Future<void>.delayed(Duration.zero).whenComplete(_giveFocusBack);
+    }
     overlap++;
     if (overlap > maxOverlap) maxOverlap = overlap;
     final c = Completer<void>();
     _open.add(c);
-    return c.future.whenComplete(() => overlap--);
+    return c.future.whenComplete(() {
+      overlap--;
+      _giveFocusBack();
+    });
   }
 
   /// The sentence being spoken ends by itself.

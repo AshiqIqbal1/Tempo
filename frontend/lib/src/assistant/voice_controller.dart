@@ -277,6 +277,11 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   bool _grabbed = false;
   DateTime? _grabUntil;
 
+  // The phone's speech engine asks for the audio the same way when it starts to
+  // say a line, and gives it back when the line is done. [_speechUntil] ends
+  // the moment after a line begins in which a loss is put down to it.
+  DateTime? _speechUntil;
+
   // A listen that waits for the recognizer to give the audio back. The
   // recognizer takes one session at a time: asked again while the last one
   // still holds the audio, it turns the listen away, and its audio request
@@ -319,6 +324,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     _focusHeld = true;
     _grabbed = false;
     _grabUntil = null;
+    _speechUntil = null;
     _afterRelease = null;
     _listenId = 0;
     _turnId = 0;
@@ -362,6 +368,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   /// The caption follows the voice: each sentence joins it as it is said.
   void _onSentence(String sentence) {
     if (_disposed) return;
+    _speechUntil = DateTime.now().add(_timings.recognizerGrab);
     final soFar = state.spoken;
     _set(state.copyWith(spoken: soFar.isEmpty ? sentence : '$soFar $sentence'));
   }
@@ -1131,7 +1138,10 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
       case OrbPhase.thinking:
         await _bargeIn();
       case OrbPhase.listening:
-        break;
+        // A listen that has heard nothing is asked for again: the way out of
+        // a recognizer that went deaf while the orb says it listens. Words
+        // being heard are not cut off.
+        if (state.heard.trim().isEmpty) await _restartListen();
       case OrbPhase.paused:
         switch (state.orb.reason) {
           case PauseReason.micOff:
@@ -1147,6 +1157,16 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
             _wake();
         }
     }
+  }
+
+  /// Lets go of the listen that runs and starts another.
+  Future<void> _restartListen() async {
+    final turn = _turnId;
+    _relisten?.cancel();
+    _endListen();
+    await _input.cancel();
+    if (_left || _disposed || turn != _turnId) return;
+    if (state.orb.phase == OrbPhase.listening) _listen();
   }
 
   void _wake() {
@@ -1226,11 +1246,15 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
         unawaited(_audioLost());
       case AudioFocusChange.lostForNow:
         _focusHeld = false;
+        final now = DateTime.now();
         final until = _grabUntil;
-        if (until != null && DateTime.now().isBefore(until)) {
-          // The recognizer asked for the audio as it started to listen. It
-          // is part of this app, so it is not another app, and the listen
-          // goes on.
+        final saying = _speechUntil;
+        if ((until != null && now.isBefore(until)) ||
+            (saying != null && now.isBefore(saying))) {
+          // The recognizer asked for the audio as it started to listen, or
+          // the voice as it started to say a line. Both are part of this app,
+          // so it is not another app, and the turn goes on. The audio is
+          // given back when the listen or the line is done.
           _grabbed = true;
           return;
         }

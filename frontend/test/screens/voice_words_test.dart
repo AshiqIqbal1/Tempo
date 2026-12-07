@@ -90,6 +90,18 @@ void main() {
       expect(_text(_words(done).reply!), 'Here are four songs.');
     });
 
+    test('with the answer on screen the hint says it is listening again', () {
+      // The answer takes the place of the "Go ahead" line, so the hint is
+      // what tells the person that they can talk now.
+      const done = VoiceState(
+        orb: _listening,
+        opening: false,
+        reply: 'Playing Munbe Vaa',
+      );
+      expect(_words(done).hint, 'Listening. Say what you want next.');
+      expect(_words(done, captions: false).hint, isNot(_words(done).hint));
+    });
+
     test('with captions off the answer stays out too', () {
       const done = VoiceState(
         orb: _listening,

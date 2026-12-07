@@ -26,6 +26,12 @@ class PhoneRecognizer {
   int listens = 0;
   int stops = 0;
   int cancels = 0;
+
+  /// How many of the next listens the phone turns away without a word: it
+  /// still counts itself as listening, so it answers false and sends no
+  /// status, no error and no end. The plugin's Dart side ignores that answer.
+  int refuse = 0;
+  int refused = 0;
   Timer? _endOfSpeechTimer;
 
   void install() => _messenger.setMockMethodCallHandler(speechChannel, _handle);
@@ -41,6 +47,11 @@ class PhoneRecognizer {
       case 'locales':
         return <String>[];
       case 'listen':
+        if (refuse > 0) {
+          refuse--;
+          refused++;
+          return false;
+        }
         if (listening) return false;
         listens++;
         final args = call.arguments as Map<Object?, Object?>;

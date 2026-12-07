@@ -38,9 +38,13 @@ import 'package:tempo/src/assistant/voice_ports.dart';
 /// is closed, so it is not tried again. The video call microphone is let go on
 /// every way a listen can end.
 class SpeechToTextInput implements SpeechInput {
-  SpeechToTextInput([SpeechToText? recognizer, CallMicMode? callMic])
-    : _stt = recognizer ?? SpeechToText(),
-      _mic = callMic {
+  SpeechToTextInput([
+    SpeechToText? recognizer,
+    CallMicMode? callMic,
+    Duration startGuard = const Duration(milliseconds: 900),
+  ]) : _stt = recognizer ?? SpeechToText(),
+       _mic = callMic,
+       _startGuard = startGuard {
     _micListener = CallMicListener(
       onResult: (r) => _hear(
         r.words,
@@ -56,6 +60,18 @@ class SpeechToTextInput implements SpeechInput {
 
   final SpeechToText _stt;
   final CallMicMode? _mic;
+
+  /// How long a listen has to say that it started, before it is taken that
+  /// the phone turned it away.
+  final Duration _startGuard;
+
+  /// The phone's recognizer has said that the listen started, or has sent
+  /// something, so it did not turn the listen away.
+  bool _began = false;
+  Timer? _startTimer;
+
+  /// How many times this listen was asked for again after being turned away.
+  int _refusals = 0;
   late final CallMicListener _micListener;
 
   /// A listen has the video call microphone open, or is opening it.
@@ -105,6 +121,8 @@ class SpeechToTextInput implements SpeechInput {
     _onLevel = onLevel;
     _said.clear();
     _finalGuard?.cancel();
+    _startTimer?.cancel();
+    _refusals = 0;
     if (_micLive) {
       // An earlier listen still holds the microphone.
       _micLive = false;
@@ -178,6 +196,8 @@ class SpeechToTextInput implements SpeechInput {
   }
 
   Future<void> _listenClassic() async {
+    _began = false;
+    final id = _listenId;
     try {
       await _stt.listen(
         onResult: _onResult,
@@ -194,7 +214,38 @@ class SpeechToTextInput implements SpeechInput {
       );
     } on Object {
       _end(SpeechEnd.failed);
+      return;
     }
+    _watchStart(id);
+  }
+
+  /// The phone's recognizer turns a listen away when it still counts itself as
+  /// listening after the last session: it answers no, and says nothing else,
+  /// and the plugin ignores the answer. The listen would wait for ever for a
+  /// recognizer that never started. A listen that has not said it started by
+  /// the end of the guard is asked for again, once, after the recognizer is
+  /// told to let go; if that is turned away too, the listen ends as failed and
+  /// the listener asks again.
+  void _watchStart(int id) {
+    _startTimer?.cancel();
+    if (_began || id != _listenId || _onEnd == null) return;
+    _startTimer = Timer(_startGuard, () => unawaited(_turnedAway(id)));
+  }
+
+  Future<void> _turnedAway(int id) async {
+    if (_began || id != _listenId || _onEnd == null) return;
+    if (_refusals >= 1) {
+      _end(SpeechEnd.failed);
+      return;
+    }
+    _refusals++;
+    try {
+      await _stt.cancel();
+    } on Object {
+      // Already stopped.
+    }
+    if (id != _listenId || _onEnd == null) return;
+    await _listenClassic();
   }
 
   /// The recognizer's decibels as the 0 to 1 the port gives.
@@ -219,6 +270,8 @@ class SpeechToTextInput implements SpeechInput {
     required bool segmentDone,
   }) {
     if (_onEnd == null) return;
+    _began = true;
+    _startTimer?.cancel();
     final words = _said.add(
       text,
       // A missing confidence is reported as -1; the port says 0.
@@ -245,6 +298,11 @@ class SpeechToTextInput implements SpeechInput {
   );
 
   void _onStatus(String status) {
+    if (status == 'listening') {
+      _began = true;
+      _startTimer?.cancel();
+      return;
+    }
     if (status != 'done' && status != 'notListening') return;
     if (_onEnd == null) return;
     if (_said.isEmpty) {
@@ -320,6 +378,7 @@ class SpeechToTextInput implements SpeechInput {
     final done = _onEnd;
     _onEnd = null;
     _finalGuard?.cancel();
+    _startTimer?.cancel();
     _letGoOfCallMic();
     done?.call(how);
   }
@@ -354,6 +413,7 @@ class SpeechToTextInput implements SpeechInput {
     _onHeard = null;
     _said.clear();
     _finalGuard?.cancel();
+    _startTimer?.cancel();
     final mode = _mic;
     if (_micLive && mode != null) {
       final wasInMic = _inMic;

@@ -24,7 +24,11 @@ class _Rig {
     phone = PhoneRecognizer(
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger,
     )..install();
-    input = SpeechToTextInput(SpeechToText.withMethodChannel());
+    input = SpeechToTextInput(
+      SpeechToText.withMethodChannel(),
+      null,
+      const Duration(milliseconds: 600),
+    );
   }
 
   final FakeAsync async;
@@ -734,6 +738,61 @@ void main() {
       r.settle();
 
       expect(r.levels, [closeTo(0.58, 0.01)]);
+    });
+  });
+
+  // The phone's recognizer can turn a listen away: it still counts itself as
+  // listening after the last session, so it answers false and says nothing.
+  // The plugin ignores that answer, so the app would wait for a listen that
+  // never started, for ever.
+  group('a listen the phone turns away', () {
+    _scenario('it is asked again at once, and that listen is the one heard', (
+      r,
+    ) {
+      r.phone.refuse = 1;
+      r.start();
+      r.wait(700);
+
+      expect(r.phone.refused, 1);
+      expect(r.phone.listens, 1, reason: 'asked again, and accepted');
+      expect(r.phone.listening, isTrue);
+      r.phone.beginningOfSpeech();
+      r.say('play moon', then: 0);
+      r.phone.endOfSpeech();
+      r.phone.finalWords('play moon');
+      r.settle();
+      expect(r.finals.single.text, 'play moon');
+      expect(r.ends, [SpeechEnd.finished]);
+    });
+
+    _scenario('a phone that keeps turning it away ends the listen as failed', (
+      r,
+    ) {
+      r.phone.refuse = 5;
+      r.start();
+      r.wait(3000);
+
+      expect(r.phone.listens, 0);
+      expect(r.ends, [SpeechEnd.failed], reason: 'the app is told, once');
+    });
+
+    _scenario('a listen that did start is not asked again', (r) {
+      r.start();
+      r.wait(3000);
+
+      expect(r.phone.listens, 1);
+      expect(r.phone.refused, 0);
+    });
+
+    _scenario('a listen cancelled while it waits is not asked again', (r) {
+      r.phone.refuse = 1;
+      r.start();
+      r.wait(100);
+      r.cancel();
+      r.wait(3000);
+
+      expect(r.phone.listens, 0);
+      expect(r.ends, isEmpty);
     });
   });
 }

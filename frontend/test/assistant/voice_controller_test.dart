@@ -478,12 +478,31 @@ void main() {
       });
     });
 
-    test('a tap on the listening orb changes nothing', () async {
+    test('a tap on the listening orb that has heard nothing asks the '
+        'recognizer again', () async {
+      // The way out of a listen that went deaf: the orb says listening and
+      // nothing is.
       await rig.open();
       final listens = rig.input.listens;
       await rig.voice.onOrbTap();
+      await rig.settle();
+      expect(rig.phase, OrbPhase.listening);
+      expect(rig.input.listens, listens + 1);
+      expect(rig.input.listening, isTrue);
+    });
+
+    test('a tap while words are being heard changes nothing', () async {
+      await rig.open();
+      rig.input.partial('play munbe');
+      await rig.settle();
+      final listens = rig.input.listens;
+      final cancels = rig.input.cancels;
+      await rig.voice.onOrbTap();
+      await rig.settle();
       expect(rig.phase, OrbPhase.listening);
       expect(rig.input.listens, listens);
+      expect(rig.input.cancels, cancels);
+      expect(rig.state.heard, 'play munbe');
     });
   });
 
@@ -740,6 +759,61 @@ void main() {
       expect(rig.player.queue.map((t) => t.id), [7, 8]);
       expect(rig.player.calls.length, calls, reason: 'no resume over it');
       expect(rig.player.playing, isTrue);
+    });
+  });
+
+  // The phone's speech engine asks for the audio focus itself when it speaks
+  // a line, as the recognizer does when it listens. That is this app, not
+  // another one, and the person must be able to talk once the line is said.
+  group('when the voice takes the audio itself', () {
+    _Rig voiced() {
+      final r = _Rig(
+        timings: const VoiceTimings(
+          recognizerGrab: Duration(milliseconds: 150),
+          focusReturn: Duration(milliseconds: 150),
+          quickEnd: Duration(milliseconds: 200),
+          retry: Duration(milliseconds: 20),
+          retryCap: Duration(milliseconds: 80),
+        ),
+      );
+      addTearDown(r.dispose);
+      r.client.focusAudio = r.audio;
+      r.client.autoFinish = false;
+      r.backend.resolver = (_) => songResolution();
+      return r;
+    }
+
+    test('the line that starts a song is said and the orb listens after '
+        'it', () async {
+      final r = voiced();
+      await r.open();
+      // Past the moment in which a loss is put down to the recognizer.
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      r.input.say('play munbe vaa');
+      await r.settle(2);
+      expect(r.client.speaking, isTrue);
+      expect(r.phase, OrbPhase.speaking, reason: 'not paused by its own voice');
+
+      r.client.finish();
+      await r.settle(2);
+      expect(r.phase, OrbPhase.listening);
+      expect(r.input.listening, isTrue, reason: 'talk again at once');
+    });
+
+    test('a call that takes the audio while the line is said still '
+        'pauses', () async {
+      final r = voiced();
+      await r.open();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      r.input.say('play munbe vaa');
+      await r.settle(2);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(r.client.speaking, isTrue);
+
+      r.audio.takeAudio();
+      await r.settle(2);
+      expect(r.phase, OrbPhase.paused);
+      expect(r.state.orb.reason, PauseReason.audioTaken);
     });
   });
 
