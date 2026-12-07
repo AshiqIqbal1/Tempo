@@ -1,5 +1,5 @@
-name: frontend
-description: "A new Flutter project."
+name: tempo
+description: "Tempo, a self-hosted music player."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.2.0+3
+version: 3.0.0+4
 
 environment:
   sdk: ^3.12.2
@@ -28,26 +28,34 @@ environment:
 # the latest version available on pub.dev. To see which dependencies have newer
 # versions available, run `flutter pub outdated`.
 dependencies:
+  # Launcher icons are hand-built from tool/app_icon (tool/build_app_icon.sh), not generated.
   flutter:
     sdk: flutter
 
-  # The following adds the Cupertino Icons font to your application.
-  # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.8
   just_audio: ^0.10.5
-  audio_waveforms: ^2.0.2
-  http: ^1.2.2
+  http: ^1.5.0
   cached_network_image: ^3.4.1
+  flutter_cache_manager: ^3.4.1
   shared_preferences: ^2.3.3
   audio_service: ^0.18.15                                                 
   audio_session: ^0.1.21
   flutter_riverpod: ^2.6.1
-  google_fonts: ^6.2.1
-  flutter_launcher_icons: ^0.14.3
+  dynamic_color: ^2.1.0
+  connectivity_plus: ^7.3.2
+  flutter_secure_storage: ^11.2.0
+  app_links: ^7.2.2
+  speech_to_text: ^7.5.0
+  flutter_tts: ^4.2.5
+  permission_handler: ^12.0.1
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  fake_async: ^1.3.3
+  just_audio_platform_interface: ^4.6.0
+  yaml: ^3.1.0
+  xml: ^6.6.1
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
@@ -78,29 +86,13 @@ flutter:
   # For details regarding adding assets from package dependencies, see
   # https://flutter.dev/to/asset-from-package
 
-  # To add custom fonts to your application, add a fonts section here,
-  # in this "flutter" section. Each entry in this list should have a
-  # "family" key with the font family name, and a "fonts" key with a
-  # list giving the asset and other descriptors for the font. For
-  # example:
-  # fonts:
-  #   - family: Schyler
-  #     fonts:
-  #       - asset: fonts/Schyler-Regular.ttf
-  #       - asset: fonts/Schyler-Italic.ttf
-  #         style: italic
-  #   - family: Trajan Pro
-  #     fonts:
-  #       - asset: fonts/TrajanPro.ttf
-  #       - asset: fonts/TrajanPro_Bold.ttf
-  #         weight: 700
-  #
-  # For details regarding fonts from package dependencies,
-  # see https://flutter.dev/to/font-from-package
-
-flutter_launcher_icons:
-  android: true
-  ios: true
-  image_path: "assets/icon.png"
-  adaptive_icon_background: "#0A0A0A"
-  adaptive_icon_foreground: "assets/icon.png"
+  # Both families are bundled, variable fonts (wght axis; Inter also has
+  # opsz). Nothing is fetched at runtime. Licences: SIL OFL 1.1, next to
+  # each font file.
+  fonts:
+    - family: Space Grotesk
+      fonts:
+        - asset: assets/fonts/SpaceGrotesk/SpaceGrotesk-Variable.ttf
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter/Inter-Variable.ttf

@@ -15,7 +15,8 @@ profile.cov
 go.work
 go.work.sum
 .env
-backend/tempo.db
+backend/tempo.db*
+backend/transcode-cache/
 
 # Flutter
 .dart_tool/
@@ -23,7 +24,6 @@ backend/tempo.db
 .pub-cache/
 .pub/
 build/
-*.lock
 frontend/.metadata
 frontend/.flutter-plugins*
 
@@ -35,3 +35,7 @@ frontend/.flutter-plugins*
 # Generated
 *.apk
 *.aab
+
+# Python
+__pycache__/
+*.pyc
