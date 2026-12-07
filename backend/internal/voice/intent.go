@@ -92,6 +92,10 @@ type Command struct {
 	// Reason says why Intent is none: "empty", "no target", "mood", "genre",
 	// "similar", "history", "decade", "everyday phrase" or "not a command".
 	Reason string
+	// Whole is set on a "play ... next" command: the same sentence read as a
+	// plain play of everything after "play", for a title that ends in "next"
+	// ("play thank u next"). The resolver prefers it when it names something.
+	Whole *Command
 }
 
 func none(reason string) Command { return Command{Reason: reason} }
@@ -221,7 +225,7 @@ func parse(say string, spoken bool) Command {
 	}
 	if m := addToPlaylistRe.FindStringSubmatch(t); m != nil {
 		switch m[1] {
-		case "queue", "up next", "play queue", "playing queue":
+		case "queue", "up next", "play queue", "playing queue", "repeat", "shuffle", "loop", "random":
 			return none("not a command")
 		}
 		return Command{Intent: IntentAddToPlaylist, Playlist: m[1]}
@@ -234,9 +238,15 @@ func parse(say string, spoken bool) Command {
 			return musicCommand(IntentQueue, m[1], t)
 		}
 	}
-	for _, re := range nextRes {
+	for i, re := range nextRes {
 		if m := re.FindStringSubmatch(t); m != nil {
-			return musicCommand(IntentPlayNext, m[1], t)
+			c := musicCommand(IntentPlayNext, m[1], t)
+			if i == 0 && c.Intent == IntentPlayNext {
+				if w := musicCommand(IntentPlay, strings.TrimPrefix(t, "play "), t); w.Intent == IntentPlay {
+					c.Whole = &w
+				}
+			}
+			return c
 		}
 	}
 	for _, verb := range playVerbs {

@@ -534,7 +534,8 @@ func (db *DB) VerifyMFAChallenge(tokenHash []byte, code MFACode, now time.Time, 
 // password holder cannot fill the table and the person signing in always gets
 // theirs. It returns ErrMFANotEnabled for an account without two-step
 // verification, and ErrPasswordChanged when the account's password hash is no
-// longer passwordHash, the one the sign-in checked the password against.
+// longer passwordHash, the one the sign-in checked the password against, or the
+// account has been disabled since it was read.
 func (db *DB) CreateMFAChallenge(tokenHash []byte, userID int64, passwordHash string, now time.Time) (time.Time, error) {
 	expires := now.Add(MFAChallengeTTL)
 	err := db.inTx(func(tx *sql.Tx) error {

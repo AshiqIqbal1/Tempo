@@ -459,6 +459,35 @@ func TestASignInThatCheckedTheOldPasswordStoresNothing(t *testing.T) {
 	}
 }
 
+// A sign-in that read the account before it was disabled stores nothing once
+// it is: no session to come back when the account is enabled again, and no
+// challenge.
+func TestASignInThatReadTheAccountBeforeItWasDisabledStoresNothing(t *testing.T) {
+	e := newMFAEnv(t)
+	plain := mustUser(t, e.db, "june", models.RoleUser)
+	if err := e.db.SetUserDisabled(plain.ID, true, e.now); err != nil {
+		t.Fatal(err)
+	}
+	s := NewSession{TokenHash: tokenHash("late"), UserID: plain.ID, CreatedAt: e.now, ExpiresAt: e.now.Add(time.Hour)}
+	if ok, err := e.db.CreatePasswordSession(s, "hash-of-june"); ok || !errors.Is(err, ErrPasswordChanged) {
+		t.Errorf("CreatePasswordSession for a disabled account = %v, %v, want false and ErrPasswordChanged", ok, err)
+	}
+	if err := e.db.SetUserDisabled(plain.ID, false, e.now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.db.GetSession(tokenHash("late"), e.now); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("enabling the account again brought back a session (err=%v)", err)
+	}
+
+	e.enroll()
+	if err := e.db.SetUserDisabled(e.user.ID, true, e.now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.CreateMFAChallenge(tokenHash("late-chal"), e.user.ID, "hash-of-alice", e.now); !errors.Is(err, ErrPasswordChanged) {
+		t.Errorf("CreateMFAChallenge for a disabled account: err=%v, want ErrPasswordChanged", err)
+	}
+}
+
 // A sign-in waiting for its code when the password changes is over: the code
 // no longer gets it a session.
 func TestSetPasswordEndsTheSignInsWaitingForACode(t *testing.T) {

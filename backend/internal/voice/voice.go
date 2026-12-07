@@ -233,7 +233,21 @@ func (r *Resolver) resolve(ctx context.Context, userID int64, cmd Command, tr *T
 	case IntentAddToPlaylist:
 		return r.addToPlaylist(ctx, userID, cmd, tr)
 	case IntentPlay, IntentPlayNext, IntentQueue:
-		return r.music(ctx, userID, cmd, tr)
+		res, err := r.music(ctx, userID, cmd, tr)
+		if err != nil || cmd.Whole == nil {
+			return res, err
+		}
+		wtr := *tr
+		whole, err := r.music(ctx, userID, *cmd.Whole, &wtr)
+		if err != nil {
+			return Result{}, err
+		}
+		if whole.Match && (!res.Match || whole.Confidence >= 99 || whole.Confidence > res.Confidence) {
+			wtr.Intent, wtr.Kind = cmd.Whole.Intent.String(), cmd.Whole.Kind.String()
+			*tr = wtr
+			return whole, nil
+		}
+		return res, nil
 	}
 	return Result{}, nil
 }

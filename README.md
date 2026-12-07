@@ -159,7 +159,7 @@ A secret file holds the value alone (a line break after it is fine) and must be 
 
 ### Accounts and multiple users
 
-Every route except `GET /health`, `POST /setup`, `POST /login` and `POST /register` needs a session token in an `Authorization: Bearer <token>` header. That includes streams and cover art. A token is never accepted in the URL.
+Every route except `GET /health`, `POST /setup`, `POST /login`, `POST /api/v1/login/mfa` and `POST /register` needs a session token in an `Authorization: Bearer <token>` header. That includes streams and cover art. A token is never accepted in the URL.
 
 **Roles.** An account is either an `admin` or a `user`. Admins can start library scans (the app's Rescan library), create, disable, re-enable and delete accounts, make invites, and change or delete the shared auto playlists (`2021-2026`, `Audiobooks`). Everyone else can play the library, keep their own playlists, and change their own password. The last enabled admin cannot be deleted or disabled.
 

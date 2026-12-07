@@ -192,6 +192,29 @@ void main() {
       },
     );
 
+    test(
+      'a sentence said while a turn winds down is sent once it ends',
+      () async {
+        rig.backend.script = (_) => _reply('Sure. Playing some rock.');
+        await rig.open();
+        rig.backend.resolveGate = Completer<void>();
+        final chat = rig.container.read(chatControllerProvider.notifier);
+        final first = chat.send('play munbe vaa');
+        await rig.settle();
+        expect(rig.container.read(chatControllerProvider).busy, isTrue);
+
+        rig.input.say('play some rock');
+        await rig.settle();
+        rig.backend.resolveGate!.complete();
+        await first;
+        await rig.settle();
+
+        expect(rig.backend.resolved, ['play munbe vaa', 'play some rock']);
+        expect(rig.backend.requests.last.message, 'play some rock');
+        expect(rig.backend.requests.last.voice, isTrue);
+      },
+    );
+
     test('goes through thinking and speaking on the way', () async {
       final seen = <OrbPhase>[];
       rig.container.listen(voiceControllerProvider, (prev, next) {

@@ -242,6 +242,8 @@ class VoiceCommandRunner {
             await _playlists.create(name) ??
             (throw const BadResponseException());
         made = true;
+      } else if (await _playlists.contains(target, current.id)) {
+        return VoiceRun(line: '${current.title} is already in $name.');
       }
       await _playlists.addTrack(target, current.id);
     } on Object {

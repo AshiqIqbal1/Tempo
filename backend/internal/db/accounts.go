@@ -258,14 +258,15 @@ func (db *DB) UpgradePasswordHash(userID int64, oldHash, newHash string) error {
 }
 
 // checkPasswordHash returns ErrPasswordChanged unless the account's stored
-// password hash is passwordHash, inside tx, and sql.ErrNoRows if there is no
-// such account.
+// password hash is passwordHash and the account is not disabled, inside tx, and
+// sql.ErrNoRows if there is no such account.
 func checkPasswordHash(tx *sql.Tx, userID int64, passwordHash string) error {
 	var stored string
-	if err := tx.QueryRow("SELECT password_hash FROM users WHERE id = ?", userID).Scan(&stored); err != nil {
+	var disabled sql.NullInt64
+	if err := tx.QueryRow("SELECT password_hash, disabled_at FROM users WHERE id = ?", userID).Scan(&stored, &disabled); err != nil {
 		return err
 	}
-	if stored != passwordHash {
+	if stored != passwordHash || disabled.Valid {
 		return ErrPasswordChanged
 	}
 	return nil
@@ -301,7 +302,8 @@ func (db *DB) CreateSession(s NewSession) error {
 // when the account has two-step verification on, so a sign-in can never turn a
 // password into a session for an account that needs a code. It returns
 // ErrPasswordChanged, and stores nothing, when the account's password hash is no
-// longer passwordHash, the one the sign-in checked the password against.
+// longer passwordHash, the one the sign-in checked the password against, or the
+// account has been disabled since it was read.
 //
 // The checks and the insert are one transaction, and writes are serialised, so
 // the insert lands either before a confirmation of two-step verification or a

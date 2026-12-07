@@ -33,6 +33,16 @@ class PlaylistRepository {
     query: {'limit': '$limit', 'offset': '$offset'},
   );
 
+  /// Whether the playlist already holds the track, read a page at a time.
+  Future<bool> contains(int playlistId, int trackId) async {
+    const page = 500;
+    for (var offset = 0; ; offset += page) {
+      final got = await tracks(playlistId, limit: page, offset: offset);
+      if (got.any((t) => t.id == trackId)) return true;
+      if (got.length < page) return false;
+    }
+  }
+
   Future<void> addTrack(int playlistId, int trackId) async {
     await _api.postJson('/playlists/$playlistId/tracks', {'track_id': trackId});
   }
