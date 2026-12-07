@@ -89,12 +89,40 @@ func (a *Router) withPolicy(u models.User) models.User {
 	return u
 }
 
+// confirmActingAdmin is the check every sensitive admin action makes first: the acting
+// admin's own password, asked again, so that a stolen admin session cannot do it
+// silently. It is confirmPassword, with the two refusals that suggest a guessed
+// password (a wrong one, and the sign-in limit) handed to refuse, which logs them
+// in the caller's own words and returns the error to send. A missing or too long
+// password is a plain 400 and is not logged. Resetting someone's two-step
+// verification, making an admin account and setting a password through PATCH all
+// use it, so they ask the same question, count guesses the same way and fail the
+// same way.
+func (a *Router) confirmActingAdmin(r *http.Request, p *principal, password string, refuse func(reason string, err error) error) error {
+	err := a.confirmPassword(r, p, password)
+	if err == nil {
+		return nil
+	}
+	var limited *apiError
+	switch {
+	case err == errWrongPassword:
+		return refuse("wrong_password", err)
+	case errors.As(err, &limited) && limited.status == http.StatusTooManyRequests:
+		return refuse("rate_limited", err)
+	}
+	return err
+}
+
 // mfaReset is POST /api/v1/users/{id}/mfa/reset: an administrator turns off
 // someone's two-step verification, for a person who lost their authenticator and
 // their backup codes. It needs the acting admin's own password, so that a stolen
 // admin session cannot strip anyone's two-step verification silently, and it
 // counts guesses at that password against the sign-in limits, like every other
-// place that asks for a password. It ends all of the target's sessions and
+// place that asks for a password. That holds only because a stolen session has no
+// other way to get a password it knows: making an admin account (POST /users) and
+// setting a password (PATCH /users/{id}) ask for the same password through
+// confirmActingAdmin, and there is no route that promotes an existing account.
+// It ends all of the target's sessions and
 // changes nothing else about the account: not the password, not the role, not
 // whether it is disabled. An account whose setup was never finished has nothing
 // to reset.
@@ -134,14 +162,7 @@ func (a *Router) mfaReset(w http.ResponseWriter, r *http.Request) error {
 	if id == p.user.ID {
 		return ownAccount()
 	}
-	if err := a.confirmPassword(r, p, body.Password); err != nil {
-		var limited *apiError
-		switch {
-		case err == errWrongPassword:
-			return refuse("wrong_password", err)
-		case errors.As(err, &limited) && limited.status == http.StatusTooManyRequests:
-			return refuse("rate_limited", err)
-		}
+	if err := a.confirmActingAdmin(r, p, body.Password, refuse); err != nil {
 		return err
 	}
 	actor := db.AdminActor{UserID: p.user.ID, Session: p.tokenHash, NeedsMFA: a.requireAdminMFA}
