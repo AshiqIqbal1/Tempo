@@ -8,6 +8,7 @@ class MainActivity : AudioServiceActivity() {
         super.configureFlutterEngine(flutterEngine)
         CallsChannel(this).register(flutterEngine)
         SecureScreenChannel(this).register(flutterEngine)
+        WakeMicChannel(this).register(flutterEngine)
         CallMicChannel(this).register(flutterEngine)
     }
 }

@@ -108,3 +108,13 @@ The log line has a `voice` field (true when the app said it was voice mode), and
 ## Timing
 
 In voice mode a sentence that no command reads is also looked up as a title, so it costs what a command costs; a sentence that is only an everyday phrase is left alone before any lookup. Matching adds almost no delay: with the index it takes well under a millisecond, and the full comparison took about 30 ms on a library of 20,000 tracks. Every request writes one log line, `voice resolve`, with the stage that decided it (`none`, `index` or `scan`), the intent, the action, the scores, how many names were scored and the milliseconds spent reading the sentence, searching the index, comparing names and fetching tracks. The log holds no word of what was said and no name from the library.
+
+## Wake word (Android voice mode)
+
+On Android, voice mode waits for "hey Tempo" instead of listening all the time, so the phone's recognizer no longer turns lyrics into commands. The detector is the sherpa-onnx keyword spotter with its 3.3M int8 model (Apache 2.0, about 5 MB in `frontend/assets/wake`, see `NOTICE.md` there). It runs on the phone only: no audio is stored or sent, and no key or account is needed.
+
+- The microphone is recorded from the video call source (`VOICE_COMMUNICATION`) with Android's echo canceller and noise suppressor on when the phone has them, and from the plain microphone if that source cannot be opened (`WakeMicChannel.kt`).
+- On "hey Tempo" the orb gives a light tick, the music dips, the detector lets go of the microphone and the recognizer hears one command (phone commands, then the server, then the assistant, unchanged). Then the music returns and the detector takes the microphone back after a 2 second cooldown.
+- The detector and the recognizer never hold the microphone together. The detector is off while a command runs, while the assistant speaks, during a call, and when voice mode closes or the app goes to the background.
+- Tapping the orb still talks. If the detector cannot load or start, the orb says so once and works by tap.
+- Other platforms have no detector and listen hands free as before.
