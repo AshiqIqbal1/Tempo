@@ -180,6 +180,8 @@ void main() {
 
     expect(dialer.dialed, isEmpty);
     expect(find.byType(VoicePage), findsOneWidget);
-    expect(_text(tester, 'voice-hint'), 'Swipe down to go back to the chat.');
+    // The line that says the call was cancelled is on screen, so the hint says
+    // the orb is listening again.
+    expect(_text(tester, 'voice-hint'), 'Listening. Say what you want next.');
   });
 }
