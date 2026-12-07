@@ -250,5 +250,5 @@ const _ambiguousFamilyWords = {'ma', 'pa', 'ibu', 'bapak', 'nan'};
 /// longer name is only itself when it is one of the ambiguous family words.
 String canonicalNameWord(String word, int count) =>
     count > 1 && _ambiguousFamilyWords.contains(word)
-        ? word
-        : canonicalWord(word);
+    ? word
+    : canonicalWord(word);
