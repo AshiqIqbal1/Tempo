@@ -76,6 +76,7 @@ class VoiceTimings {
     this.retryCap = const Duration(seconds: 5),
     this.duckRelease = const Duration(milliseconds: 1500),
     this.wakeCooldown = const Duration(seconds: 2),
+    this.pauseTolerance = const Duration(milliseconds: 1800),
   });
 
   /// How long after a listen starts a loss of the audio is taken to be the
@@ -110,6 +111,11 @@ class VoiceTimings {
   /// How long a "hey Tempo" is ignored after the orb goes back to waiting: the
   /// tail of the last answer, or the music, must not wake it again.
   final Duration wakeCooldown;
+
+  /// How long the person may be quiet in the middle of a request before it is
+  /// taken to be finished. The phone's recognizer ends its turn after about a
+  /// second, which cut a sentence off at a pause between its words.
+  final Duration pauseTolerance;
 }
 
 final voiceTimingsProvider = Provider<VoiceTimings>(
@@ -713,6 +719,10 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
             onLevel: (level) {
               if (id == _listenId) _set(state.copyWith(level: level));
             },
+            // A pause in the middle of a request does not end it, but a
+            // whole command like "next" is not held back for one.
+            pauseTolerance: _timings.pauseTolerance,
+            actNow: (words) => matchLocalCommand(words) != null,
           )
           .whenComplete(() => _recognizerStarted(id)),
     );

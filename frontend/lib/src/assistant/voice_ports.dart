@@ -58,10 +58,22 @@ abstract class SpeechInput {
   /// the microphone level, 0 to 1, when the recognizer reports it. A final
   /// [SpeechHeard] is followed by exactly one [onEnd]; nothing is delivered
   /// after [cancel].
+  ///
+  /// A phone's recognizer calls a quiet of about a second the end of the turn,
+  /// which cuts a sentence off at a pause between its words. With a
+  /// [pauseTolerance] the listen ends only after the person has been quiet for
+  /// that long since the last word: a recognizer that ends its turn sooner is
+  /// asked to listen again, and what comes after is joined to what came
+  /// before. It also waits longer for the person to start. [actNow] says that
+  /// words are a whole command that needs no more, such as "next": they end
+  /// the listen as soon as the recognizer delivers them, with no wait. The
+  /// default, no tolerance, ends the listen when the recognizer does.
   Future<void> listen({
     required void Function(SpeechHeard heard) onHeard,
     required void Function(SpeechEnd end) onEnd,
     void Function(double level)? onLevel,
+    Duration pauseTolerance = Duration.zero,
+    bool Function(String words)? actNow,
   });
 
   /// Ends the listen and delivers what was heard so far.

@@ -97,6 +97,10 @@ class FakeSpeechInput implements SpeechInput {
   int cancels = 0;
   int stops = 0;
 
+  /// What the last listen was asked for.
+  Duration pauseTolerance = Duration.zero;
+  bool Function(String words)? actNow;
+
   void Function(SpeechHeard)? _onHeard;
   void Function(SpeechEnd)? _onEnd;
   void Function(double)? _onLevel;
@@ -144,8 +148,12 @@ class FakeSpeechInput implements SpeechInput {
     required void Function(SpeechHeard heard) onHeard,
     required void Function(SpeechEnd end) onEnd,
     void Function(double level)? onLevel,
+    Duration pauseTolerance = Duration.zero,
+    bool Function(String words)? actNow,
   }) async {
     listens++;
+    this.pauseTolerance = pauseTolerance;
+    this.actNow = actNow;
     _active = true;
     mic?.inputStart();
     _takeFocus();

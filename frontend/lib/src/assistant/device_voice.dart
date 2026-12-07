@@ -113,6 +113,8 @@ class SpeechToTextInput implements SpeechInput {
     required void Function(SpeechHeard heard) onHeard,
     required void Function(SpeechEnd end) onEnd,
     void Function(double level)? onLevel,
+    Duration pauseTolerance = Duration.zero,
+    bool Function(String words)? actNow,
   }) async {
     _listenId++;
     final id = _listenId;
@@ -123,6 +125,15 @@ class SpeechToTextInput implements SpeechInput {
     _finalGuard?.cancel();
     _startTimer?.cancel();
     _refusals = 0;
+    _tolerance = pauseTolerance;
+    _actNow = actNow;
+    _resetTurn();
+    if (_waitsForQuiet) {
+      // The hard cap: the last moment a listen may still wait for more words,
+      // and the moment it is stopped whatever is going on.
+      _nearCap = Timer(_listenFor - _tolerance, () => _isNearCap = true);
+      _hardCap = Timer(_listenFor, _capReached);
+    }
     if (_micLive) {
       // An earlier listen still holds the microphone.
       _micLive = false;
@@ -142,6 +153,45 @@ class SpeechToTextInput implements SpeechInput {
 
   static const _pauseFor = Duration(seconds: 2);
   static const _listenFor = Duration(seconds: 30);
+
+  /// How long a listen with a pause tolerance waits for the person to start.
+  /// The recognizer is told this as its quiet, so it does not end the turn
+  /// before the app does; the quiet after words is the app's, [_tolerance].
+  static const _startWait = Duration(seconds: 5);
+
+  /// How long the person may be quiet after a word before the turn is over,
+  /// or zero when the recognizer decides.
+  Duration _tolerance = Duration.zero;
+  bool Function(String words)? _actNow;
+  bool get _waitsForQuiet => _tolerance > Duration.zero;
+
+  /// What the recognizer is told is the longest quiet.
+  Duration get _quietFor => _waitsForQuiet ? _startWait : _pauseFor;
+
+  /// Runs while the person is quiet after a word; when it ends the turn is
+  /// over. Restarted by every change of words.
+  Timer? _quiet;
+  Timer? _nearCap;
+  Timer? _hardCap;
+
+  /// Too near the end of the listen to wait for more words.
+  bool _isNearCap = false;
+
+  /// The recognizer ended its turn before the person was done, and the listen
+  /// is open again, waiting for more words or for the quiet to be long enough.
+  bool _lingering = false;
+
+  /// The app asked the recognizer to stop, so its final result is the end.
+  bool _stopRequested = false;
+
+  void _resetTurn() {
+    _quiet?.cancel();
+    _nearCap?.cancel();
+    _hardCap?.cancel();
+    _isNearCap = false;
+    _lingering = false;
+    _stopRequested = false;
+  }
 
   /// Whether this listen should try the video call microphone. When not, says
   /// why in the log.
@@ -168,7 +218,7 @@ class SpeechToTextInput implements SpeechInput {
     try {
       result = await mode.mic.start(
         listener: _micListener,
-        pauseFor: _pauseFor,
+        pauseFor: _quietFor,
         listenFor: _listenFor,
       );
     } on Object {
@@ -209,7 +259,7 @@ class SpeechToTextInput implements SpeechInput {
           cancelOnError: true,
           listenMode: ListenMode.dictation,
           listenFor: _listenFor,
-          pauseFor: _pauseFor,
+          pauseFor: _quietFor,
         ),
       );
     } on Object {
@@ -235,7 +285,12 @@ class SpeechToTextInput implements SpeechInput {
   Future<void> _turnedAway(int id) async {
     if (_began || id != _listenId || _onEnd == null) return;
     if (_refusals >= 1) {
-      _end(SpeechEnd.failed);
+      // A listen that waits for more words has some to hand over.
+      if (_lingering) {
+        _deliverFinal();
+      } else {
+        _end(SpeechEnd.failed);
+      }
       return;
     }
     _refusals++;
@@ -272,6 +327,7 @@ class SpeechToTextInput implements SpeechInput {
     if (_onEnd == null) return;
     _began = true;
     _startTimer?.cancel();
+    final before = _said.text;
     final words = _said.add(
       text,
       // A missing confidence is reported as -1; the port says 0.
@@ -279,15 +335,103 @@ class SpeechToTextInput implements SpeechInput {
       segmentDone: segmentDone,
     );
     if (isFinal) {
-      _deliverFinal();
+      if (_shouldWait()) {
+        _linger();
+      } else {
+        _deliverFinal();
+      }
       return;
     }
     // A blank result says nothing new.
     if (!words) return;
+    // Words after the recognizer ended its turn: the person went on.
+    if (_lingering) {
+      _lingering = false;
+      _stopRequested = false;
+    }
+    if (_said.text != before) _startQuiet();
     // A result after the recognizer said it stopped means it is still going:
     // the wait for a final starts over from this result.
     if (_finalGuard?.isActive ?? false) _waitForFinal();
     _onHeard?.call(_heard(isFinal: false));
+  }
+
+  /// The person said something new: the quiet that ends the turn starts over.
+  void _startQuiet() {
+    if (!_waitsForQuiet) return;
+    _quiet?.cancel();
+    _quiet = Timer(_tolerance, _quietEnough);
+  }
+
+  /// The final result arrived, and the person may not be done: the recognizer
+  /// ended its turn on its own, before the quiet was as long as the tolerance,
+  /// with words that are not a whole command, and there is time to wait.
+  bool _shouldWait() =>
+      _waitsForQuiet &&
+      !_stopRequested &&
+      !_isNearCap &&
+      !_said.isEmpty &&
+      (_quiet?.isActive ?? false) &&
+      !(_actNow?.call(_said.text) ?? false);
+
+  /// Keeps the listen open past the recognizer's end of turn: the caption keeps
+  /// its words, and the recognizer listens again for what follows.
+  void _linger() {
+    _lingering = true;
+    _finalGuard?.cancel();
+    _onHeard?.call(_heard(isFinal: false));
+    unawaited(_resume(_listenId));
+  }
+
+  /// Opens the recognizer again, the way the listen began, for the rest of the
+  /// sentence. What it hears is joined to what was heard.
+  Future<void> _resume(int id) async {
+    bool gone() => id != _listenId || !_lingering || _onEnd == null;
+    final mode = _mic;
+    _refusals = 0;
+    if (_inMic && mode != null) {
+      _inMic = false;
+      _micLive = false;
+      try {
+        await mode.mic.cancel();
+      } on Object {
+        // Already let go.
+      }
+    } else {
+      try {
+        await _stt.cancel();
+      } on Object {
+        // Already stopped.
+      }
+    }
+    if (gone()) return;
+    if (_wantCallMic()) {
+      if (await _startCallMic(id)) return;
+      if (gone()) return;
+    }
+    await _listenClassic();
+  }
+
+  /// The person has been quiet for the tolerance: the turn is over.
+  void _quietEnough() {
+    if (_onEnd == null) return;
+    if (_lingering) {
+      _deliverFinal();
+      return;
+    }
+    _stopRequested = true;
+    unawaited(stop());
+  }
+
+  /// The hard cap: the listen is over, with what was said.
+  void _capReached() {
+    if (_onEnd == null) return;
+    if (_lingering) {
+      _deliverFinal();
+      return;
+    }
+    _stopRequested = true;
+    unawaited(stop());
   }
 
   SpeechHeard _heard({required bool isFinal}) => SpeechHeard(
@@ -305,6 +449,9 @@ class SpeechToTextInput implements SpeechInput {
     }
     if (status != 'done' && status != 'notListening') return;
     if (_onEnd == null) return;
+    // The listen was opened again for more words: the end of the session
+    // before it is not the end of the listen.
+    if (_lingering) return;
     if (_said.isEmpty) {
       _end(SpeechEnd.nothingHeard);
       return;
@@ -352,7 +499,9 @@ class SpeechToTextInput implements SpeechInput {
         error == 'error_no_match' ||
         error == 'error_speech_timeout' ||
         error == 'error_busy';
-    if (quiet) {
+    // A listen that waits for more words has some to hand over, whatever
+    // went wrong with the second session.
+    if (quiet || (_lingering && !_said.isEmpty)) {
       // The recognizer gave up, not broke. Words it heard before are still what
       // was said.
       _deliverFinal();
@@ -379,6 +528,7 @@ class SpeechToTextInput implements SpeechInput {
     _onEnd = null;
     _finalGuard?.cancel();
     _startTimer?.cancel();
+    _resetTurn();
     _letGoOfCallMic();
     done?.call(how);
   }
@@ -414,6 +564,7 @@ class SpeechToTextInput implements SpeechInput {
     _said.clear();
     _finalGuard?.cancel();
     _startTimer?.cancel();
+    _resetTurn();
     final mode = _mic;
     if (_micLive && mode != null) {
       final wasInMic = _inMic;

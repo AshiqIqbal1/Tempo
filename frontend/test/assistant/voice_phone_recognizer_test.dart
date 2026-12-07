@@ -32,6 +32,9 @@ const _timings = VoiceTimings(
   retry: Duration(milliseconds: 20),
   retryCap: Duration(milliseconds: 80),
   duckRelease: Duration(milliseconds: 60),
+  // These follow the recognizer's own end of turn; the pause tolerance has its
+  // tests in speech_input_test.dart and voice_phone_recognizer_test.dart.
+  pauseTolerance: Duration.zero,
 );
 
 class _Rig {

@@ -56,11 +56,15 @@ class _Rig {
   void wait(int ms) => async.elapse(Duration(milliseconds: ms));
 
   /// Opens a listen: initialize, then listen.
-  void start({bool listen = true}) {
+  void start({
+    bool listen = true,
+    Duration tolerance = Duration.zero,
+    bool Function(String words)? actNow,
+  }) {
     unawaited(input.initialize());
     settle();
     if (listen) {
-      this.listen();
+      this.listen(tolerance: tolerance, actNow: actNow);
       phone.beginningOfSpeech();
     }
   }
@@ -68,14 +72,27 @@ class _Rig {
   void listen({
     void Function(SpeechHeard)? onHeard,
     void Function(SpeechEnd)? onEnd,
+    Duration tolerance = Duration.zero,
+    bool Function(String words)? actNow,
   }) {
     unawaited(
       input.listen(
         onHeard: onHeard ?? _onHeard,
         onEnd: onEnd ?? _onEnd,
         onLevel: levels.add,
+        pauseTolerance: tolerance,
+        actNow: actNow,
       ),
     );
+    settle();
+  }
+
+  /// The phone's recognizer decides on its own that the person is done, as it
+  /// does after about a second of quiet: it sends the final result and the
+  /// listen is over on its side.
+  void recognizerEndsTurn(String words) {
+    phone.finalWords(words);
+    phone.stopsListening();
     settle();
   }
 
@@ -119,8 +136,218 @@ void _scenario(String name, void Function(_Rig r) body) {
   });
 }
 
+const _tolerance = Duration(milliseconds: 1800);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  // Voice mode's command listen: the person may pause in the middle of a
+  // sentence. The phone's recognizer calls a quiet of about a second the end of
+  // the turn and sends its final result, so a listen that took that as the end
+  // cut the sentence off ("play moon", then nothing of what came after).
+  group('a pause in the middle of a sentence', () {
+    _scenario('P1 the recognizer ends its turn mid-sentence: the listen goes '
+        'on and the rest of the sentence is heard', (r) {
+      r.start(tolerance: _tolerance);
+      r.say('play', then: 200);
+      r.say('play moon', then: 0);
+      r.wait(1200);
+      r.recognizerEndsTurn('play moon');
+
+      expect(r.ends, isEmpty, reason: 'the person has not finished');
+      expect(r.finals, isEmpty);
+      expect(r.phone.listens, 2, reason: 'the phone is asked to listen again');
+      expect(r.phone.listening, isTrue);
+
+      r.phone.beginningOfSpeech();
+      r.say('river', then: 200);
+      r.say('river tonight', then: 0);
+      r.wait(1200);
+      r.recognizerEndsTurn('river tonight');
+      r.wait(1000);
+
+      expect(r.finals, hasLength(1));
+      expect(r.finals.single.text, 'play moon river tonight');
+      expect(r.ends, [SpeechEnd.finished]);
+      expect(r.log.last, 'end: finished');
+    });
+
+    _scenario('P2 the words are acted on once the person has been quiet for '
+        'the tolerance, not before', (r) {
+      r.start(tolerance: _tolerance);
+      r.say('play moon river', then: 0);
+      r.wait(1200);
+      r.recognizerEndsTurn('play moon river');
+      r.wait(400);
+      expect(r.finals, isEmpty, reason: '1.6 s after the last word');
+
+      r.wait(400);
+      expect(r.finals, hasLength(1), reason: '2.0 s after the last word');
+      expect(r.finals.single.text, 'play moon river');
+      expect(r.ends, [SpeechEnd.finished]);
+    });
+
+    _scenario('P3 the listen stays open when the recognizer ends its turn and '
+        'the person says nothing more: the caption keeps the words', (r) {
+      r.start(tolerance: _tolerance);
+      r.say('play moon river', then: 0);
+      r.wait(1200);
+      r.recognizerEndsTurn('play moon river');
+      r.wait(100);
+
+      expect(r.texts.last, 'play moon river');
+      expect(r.heard.last.isFinal, isFalse);
+    });
+
+    _scenario('P4 a recognizer that does not end by itself is stopped by the '
+        'app after the tolerance of quiet', (r) {
+      r.start(tolerance: _tolerance);
+      r.say('play moon river', then: 0);
+      r.wait(1700);
+      expect(r.phone.stops, 0);
+      r.wait(200);
+      expect(r.phone.stops, 1, reason: 'the app ends the turn itself');
+      r.phone.finalWords('play moon river');
+      r.settle();
+
+      expect(r.finals.single.text, 'play moon river');
+      expect(r.ends, [SpeechEnd.finished]);
+    });
+
+    _scenario('P5 words that keep coming keep the app from stopping the '
+        'listen', (r) {
+      r.start(tolerance: _tolerance);
+      r.say('play', then: 1500);
+      r.say('play moon', then: 1500);
+      r.say('play moon river', then: 1500);
+      r.say('play moon river tonight', then: 1500);
+
+      expect(r.phone.stops, 0);
+      expect(r.ends, isEmpty);
+    });
+
+    _scenario('P6 a quick command is acted on at once', (r) {
+      r.start(
+        tolerance: _tolerance,
+        actNow: (words) => words == 'next' || words == 'pause',
+      );
+      r.say('next', then: 0);
+      r.recognizerEndsTurn('next');
+
+      expect(r.finals, hasLength(1));
+      expect(r.finals.single.text, 'next');
+      expect(r.ends, [SpeechEnd.finished]);
+      expect(r.phone.listens, 1, reason: 'no listen is opened for more');
+    });
+
+    _scenario('P7 a quick command said in the quiet of the app ending the '
+        'turn is also acted on at once', (r) {
+      r.start(tolerance: _tolerance, actNow: (words) => words == 'next');
+      r.say('next', then: 0);
+      r.wait(1800);
+      expect(r.phone.stops, 1);
+      r.phone.finalWords('next');
+      r.settle();
+
+      expect(r.finals.single.text, 'next');
+      expect(r.ends, [SpeechEnd.finished]);
+    });
+
+    _scenario('P8 the person speaks a long sentence in three pieces', (r) {
+      r.start(tolerance: _tolerance);
+      r.say('play', then: 0);
+      r.say('play moon river', then: 0);
+      r.wait(1200);
+      r.recognizerEndsTurn('play moon river');
+      r.wait(500);
+      r.phone.beginningOfSpeech();
+      r.say('and then', then: 0);
+      r.say('and then add', then: 0);
+      r.wait(1200);
+      r.recognizerEndsTurn('and then add');
+      r.wait(500);
+      r.phone.beginningOfSpeech();
+      r.say('something slow', then: 0);
+      r.wait(1200);
+      r.recognizerEndsTurn('something slow');
+      r.wait(2000);
+
+      expect(r.finals, hasLength(1));
+      expect(
+        r.finals.single.text,
+        'play moon river and then add something slow',
+      );
+      expect(r.ends, [SpeechEnd.finished]);
+    });
+
+    _scenario('P9 the listen has a hard cap: a turn the recognizer ends too '
+        'near the cap to wait for more is delivered at once', (r) {
+      r.start(tolerance: _tolerance);
+      // The person goes on for most of the listen, a word every second.
+      for (var i = 0; i < 28; i++) {
+        r.phone.partial('play moon river ${'and ' * (i + 1)}'.trim());
+        r.settle();
+        r.wait(1000);
+      }
+      r.wait(500);
+      r.phone.partial('play moon river and again');
+      r.settle();
+      r.wait(500);
+      // 29 s in: waiting 1.8 s after the last word would pass the 30 s cap.
+      r.recognizerEndsTurn('play moon river and again');
+
+      expect(r.finals, hasLength(1));
+      expect(r.ends, [SpeechEnd.finished]);
+    });
+
+    _scenario('P10 a listen with no tolerance ends on the final, as before', (
+      r,
+    ) {
+      r.start();
+      r.say('play moon river', then: 0);
+      r.recognizerEndsTurn('play moon river');
+
+      expect(r.finals, hasLength(1));
+      expect(r.ends, [SpeechEnd.finished]);
+      expect(r.phone.listens, 1);
+    });
+
+    _scenario('P11 cancelling while the listen waits for more drops it', (r) {
+      r.start(tolerance: _tolerance);
+      r.say('play moon river', then: 0);
+      r.wait(1200);
+      r.recognizerEndsTurn('play moon river');
+      r.cancel();
+      r.wait(10000);
+
+      expect(r.ends, isEmpty);
+      expect(r.finals, isEmpty);
+    });
+  });
+
+  // Before the person has said anything the listen waits longer than the quiet
+  // allowed in the middle of a sentence.
+  group('the wait before the person starts', () {
+    _scenario('W1 the phone is told to wait longer than the pause tolerance', (
+      r,
+    ) {
+      r.start(tolerance: _tolerance);
+
+      expect(r.phone.pauseForMs, greaterThan(_tolerance.inMilliseconds));
+    });
+
+    _scenario('W2 a person who starts after three seconds is heard', (r) {
+      r.start(tolerance: _tolerance);
+      r.wait(3000);
+      expect(r.phone.stops, 0, reason: 'still waiting for the person to start');
+      r.phone.beginningOfSpeech();
+      r.say('next', then: 0);
+      r.recognizerEndsTurn('play next');
+      r.wait(2500);
+
+      expect(r.finals.single.text, 'play next');
+    });
+  });
 
   group('one phrase', () {
     _scenario('S1 growing partials then the final: the words are the phrase', (

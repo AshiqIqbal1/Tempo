@@ -44,10 +44,18 @@ class _ManualInput extends FakeSpeechInput {
     required void Function(SpeechHeard heard) onHeard,
     required void Function(SpeechEnd end) onEnd,
     void Function(double level)? onLevel,
+    Duration pauseTolerance = Duration.zero,
+    bool Function(String words)? actNow,
   }) {
     this.onHeard = onHeard;
     this.onEnd = onEnd;
-    return super.listen(onHeard: onHeard, onEnd: onEnd, onLevel: onLevel);
+    return super.listen(
+      onHeard: onHeard,
+      onEnd: onEnd,
+      onLevel: onLevel,
+      pauseTolerance: pauseTolerance,
+      actNow: actNow,
+    );
   }
 }
 
