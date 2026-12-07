@@ -50,6 +50,8 @@ class _Rig {
       promptRefused: () => refused,
       markRefused: () => refused = true,
       placeDirectly: () => direct,
+      phoneAsked: () => phoneAsked,
+      markPhoneAsked: () => phoneAsked = true,
       readTimeout: const Duration(milliseconds: 80),
     );
   }
@@ -63,6 +65,9 @@ class _Rig {
 
   /// The Settings switch "Place calls without opening the phone app".
   bool direct = false;
+
+  /// Whether the Phone permission has been explained and asked before.
+  bool phoneAsked = false;
 
   Future<CallOutcome?> say(String sentence, {int messageId = 7}) {
     final request = readCallPhrase(sentence)!;
@@ -1010,120 +1015,319 @@ void main() {
     final shortCode = contactEntry('Help Line', const [
       ContactNumber(number: '13 11 14', label: mobile),
     ]);
+    final ibu = contactEntry('Ibu', const [
+      ContactNumber(number: '0400 000 181', label: mobile),
+    ]);
+    final mama = contactEntry('Mama', const [
+      ContactNumber(number: '0400 000 182', label: mobile),
+    ]);
+    final amma = contactEntry('Amma', const [
+      ContactNumber(number: '0400 000 183', label: mobile),
+    ]);
 
-    _Rig directRig({bool allowed = true, bool playing = false}) {
-      final r = _Rig(contacts: [...phoneBook, tripleZero, shortCode]);
+    _Rig directRig({
+      bool allowed = true,
+      bool playing = false,
+      bool asked = true,
+    }) {
+      final r = _Rig(
+        contacts: [...phoneBook, tripleZero, shortCode, ibu, mama, amma],
+      );
       r.direct = true;
       r.dialer.callAllowed = allowed;
       r.playing = playing;
+      r.phoneAsked = asked;
       return r;
     }
 
-    test('with the switch on the Call question is still asked first', () async {
-      final r = directRig(playing: true);
-      final out = (await r.say('call Mum'))!;
-      expect(out.end, CallEnd.asks);
-      expect(out.prompt, isA<CallConfirm>());
-      expect(r.dialer.called, isEmpty);
-      expect(r.dialer.dialed, isEmpty);
-      expect(r.log, isEmpty, reason: 'nothing is paused before the yes');
+    group('a sure match rings at once', () {
+      test('no question, no dialer: the phone is called', () async {
+        final r = directRig(playing: true);
+        final out = (await r.say('call Mum'))!;
+        expect(out.end, CallEnd.opened);
+        expect(out.how, CallHow.direct);
+        expect(out.name, 'Mum');
+        expect(out.line, 'Calling Mum.');
+        expect(out.note, 'Calling Mum');
+        expect(out.prompt, isNull);
+        expect(r.runner.prompt, isNull);
+        expect(r.dialer.called, ['0400000111']);
+        expect(r.dialer.dialed, isEmpty);
+        expect(r.log, ['pause', 'direct']);
+        expect(r.playing, isFalse, reason: 'the music stays paused');
+      });
+
+      test('call Ibu rings Ibu and offers nobody else', () async {
+        final r = directRig();
+        final out = (await r.say('call Ibu'))!;
+        expect(out.end, CallEnd.opened);
+        expect(out.line, 'Calling Ibu.');
+        expect(r.dialer.called, ['0400000181']);
+        expect(r.runner.prompt, isNull);
+      });
+
+      test('the number given is digits and a plus only', () async {
+        final r = directRig();
+        await r.say('call Dad');
+        expect(r.dialer.called, ['+61400000121']);
+      });
+
+      test('the number of the label that was asked for is called', () async {
+        final r = directRig();
+        final out = (await r.say('call Mum on work'))!;
+        expect(out.how, CallHow.direct);
+        expect(r.dialer.called, ['0255500113']);
+      });
+
+      test('the voice hand-off runs before the call is placed', () async {
+        final r = directRig(playing: true);
+        final request = readCallPhrase('call Mum')!;
+        await r.runner.start(
+          request,
+          messageId: 7,
+          beforeLaunch: () async => r.log.add('let go'),
+        );
+        expect(r.log, ['pause', 'let go', 'direct']);
+      });
+
+      test('the name said after "Who should I call?" rings at once', () async {
+        final r = directRig();
+        final ask = (await r.say('call'))!.prompt!;
+        final out = (await r.runner.continueWho(
+          ask.id,
+          readCallPhrase('call Dad')!,
+          messageId: 8,
+        ))!;
+        expect(out.how, CallHow.direct);
+        expect(r.dialer.called, ['+61400000121']);
+      });
+
+      test('the Contacts explanation leads on to the call', () async {
+        final r = _Rig(status: ContactsStatus.denied);
+        r.direct = true;
+        r.phoneAsked = true;
+        r.dialer.callAllowed = true;
+        final ask = (await r.say('call Mum'))!.prompt as CallExplain;
+        final out = (await r.runner.continueCall(ask.id, messageId: 8))!;
+        expect(out.how, CallHow.direct);
+        expect(r.dialer.called, ['0400000111']);
+      });
     });
 
-    test('a yes places the call with no dialer, and says so', () async {
-      final r = directRig(playing: true);
-      final p = (await r.say('call Mum'))!.prompt as CallConfirm;
-      final out = (await r.runner.confirm(p.id))!;
-      expect(out.end, CallEnd.opened);
-      expect(out.how, CallHow.direct);
-      expect(out.name, 'Mum');
-      expect(out.line, 'Calling Mum.');
-      expect(out.note, 'Calling Mum');
-      expect(r.dialer.called, ['0400000111']);
-      expect(r.dialer.dialed, isEmpty);
-      expect(r.log, ['pause', 'direct']);
-      expect(r.playing, isFalse, reason: 'the music stays paused');
-    });
+    group('it still asks when it is not sure', () {
+      test('with the switch off the Call question is asked', () async {
+        final r = directRig(playing: true)..direct = false;
+        final out = (await r.say('call Mum'))!;
+        expect(out.end, CallEnd.asks);
+        expect(out.line, 'Call Mum, mobile?');
+        expect(r.dialer.called, isEmpty);
+        expect(r.dialer.dialed, isEmpty);
+        expect(r.log, isEmpty, reason: 'nothing is paused before the yes');
+        final p = out.prompt as CallConfirm;
+        final done = (await r.runner.confirm(p.id))!;
+        expect(done.how, CallHow.dialer);
+        expect(done.line, 'Opened the phone app for Mum.');
+        expect(r.dialer.dialed, ['0400000111']);
+        expect(r.dialer.called, isEmpty);
+        expect(r.log, ['pause', 'dial']);
+      });
 
-    test('the number given is digits and a plus only', () async {
-      final r = directRig();
-      final p = (await r.say('call Dad'))!.prompt as CallConfirm;
-      await r.runner.confirm(p.id);
-      expect(r.dialer.called, ['+61400000121']);
-    });
+      test('a guess is asked before it rings', () async {
+        final r = directRig();
+        final out = (await r.say('call Don'))!;
+        expect(out.end, CallEnd.asks);
+        expect(out.prompt, isA<CallConfirm>());
+        expect(r.dialer.called, isEmpty);
+      });
 
-    test('a tap on a card places the call directly too', () async {
-      final r = directRig();
-      final p = (await r.say('call John'))!.prompt as CallChoose;
-      final at = p.options.indexWhere((o) => o.name == 'John Baker');
-      final out = (await r.runner.choose(p.id, at, messageId: 8))!;
-      expect(out.how, CallHow.direct);
-      expect(out.line, 'Calling John Baker.');
-      expect(r.dialer.called, ['0400000132']);
-      expect(r.dialer.dialed, isEmpty);
-    });
+      test('another country is asked before it rings', () async {
+        final r = directRig();
+        final out = (await r.say('call Aunt Beatrix'))!;
+        expect(out.end, CallEnd.asks);
+        final p = out.prompt as CallConfirm;
+        expect(p.international, isTrue);
+        expect(r.dialer.called, isEmpty);
+        final done = (await r.runner.confirm(p.id))!;
+        expect(done.how, CallHow.direct);
+        expect(r.dialer.called, ['+442079460001']);
+      });
 
-    test('a spoken choice still asks, then calls on the yes', () async {
-      final r = directRig();
-      final p = (await r.say('call John'))!.prompt as CallChoose;
-      final at = p.options.indexWhere((o) => o.name == 'John Chen');
-      final ask = (await r.runner.choose(
-        p.id,
-        at,
-        thenConfirm: true,
-        messageId: 8,
-      ))!;
-      expect(ask.end, CallEnd.asks);
-      expect(r.dialer.called, isEmpty);
-      final out = (await r.runner.confirm(ask.prompt!.id))!;
-      expect(out.how, CallHow.direct);
-      expect(r.dialer.called, ['0400000133']);
-    });
+      test('several people are asked which, and a tap rings', () async {
+        final r = directRig();
+        final p = (await r.say('call John'))!.prompt as CallChoose;
+        expect(r.dialer.called, isEmpty);
+        final at = p.options.indexWhere((o) => o.name == 'John Baker');
+        final out = (await r.runner.choose(p.id, at, messageId: 8))!;
+        expect(out.how, CallHow.direct);
+        expect(out.line, 'Calling John Baker.');
+        expect(r.dialer.called, ['0400000132']);
+        expect(r.dialer.dialed, isEmpty);
+      });
 
-    test('the voice hand-off runs before the call is placed', () async {
-      final r = directRig(playing: true);
-      final p = (await r.say('call Mum'))!.prompt as CallConfirm;
-      await r.runner.confirm(
-        p.id,
-        beforeLaunch: () async => r.log.add('let go'),
+      test('a person picked in words rings with no second question', () async {
+        final r = directRig();
+        final p = (await r.say('call John'))!.prompt as CallChoose;
+        final at = p.options.indexWhere((o) => o.name == 'John Chen');
+        final out = (await r.runner.choose(
+          p.id,
+          at,
+          thenConfirm: true,
+          messageId: 8,
+        ))!;
+        expect(out.end, CallEnd.opened);
+        expect(out.how, CallHow.direct);
+        expect(r.dialer.called, ['0400000133']);
+      });
+
+      test(
+        'a person picked in words is asked when the switch is off',
+        () async {
+          final r = directRig()..direct = false;
+          final p = (await r.say('call John'))!.prompt as CallChoose;
+          final at = p.options.indexWhere((o) => o.name == 'John Chen');
+          final ask = (await r.runner.choose(
+            p.id,
+            at,
+            thenConfirm: true,
+            messageId: 8,
+          ))!;
+          expect(ask.end, CallEnd.asks);
+          expect(r.dialer.called, isEmpty);
+          expect(r.dialer.dialed, isEmpty);
+        },
       );
-      expect(r.log, ['pause', 'let go', 'direct']);
+
+      test('which number is asked when a person has two', () async {
+        final r = directRig();
+        final out = (await r.say('call Priya'))!;
+        expect(out.end, CallEnd.asks);
+        expect(out.prompt, isA<CallChoose>());
+        expect(r.dialer.called, isEmpty);
+      });
     });
 
-    test('with the switch off the dialer opens, as before', () async {
-      final r = directRig(playing: true)..direct = false;
-      final p = (await r.say('call Mum'))!.prompt as CallConfirm;
-      final out = (await r.runner.confirm(p.id))!;
-      expect(out.how, CallHow.dialer);
-      expect(out.line, 'Opened the phone app for Mum.');
-      expect(out.note, 'Opened the phone app for Mum');
-      expect(r.dialer.dialed, ['0400000111']);
-      expect(r.dialer.called, isEmpty);
-      expect(r.log, ['pause', 'dial']);
-    });
+    group('the Phone permission', () {
+      test('is asked once, with an explanation first', () async {
+        final r = directRig(allowed: false, asked: false, playing: true);
+        final out = (await r.say('call Ibu'))!;
+        expect(out.end, CallEnd.asks);
+        final p = out.prompt as CallPhoneExplain;
+        expect(out.line, phoneExplainLine);
+        expect(p.messageId, 7);
+        expect(r.dialer.permissionRequests, 0, reason: 'explained first');
+        expect(r.dialer.called, isEmpty);
+        expect(r.dialer.dialed, isEmpty);
+        expect(r.log, isEmpty, reason: 'nothing is paused while it waits');
+        expect(r.phoneAsked, isTrue);
+        expect(r.runner.prompt, same(p));
+      });
 
-    test('the switch is read when the call is placed, not before', () async {
-      final r = directRig()..direct = false;
-      final p = (await r.say('call Mum'))!.prompt as CallConfirm;
-      r.direct = true;
-      final out = (await r.runner.confirm(p.id))!;
-      expect(out.how, CallHow.direct);
-      final q = (await r.say('call Dad'))!.prompt as CallConfirm;
-      r.direct = false;
-      expect((await r.runner.confirm(q.id))!.how, CallHow.dialer);
+      test('allowed on the prompt: the call is placed', () async {
+        final r = directRig(allowed: false, asked: false, playing: true);
+        r.dialer.permissionAnswer = true;
+        final p = (await r.say('call Ibu'))!.prompt as CallPhoneExplain;
+        final out = (await r.runner.continuePhone(p.id))!;
+        expect(r.dialer.permissionRequests, 1);
+        expect(out.end, CallEnd.opened);
+        expect(out.how, CallHow.direct);
+        expect(out.line, 'Calling Ibu.');
+        expect(r.dialer.called, ['0400000181']);
+        expect(r.dialer.dialed, isEmpty);
+        expect(r.log, ['pause', 'direct']);
+      });
+
+      test(
+        'the voice hand-off runs after the prompt, before the call',
+        () async {
+          final r = directRig(allowed: false, asked: false);
+          final p = (await r.say('call Ibu'))!.prompt as CallPhoneExplain;
+          await r.runner.continuePhone(
+            p.id,
+            beforeLaunch: () async => r.log.add('let go'),
+          );
+          expect(r.log, ['let go', 'direct']);
+        },
+      );
+
+      test('refused on the prompt: the dialer opens, and it says so', () async {
+        final r = directRig(allowed: false, asked: false, playing: true);
+        r.dialer.permissionAnswer = false;
+        final p = (await r.say('call Ibu'))!.prompt as CallPhoneExplain;
+        final out = (await r.runner.continuePhone(p.id))!;
+        expect(out.end, CallEnd.opened);
+        expect(out.how, CallHow.fellBack);
+        expect(
+          out.line,
+          "I couldn't place the call directly, so I opened the phone app for Ibu.",
+        );
+        expect(r.dialer.called, isEmpty);
+        expect(r.dialer.dialed, ['0400000181']);
+        expect(r.log, ['pause', 'dial']);
+      });
+
+      test('is not asked a second time: the dialer opens at once', () async {
+        final r = directRig(allowed: false, asked: true);
+        final out = (await r.say('call Ibu'))!;
+        expect(out.end, CallEnd.opened);
+        expect(out.how, CallHow.fellBack);
+        expect(r.dialer.permissionRequests, 0);
+        expect(r.dialer.dialed, ['0400000181']);
+        expect(r.dialer.called, isEmpty);
+      });
+
+      test('is not asked when the switch is off', () async {
+        final r = directRig(allowed: false, asked: false)..direct = false;
+        final out = (await r.say('call Ibu'))!;
+        expect(out.prompt, isA<CallConfirm>());
+        final done = (await r.runner.confirm(out.prompt!.id))!;
+        expect(done.how, CallHow.dialer);
+        expect(r.dialer.permissionRequests, 0);
+        expect(r.phoneAsked, isFalse);
+      });
+
+      test('is not asked for an emergency number', () async {
+        final r = directRig(allowed: false, asked: false);
+        final out = (await r.say('call Ambulance'))!;
+        expect(out.how, CallHow.dialer);
+        expect(out.prompt, isNull);
+        expect(r.dialer.permissionRequests, 0);
+        expect(r.dialer.dialed, ['000']);
+        expect(r.phoneAsked, isFalse);
+      });
+
+      test(
+        'a no to the explanation drops the call and dials nothing',
+        () async {
+          final r = directRig(allowed: false, asked: false, playing: true);
+          final p = (await r.say('call Ibu'))!.prompt as CallPhoneExplain;
+          final out = r.runner.cancel()!;
+          expect(out.end, CallEnd.stopped);
+          expect(r.dialer.permissionRequests, 0);
+          expect(r.dialer.called, isEmpty);
+          expect(r.dialer.dialed, isEmpty);
+          expect(await r.runner.continuePhone(p.id), isNull);
+        },
+      );
+
+      test('an old question cannot be answered twice', () async {
+        final r = directRig(allowed: false, asked: false);
+        final p = (await r.say('call Ibu'))!.prompt as CallPhoneExplain;
+        final both = await Future.wait([
+          r.runner.continuePhone(p.id),
+          r.runner.continuePhone(p.id),
+        ]);
+        expect(both.where((o) => o != null), hasLength(1));
+        expect(r.dialer.permissionRequests, 1);
+      });
     });
 
     test(
       'a permission taken back falls back to the dialer, and says so',
       () async {
         final r = directRig(allowed: false, playing: true);
-        final p = (await r.say('call Mum'))!.prompt as CallConfirm;
-        final out = (await r.runner.confirm(p.id))!;
+        final out = (await r.say('call Mum'))!;
         expect(out.end, CallEnd.opened);
         expect(out.how, CallHow.fellBack);
-        expect(
-          out.line,
-          "I couldn't place the call directly, so I opened the phone app for Mum.",
-        );
         expect(
           out.note,
           "Couldn't place the call directly, opened the phone app for Mum",
@@ -1142,8 +1346,7 @@ void main() {
     test('a call that fails falls back to the dialer, and says so', () async {
       final r = directRig(playing: true);
       r.dialer.callError = const DialerUnavailable();
-      final p = (await r.say('call Mum'))!.prompt as CallConfirm;
-      final out = (await r.runner.confirm(p.id))!;
+      final out = (await r.say('call Mum'))!;
       expect(out.how, CallHow.fellBack);
       expect(out.line, contains('opened the phone app for Mum'));
       expect(r.dialer.dialed, ['0400000111']);
@@ -1155,8 +1358,7 @@ void main() {
       () async {
         final r = directRig();
         r.dialer.callError = StateError('Mum +61400000111');
-        final p = (await r.say('call Mum'))!.prompt as CallConfirm;
-        final out = (await r.runner.confirm(p.id))!;
+        final out = (await r.say('call Mum'))!;
         expect(out.how, CallHow.fellBack);
         expect(out.line, isNot(contains('StateError')));
         expect(out.line, isNot(contains('400')));
@@ -1168,8 +1370,7 @@ void main() {
       final r = directRig(playing: true);
       r.dialer.callError = const DialerUnavailable();
       r.dialer.dialError = const DialerUnavailable();
-      final p = (await r.say('call Mum'))!.prompt as CallConfirm;
-      final out = (await r.runner.confirm(p.id))!;
+      final out = (await r.say('call Mum'))!;
       expect(out.end, CallEnd.stopped);
       expect(out.line, "I couldn't open the phone app.");
       expect(r.log, ['pause', 'direct', 'dial', 'resume']);
@@ -1178,8 +1379,7 @@ void main() {
 
     test('an emergency number always goes to the dialer', () async {
       final r = directRig(playing: true);
-      final p = (await r.say('call Ambulance'))!.prompt as CallConfirm;
-      final out = (await r.runner.confirm(p.id))!;
+      final out = (await r.say('call Ambulance'))!;
       expect(out.how, CallHow.dialer);
       expect(out.line, 'Opened the phone app for Ambulance.');
       expect(r.dialer.dialed, ['000']);
@@ -1189,16 +1389,32 @@ void main() {
 
     test('a short service number goes to the dialer too', () async {
       final r = directRig();
-      final p = (await r.say('call Help Line'))!.prompt as CallConfirm;
-      final out = (await r.runner.confirm(p.id))!;
+      final out = (await r.say('call Help Line'))!;
       expect(out.how, CallHow.dialer);
       expect(r.dialer.dialed, ['131114']);
       expect(r.dialer.called, isEmpty);
     });
 
+    test('a call abandoned before it is placed goes nowhere', () async {
+      final r = directRig(playing: true);
+      final gate = Completer<void>();
+      final first = r.runner.start(
+        readCallPhrase('call Mum')!,
+        messageId: 7,
+        beforeLaunch: () => gate.future,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      r.runner.reset();
+      gate.complete();
+      expect(await first, isNull);
+      expect(r.dialer.called, isEmpty);
+      expect(r.dialer.dialed, isEmpty);
+      expect(r.playing, isTrue, reason: 'the music was given back');
+    });
+
     test('a double confirm places one call', () async {
       final r = directRig();
-      final p = (await r.say('call Mum'))!.prompt as CallConfirm;
+      final p = (await r.say('call Aunt Beatrix'))!.prompt as CallConfirm;
       final both = await Future.wait([
         r.runner.confirm(p.id),
         r.runner.confirm(p.id),

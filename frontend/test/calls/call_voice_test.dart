@@ -69,6 +69,8 @@ const _sam = CallChoose(
 
 const _explain = CallExplain(id: 9, messageId: 10, line: callExplainLine);
 
+const _phone = CallPhoneExplain(id: 15, messageId: 16, line: phoneExplainLine);
+
 const _off = CallContactsOff(id: 11, messageId: 12, line: contactsOffLine);
 
 const _who = CallWho(id: 13, messageId: 14, line: noNameLine);
@@ -124,6 +126,24 @@ void main() {
     test('a different sentence is not an answer', () {
       expect(_kind('play some jazz', _mum), CallReplyKind.unclear);
       expect(_kind('', _mum), CallReplyKind.unclear);
+    });
+  });
+
+  group('the answer to the explanation of the Phone permission', () {
+    test('yes goes on, no stops, anything else is unclear', () {
+      expect(_kind('yes', _phone), CallReplyKind.yes);
+      expect(_kind('go ahead', _phone), CallReplyKind.yes);
+      expect(_kind('no', _phone), CallReplyKind.no);
+      expect(_kind('okay', _phone), CallReplyKind.unclear);
+    });
+
+    test('is said and shown without a digit, and asks for a yes', () {
+      final w = callWords(_phone);
+      expect(w.say, startsWith(phoneExplainLine));
+      expect(w.say, endsWith('Say yes to go on.'));
+      expect(w.headline, phoneExplainLine);
+      expect(RegExp(r'\d').hasMatch(w.say), isFalse);
+      expect(retryLine(_phone), 'Sorry, please say yes or no.');
     });
   });
 

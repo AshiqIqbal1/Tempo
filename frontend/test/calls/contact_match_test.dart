@@ -221,6 +221,44 @@ void main() {
       expect(c.approximate, isFalse);
     });
 
+    test('a contact called exactly that wins over every alias of it', () {
+      final book = [
+        person('Ibu'),
+        person('Amma'),
+        person('Mama'),
+        person('Mum'),
+        person('Mom'),
+        person('Dad'),
+      ];
+      for (final said in ['ibu', 'Ibu', 'IBU.']) {
+        final c = sure(match(said, book));
+        expect(c.contact.displayName, 'Ibu', reason: said);
+        expect(c.kind, MatchKind.exact, reason: said);
+      }
+      final mama = sure(match('mama', book));
+      expect(mama.contact.displayName, 'Mama');
+      expect(sure(match('mum', book)).contact.displayName, 'Mum');
+    });
+
+    test('aliases apply only when nobody has the name that was said', () {
+      final book = [person('Amma'), person('Mama'), person('Dad')];
+      final m = match('ibu', book);
+      expect(best(m), 'Mama');
+      expect(m, isA<SureContact>());
+      expect(
+        match('ibu', [person('Mama'), person('Mum')]),
+        isA<SeveralContacts>(),
+      );
+    });
+
+    test('several contacts with the very same name still ask', () {
+      final book = [person('Ibu'), person('Ibu'), person('Mama')];
+      final names = several(
+        match('ibu', book),
+      ).map((c) => c.contact.displayName).toList();
+      expect(names, ['Ibu', 'Ibu']);
+    });
+
     test('two mothers are offered as choices', () {
       final book = [person('Mum'), person('Mom'), person('Dad')];
       final m = match('ibu', book);
@@ -969,7 +1007,16 @@ void main() {
           cand(100, MatchKind.exact),
           cand(95, MatchKind.alias),
         ]),
-        isA<SeveralContacts>(),
+        isA<SureContact>(),
+        reason: 'another word for the name is not the name',
+      );
+      expect(
+        classifyMatches([
+          cand(100, MatchKind.exact),
+          cand(100, MatchKind.exact),
+          cand(95, MatchKind.alias),
+        ]),
+        isA<SeveralContacts>().having((m) => m.total, 'total', 2),
       );
       expect(
         classifyMatches([

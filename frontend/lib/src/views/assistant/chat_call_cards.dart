@@ -14,6 +14,7 @@ class CallActions {
   const CallActions({
     required this.onConfirm,
     required this.onContinue,
+    required this.onContinuePhone,
     required this.onChoose,
     required this.onCancel,
     required this.onOpenSettings,
@@ -24,6 +25,9 @@ class CallActions {
 
   /// Continue on the Contacts explanation.
   final void Function(int promptId) onContinue;
+
+  /// Continue on the Phone permission explanation.
+  final void Function(int promptId) onContinuePhone;
 
   /// A card of "Which John do you mean?" or "Which number for Priya?".
   final void Function(int promptId, int index) onChoose;
@@ -57,6 +61,10 @@ class CallPromptView extends StatelessWidget {
         final CallConfirm p => _ConfirmCard(prompt: p, actions: actions),
         final CallChoose p => _ChooseCards(prompt: p, actions: actions),
         final CallExplain p => _ExplainCard(prompt: p, actions: actions),
+        final CallPhoneExplain p => _PhoneExplainCard(
+          prompt: p,
+          actions: actions,
+        ),
         CallWho() => Align(
           alignment: Alignment.centerLeft,
           child: _CancelPill(onTap: actions.onCancel),
@@ -435,6 +443,33 @@ class _ExplainCard extends StatelessWidget {
   }
 }
 
+/// "To ring people straight away I need permission to make phone calls":
+/// Continue asks Android. The explanation is the reply's own text above it.
+class _PhoneExplainCard extends StatelessWidget {
+  const _PhoneExplainCard({required this.prompt, required this.actions});
+
+  final CallPhoneExplain prompt;
+  final CallActions actions;
+
+  @override
+  Widget build(BuildContext context) {
+    const sp = TempoTokens.space;
+    return Wrap(
+      spacing: sp.xs,
+      runSpacing: sp.xs,
+      children: [
+        CardPill(
+          key: const Key('call-phone-continue'),
+          kind: PillKind.solid,
+          label: 'Continue',
+          onTap: () => actions.onContinuePhone(prompt.id),
+        ),
+        _CancelPill(onTap: actions.onCancel),
+      ],
+    );
+  }
+}
+
 /// "Contacts is off": the way to the phone's Settings.
 class _ContactsOffCard extends StatelessWidget {
   const _ContactsOffCard({required this.prompt, required this.actions});
@@ -518,8 +553,9 @@ class CallContactsSheet extends StatelessWidget {
                     'nothing is saved.',
                   ),
                   line(
-                    'Tempo then opens the phone app with the number filled '
-                    'in, and you press Call.',
+                    'Tempo then rings that number straight away. If that is '
+                    'turned off or not allowed, it opens the phone app with '
+                    'the number filled in, and you press Call.',
                   ),
                   line(
                     "If you say a name, the phone maker's speech service may "

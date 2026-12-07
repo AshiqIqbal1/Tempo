@@ -320,7 +320,8 @@ class _AssistantSettingsPageState extends ConsumerState<AssistantSettingsPage>
 }
 
 /// What the direct calls row says under its name. Every line says what the
-/// phone app does, since it is the way a call always works.
+/// phone app does, since it is the way a call always works when it cannot
+/// ring at once.
 String _directSubtitle({
   required bool on,
   required bool? allowed,
@@ -334,9 +335,10 @@ String _directSubtitle({
         'Turning it on asks for the Phone permission';
   }
   if (allowed == false) {
-    return 'Phone permission is off, so the phone app opens instead';
+    return 'Phone permission is not allowed yet, so the phone app opens '
+        'instead. You are asked at your first call';
   }
-  return 'A call starts when you say yes. '
+  return 'A call to a name you are sure of rings at once. '
       'Emergency numbers still open the phone app';
 }
 

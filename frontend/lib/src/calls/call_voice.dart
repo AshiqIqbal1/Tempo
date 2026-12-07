@@ -119,6 +119,12 @@ CallWords callWords(CallPrompt prompt, {bool unsure = false}) {
         headline: prompt.line,
         detail: '$callSpeechNote\nSay yes to go on, or no.',
       );
+    case CallPhoneExplain():
+      return CallWords(
+        say: '${prompt.line} Say yes to go on.',
+        headline: prompt.line,
+        detail: 'Say yes to go on, or no.',
+      );
     case CallWho():
       return CallWords(
         say: prompt.line,
@@ -166,7 +172,7 @@ String _withoutDigits(String line) {
 CallReply readCallReply(String said, CallPrompt prompt) {
   final answer = readCallAnswer(said);
   switch (prompt) {
-    case CallConfirm() || CallExplain():
+    case CallConfirm() || CallExplain() || CallPhoneExplain():
       return switch (answer) {
         CallAnswer.yes => const CallReply(CallReplyKind.yes),
         CallAnswer.no => const CallReply(CallReplyKind.no),

@@ -145,6 +145,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
   late final CallActions _callActions = CallActions(
     onConfirm: (id) => unawaited(_chat.confirmCall(id)),
     onContinue: (id) => unawaited(_chat.continueCall(id)),
+    onContinuePhone: (id) => unawaited(_chat.continuePhone(id)),
     onChoose: (id, index) => unawaited(_chat.chooseCall(id, index)),
     onCancel: _chat.cancelCall,
     onOpenSettings: (id) => unawaited(_chat.openCallSettings(id)),

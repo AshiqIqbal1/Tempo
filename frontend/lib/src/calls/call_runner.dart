@@ -97,6 +97,15 @@ final class _WaitConfirm extends _Pending {
   final String dial;
 }
 
+final class _WaitPhone extends _Pending {
+  const _WaitPhone(super.prompt, this.name, this.dial);
+
+  final String name;
+
+  /// Digits and an optional plus: what the call goes to.
+  final String dial;
+}
+
 final class _WaitChoose extends _Pending {
   const _WaitChoose(super.prompt, this.picks, this.heard);
 
@@ -108,6 +117,8 @@ final class _WaitChoose extends _Pending {
 
 bool _never() => false;
 
+void _nothing() {}
+
 class CallRunner {
   CallRunner({
     required this.contacts,
@@ -117,6 +128,8 @@ class CallRunner {
     required this.promptRefused,
     required this.markRefused,
     this.placeDirectly = _never,
+    this.phoneAsked = _never,
+    this.markPhoneAsked = _nothing,
     this.readTimeout = const Duration(seconds: 5),
   });
 
@@ -138,6 +151,12 @@ class CallRunner {
   /// is on. Read when the call is handed off, so a change takes effect at
   /// once.
   final bool Function() placeDirectly;
+
+  /// Whether the Phone permission was explained and asked for before, on this
+  /// phone. It is explained and asked once: this is read, and [markPhoneAsked]
+  /// called, when the explanation would be shown.
+  final bool Function() phoneAsked;
+  final void Function() markPhoneAsked;
 
   /// How long reading the contacts may take, and each quick question to the
   /// phone (can it call, is Contacts allowed, where is home). The permission
@@ -168,12 +187,17 @@ class CallRunner {
 
   /// Starts a call for [request]. Returns null when the step was abandoned.
   /// [messageId] is the message the answer is shown under.
+  ///
+  /// With the Settings switch on, a sure match is called at once, with no
+  /// question. [beforeLaunch] is for voice mode: it runs after the music is
+  /// paused and before the call is placed (see [confirm]).
   Future<CallOutcome?> start(
     CallRequest request, {
     required int messageId,
+    Future<void> Function()? beforeLaunch,
   }) async {
     final epoch = _begin();
-    return _begun(request, messageId, epoch);
+    return _begun(request, messageId, epoch, beforeLaunch);
   }
 
   /// What follows a request, once it has begun a step.
@@ -181,6 +205,7 @@ class CallRunner {
     CallRequest request,
     int messageId,
     int epoch,
+    Future<void> Function()? beforeLaunch,
   ) async {
     if (request.dialsDigits) {
       return const CallOutcome(CallEnd.stopped, digitsLine);
@@ -208,7 +233,7 @@ class CallRunner {
     if (status != ContactsStatus.granted) {
       return _needsPermission(status, request, messageId);
     }
-    return _lookup(request, messageId, epoch);
+    return _lookup(request, messageId, epoch, beforeLaunch);
   }
 
   /// The person gave a name after "Who should I call?": [request] is what was
@@ -217,16 +242,21 @@ class CallRunner {
     int id,
     CallRequest request, {
     required int messageId,
+    Future<void> Function()? beforeLaunch,
   }) async {
     final p = _pending;
     if (p is! _WaitWho || p.prompt.id != id) return null;
     final epoch = _begin();
-    return _begun(request, messageId, epoch);
+    return _begun(request, messageId, epoch, beforeLaunch);
   }
 
   /// The person said Continue after the explanation: asks Android for the
   /// Contacts permission, and carries on with the same call.
-  Future<CallOutcome?> continueCall(int id, {required int messageId}) async {
+  Future<CallOutcome?> continueCall(
+    int id, {
+    required int messageId,
+    Future<void> Function()? beforeLaunch,
+  }) async {
     final p = _pending;
     if (p is! _WaitExplain || p.prompt.id != id) return null;
     final epoch = _begin();
@@ -242,7 +272,33 @@ class CallRunner {
       markRefused();
       return _off(messageId);
     }
-    return _lookup(p.request, messageId, epoch);
+    return _lookup(p.request, messageId, epoch, beforeLaunch);
+  }
+
+  /// The person said Continue after the Phone permission was explained: asks
+  /// Android, and places the call, or opens the phone app when it is refused.
+  /// Returns null when [id] is not that question.
+  Future<CallOutcome?> continuePhone(
+    int id, {
+    Future<void> Function()? beforeLaunch,
+  }) async {
+    final p = _pending;
+    if (p is! _WaitPhone || p.prompt.id != id) return null;
+    final epoch = _begin();
+    try {
+      await dialer.requestCallPermission();
+    } on Object {
+      // Refused or failed: the call goes to the phone app below.
+    }
+    if (epoch != _epoch) return null;
+    return _handOff(
+      p.name,
+      p.dial,
+      epoch,
+      messageId: p.prompt.messageId,
+      beforeLaunch: beforeLaunch,
+      explained: true,
+    );
   }
 
   /// The person chose card [index] of the question [id]. In chat a tap is the
@@ -255,6 +311,7 @@ class CallRunner {
     int index, {
     bool thenConfirm = false,
     required int messageId,
+    Future<void> Function()? beforeLaunch,
   }) async {
     final p = _pending;
     if (p is! _WaitChoose ||
@@ -270,10 +327,18 @@ class CallRunner {
     if (dial == null || phone == null) {
       return _numbers(pick, p.heard, messageId);
     }
-    if (thenConfirm) {
+    // A person chosen in words is asked "Call ...?" first, unless the call
+    // goes straight out anyway: the choice was the answer.
+    if (thenConfirm && !_rings(dial)) {
       return _confirmPrompt(pick.name, phone, dial, messageId);
     }
-    return _handOff(pick.name, dial.dial, epoch);
+    return _handOff(
+      pick.name,
+      dial.dial,
+      epoch,
+      messageId: messageId,
+      beforeLaunch: beforeLaunch,
+    );
   }
 
   /// The person said yes to "Call ...?". Pauses the music, opens the dialer
@@ -289,7 +354,13 @@ class CallRunner {
     final p = _pending;
     if (p is! _WaitConfirm || p.prompt.id != id) return null;
     final epoch = _begin();
-    return _handOff(p.name, p.dial, epoch, beforeLaunch: beforeLaunch);
+    return _handOff(
+      p.name,
+      p.dial,
+      epoch,
+      messageId: p.prompt.messageId,
+      beforeLaunch: beforeLaunch,
+    );
   }
 
   /// The person said no, or tapped Cancel. Nothing is paused or dialed.
@@ -362,6 +433,7 @@ class CallRunner {
     CallRequest request,
     int messageId,
     int epoch,
+    Future<void> Function()? beforeLaunch,
   ) async {
     final List<ContactEntry> entries;
     try {
@@ -416,29 +488,57 @@ class CallRunner {
           used,
           home,
           messageId,
+          epoch,
+          beforeLaunch,
           guess: candidate.approximate,
         );
       case GuessContact(:final candidate):
-        return _one(candidate, used, home, messageId, guess: true);
+        return _one(
+          candidate,
+          used,
+          home,
+          messageId,
+          epoch,
+          beforeLaunch,
+          guess: true,
+        );
       case SeveralContacts(:final candidates):
         return _several(candidates, used, home, messageId);
     }
   }
 
-  /// One person: confirm the number, or ask which.
-  CallOutcome _one(
+  /// One person: call at once when the match is sure and the switch for
+  /// direct calls is on, else confirm the number, or ask which.
+  Future<CallOutcome?> _one(
     CallCandidate candidate,
     CallRequest used,
     String? home,
-    int messageId, {
+    int messageId,
+    int epoch,
+    Future<void> Function()? beforeLaunch, {
     required bool guess,
-  }) {
+  }) async {
     final (pick, problem) = _pickFor(candidate.contact, used, home);
     if (pick == null) {
       return _noNumber(candidate.contact.displayName, [?problem]);
     }
+    final dial = pick.dial;
+    if (!guess && dial != null && _rings(dial)) {
+      return _handOff(
+        pick.name,
+        dial.dial,
+        epoch,
+        messageId: messageId,
+        beforeLaunch: beforeLaunch,
+      );
+    }
     return _next(pick, used.name, messageId, guess: guess);
   }
+
+  /// Whether a call to [dial] goes out with no question: the switch for
+  /// direct calls is on and the number is in the phone's own country. A
+  /// number in another country can cost more, so it is still asked.
+  bool _rings(DialableNumber dial) => placeDirectly() && !dial.international;
 
   /// Several people: cards to choose from. Anyone with no number that can be
   /// dialed is left out; if one is left, it is not a sure match.
@@ -644,8 +744,27 @@ class CallRunner {
     String name,
     String dial,
     int epoch, {
+    required int messageId,
     Future<void> Function()? beforeLaunch,
+    bool explained = false,
   }) async {
+    final wantDirect = placeDirectly() && !isEmergencyNumber(dial);
+    if (wantDirect && !explained && !await _mayCallDirectly()) {
+      if (epoch != _epoch) return null;
+      if (!phoneAsked()) {
+        // The first time: say why, before Android asks. Nothing is paused
+        // and nothing is dialed while it waits.
+        markPhoneAsked();
+        final prompt = CallPhoneExplain(
+          id: _nextId++,
+          messageId: messageId,
+          line: phoneExplainLine,
+        );
+        _pending = _WaitPhone(prompt, name, dial);
+        return CallOutcome(CallEnd.asks, prompt.line, prompt: prompt);
+      }
+    }
+    if (epoch != _epoch) return null;
     var paused = false;
     try {
       paused = await pauseMusic();
@@ -671,7 +790,7 @@ class CallRunner {
     // between the dialer and placing the call. An emergency number never
     // goes directly.
     var how = CallHow.dialer;
-    if (placeDirectly() && !isEmergencyNumber(dial)) {
+    if (wantDirect) {
       if (await _placed(dial)) {
         return CallOutcome(
           CallEnd.opened,
@@ -699,6 +818,15 @@ class CallRunner {
       name: name,
       how: how,
     );
+  }
+
+  /// Whether the Phone permission is allowed now.
+  Future<bool> _mayCallDirectly() async {
+    try {
+      return await dialer.canCallDirectly().timeout(readTimeout);
+    } on Object {
+      return false;
+    }
   }
 
   /// Places the call directly. False when the permission is not allowed or

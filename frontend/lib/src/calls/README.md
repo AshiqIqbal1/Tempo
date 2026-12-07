@@ -89,12 +89,15 @@ Scores are 0 to 100. The bar is the song matcher's (`docs/voice.md`): sure at
 
 Two people who score within 10 of each other are both offered (`SeveralContacts`,
 at most four, with the total). A name that is exactly what was said is not tied
-with one that only contains it, so "Mum" beats "Mum Work". Notes in brackets or
+with one that only contains it, so "Mum" beats "Mum Work", and not with one that
+is only another word for it (`alias`): "Ibu" saved as Ibu is the person, Mama
+and Mum are not offered, and aliases apply only when nobody has the name that
+was said. Several contacts with the very same name are still offered together. Notes in brackets or
 after a dash ("Dan Smith (plumber)"), a leading "my" or "the", and the Nickname
 field are matched too. A contact with no number is not offered. Linked or
 duplicate entries for one number count once.
 
-How to word the question (the app always asks before it calls): when
+How to word the question (it asks before it calls, unless the match is sure and direct calls are on): when
 `CallCandidate.approximate` is true, or the answer is a `GuessContact`, or the
 recognizer was unsure, say what was heard and "I think you mean ...".
 
@@ -160,11 +163,28 @@ anyone has that name.
    out, and a phone code is refused.
 5. `confirm` pauses the music if it plays, then opens the dialer with the number.
    With the Settings switch "Place calls without opening the phone app" on
-   (`placeDirectly`), the Phone permission allowed (`canCallDirectly`) and a
+   (`placeDirectly`, the default), the Phone permission allowed (`canCallDirectly`) and a
    number that is not an emergency number (`isEmergencyNumber`: six digits or
    fewer), it places the call with `callDirect` instead ("Calling Mum", `CallHow.direct`).
    If that cannot be done it opens the dialer and says so (`CallHow.fellBack`).
-   The question of step 4 is never skipped. The switch is read at the hand-off.
+   The switch is read at the hand-off.
+
+   With the switch on, the question of step 4 is skipped for a sure match
+   (`SureContact`, not approximate), one number, in the phone's own country:
+   `_one` hands off at once, and `beforeLaunch` (voice mode letting go of the
+   microphone) runs as for a yes. A guess, an international number, several
+   people or several numbers still ask. A person chosen by words or by card
+   rings at once (the choice was the answer). With the switch off every call
+   is asked first, as before.
+
+   The first direct call with the Phone permission not allowed and never
+   asked (`phoneAsked`, stored by the chat controller, `markPhoneAsked`)
+   returns `CallPhoneExplain` ("To ring people straight away I need
+   permission to make phone calls. Android will ask once."). `continuePhone`
+   asks Android (`requestCallPermission`) and then rings, or opens the dialer
+   and says so when refused; Cancel or "no" drops the call. Asked once: the
+   next call with the permission still missing opens the dialer at once. An
+   emergency number never asks.
    If the dialer will not open the music is started again. Cancel pauses
    nothing and dials nothing. The question is cleared before anything else happens, so a
    double tap hands off once, and an old question cannot answer a new one.
