@@ -18,14 +18,14 @@ void main() {
       expect(s.voiceName, isNull);
     });
 
-    test('place calls directly is off unless the person turned it on', () {
-      expect(const AssistantSettings().placeCallsDirectly, isFalse);
-      final on = const AssistantSettings().copyWith(placeCallsDirectly: true);
-      expect(on.placeCallsDirectly, isTrue);
-      expect(on, isNot(const AssistantSettings()));
-      expect(on.hashCode, isNot(const AssistantSettings().hashCode));
-      expect(on.copyWith(spokenReplies: false).placeCallsDirectly, isTrue);
-      expect(on.copyWith(placeCallsDirectly: false), const AssistantSettings());
+    test('place calls directly is on unless the person turned it off', () {
+      expect(const AssistantSettings().placeCallsDirectly, isTrue);
+      final off = const AssistantSettings().copyWith(placeCallsDirectly: false);
+      expect(off.placeCallsDirectly, isFalse);
+      expect(off, isNot(const AssistantSettings()));
+      expect(off.hashCode, isNot(const AssistantSettings().hashCode));
+      expect(off.copyWith(spokenReplies: false).placeCallsDirectly, isFalse);
+      expect(off.copyWith(placeCallsDirectly: true), const AssistantSettings());
     });
 
     test('the video call microphone is on unless the person turned it off', () {
@@ -58,17 +58,71 @@ void main() {
       expect(s.voiceName, isNull);
     });
 
-    test('direct calls start off and round trip', () async {
+    test('direct calls start on and the choice is kept', () async {
       final prefs = await _storage();
-      expect(prefs.readSettings().placeCallsDirectly, isFalse);
-      await prefs.writeSettings(
-        const AssistantSettings(placeCallsDirectly: true),
-      );
       expect(prefs.readSettings().placeCallsDirectly, isTrue);
-      final raw = await SharedPreferences.getInstance();
-      expect(raw.getBool(AssistantKeys.placeCallsDirectly), isTrue);
-      await prefs.writeSettings(const AssistantSettings());
+      await prefs.writeSettings(
+        const AssistantSettings(placeCallsDirectly: false),
+      );
       expect(prefs.readSettings().placeCallsDirectly, isFalse);
+      final raw = await SharedPreferences.getInstance();
+      expect(raw.getBool(AssistantKeys.placeCallsDirectly), isFalse);
+      await prefs.writeSettings(const AssistantSettings());
+      expect(prefs.readSettings().placeCallsDirectly, isTrue);
+    });
+
+    test(
+      'an install from before direct calls were the default gets them',
+      () async {
+        // The old default was written as off by any Settings change, so an off
+        // from before the change cannot be told from a choice: it is on once.
+        final prefs = await _storage({
+          AssistantKeys.placeCallsDirectly: false,
+          AssistantKeys.captions: false,
+        });
+        expect(prefs.readSettings().placeCallsDirectly, isTrue);
+        expect(prefs.readSettings().captions, isFalse);
+      },
+    );
+
+    test('turning it off after the upgrade is kept for good', () async {
+      final prefs = await _storage({AssistantKeys.placeCallsDirectly: false});
+      await prefs.writeSettings(
+        prefs.readSettings().copyWith(placeCallsDirectly: false),
+      );
+      expect(prefs.readSettings().placeCallsDirectly, isFalse);
+      // A later unrelated change does not turn it back on.
+      await prefs.writeSettings(
+        prefs.readSettings().copyWith(spokenReplies: false),
+      );
+      expect(prefs.readSettings().placeCallsDirectly, isFalse);
+    });
+
+    test('an on that was stored is kept', () async {
+      final prefs = await _storage({
+        AssistantKeys.placeCallsDirectly: true,
+        AssistantKeys.directCallsDefault: true,
+      });
+      expect(prefs.readSettings().placeCallsDirectly, isTrue);
+    });
+
+    test(
+      'the Phone permission is explained once, and that is remembered',
+      () async {
+        final prefs = await _storage();
+        expect(prefs.readPhoneAsked(), isFalse);
+        await prefs.writePhoneAsked();
+        expect(prefs.readPhoneAsked(), isTrue);
+        final raw = await SharedPreferences.getInstance();
+        expect(raw.getBool(AssistantKeys.phoneAsked), isTrue);
+      },
+    );
+
+    test('the memory storage remembers it too', () async {
+      final memory = MemoryAssistantStorage();
+      expect(memory.readPhoneAsked(), isFalse);
+      await memory.writePhoneAsked();
+      expect(memory.readPhoneAsked(), isTrue);
     });
 
     test(
@@ -105,9 +159,12 @@ void main() {
       },
     );
 
-    test('something that is not a bool is read as off', () async {
-      final prefs = await _storage({AssistantKeys.placeCallsDirectly: 'yes'});
-      expect(prefs.readSettings().placeCallsDirectly, isFalse);
+    test('something that is not a bool is read as the default', () async {
+      final prefs = await _storage({
+        AssistantKeys.placeCallsDirectly: 'no',
+        AssistantKeys.directCallsDefault: true,
+      });
+      expect(prefs.readSettings().placeCallsDirectly, isTrue);
     });
 
     test('round trips every choice together', () async {
@@ -115,7 +172,7 @@ void main() {
       const saved = AssistantSettings(
         spokenReplies: false,
         captions: false,
-        placeCallsDirectly: true,
+        placeCallsDirectly: false,
         videoCallMic: false,
         voiceName: 'en-us-x-iom-local',
         voiceLocale: 'en-US',

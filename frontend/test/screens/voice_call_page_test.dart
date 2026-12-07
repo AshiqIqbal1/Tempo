@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tempo/src/assistant/storage.dart';
 import 'package:tempo/src/assistant/call_providers.dart';
 import 'package:tempo/src/assistant/chat_controller.dart';
 import 'package:tempo/src/calls/contacts_port.dart';
@@ -50,7 +51,10 @@ void main() {
   late FakeDialer dialer;
 
   setUp(() {
-    ui = AssistantUi();
+    // These tests are about the question that is asked first.
+    ui = AssistantUi(
+      settings: const AssistantSettings(placeCallsDirectly: false),
+    );
     contacts = FakeContacts(ContactsStatus.granted, list: phoneBook);
     dialer = FakeDialer();
   });

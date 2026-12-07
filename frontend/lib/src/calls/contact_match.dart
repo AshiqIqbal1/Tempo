@@ -6,9 +6,10 @@
 /// The bar is the song matcher's (`docs/voice.md`, "How sure it is"): a match
 /// is sure at [confidentScore] and at least [confidentMargin] ahead of the
 /// next one, a guess from [minScore], and nothing under that. Two people who
-/// score alike are both offered. Whatever the band, the app always asks
-/// before it calls; the band and [CallCandidate.approximate] say how to word
-/// the question ("I think you mean ...").
+/// score alike are both offered. A sure match that is not [CallCandidate.approximate] may be
+/// called at once, when the person has direct calls on; anything else is
+/// asked first. The band and [CallCandidate.approximate] say how to word the
+/// question ("I think you mean ...").
 library;
 
 import 'call_phrase.dart';
@@ -115,10 +116,14 @@ int _rank(CallCandidate a, CallCandidate b) {
 
 /// Whether [c] is as good a match as the best, [top], to be offered with it.
 /// A name that is the same as what was said is not tied with one that only
-/// contains it ("Mum" is not tied with "Mum Work").
+/// contains it ("Mum" is not tied with "Mum Work"), nor with one that is only
+/// another word for it: "Ibu" saved as Ibu is the person, and Mama and Mum
+/// are offered only when nobody is called Ibu. Several contacts with the very
+/// same name are still offered together.
 bool _rivals(CallCandidate top, CallCandidate c) =>
     c.score > top.score - confidentMargin &&
-    !(top.kind == MatchKind.exact && c.kind == MatchKind.part);
+    !(top.kind == MatchKind.exact &&
+        (c.kind == MatchKind.part || c.kind == MatchKind.alias));
 
 /// Turns candidates into the answer: sorts them, drops what is under
 /// [minScore], and bands the rest. It does not look at numbers: the caller

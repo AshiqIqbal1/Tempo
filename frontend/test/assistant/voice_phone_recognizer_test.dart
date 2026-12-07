@@ -46,7 +46,11 @@ class _Rig {
         assistantBackendProvider.overrideWithValue(backend),
         playbackPortProvider.overrideWithValue(player),
         assistantScopeProvider.overrideWithValue('test|ana'),
-        assistantStorageProvider.overrideWithValue(MemoryAssistantStorage()),
+        // This test is about the question that is asked first.
+        assistantStorageProvider.overrideWithValue(
+          MemoryAssistantStorage()
+            ..writeSettings(const AssistantSettings(placeCallsDirectly: false)),
+        ),
         deviceOfflineProvider.overrideWith((ref) => Stream.value(false)),
         speechInputProvider.overrideWithValue(input),
         speechClientProvider.overrideWithValue(client),

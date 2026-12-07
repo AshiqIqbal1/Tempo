@@ -964,9 +964,7 @@ void main() {
     Switch direct(WidgetTester tester) =>
         tester.widget<Switch>(_key(switchKey));
 
-    testWidgets('sits under Contacts, off, with the plain name', (
-      tester,
-    ) async {
+    testWidgets('sits under Contacts, on, with the plain name', (tester) async {
       await openWith(tester);
       expect(_key(row), findsOneWidget);
       expect(
@@ -976,7 +974,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(direct(tester).value, isFalse);
+      expect(direct(tester).value, isTrue, reason: 'on by default');
       expect(
         tester.getTopLeft(_key(row)).dy,
         greaterThan(tester.getTopLeft(_key('settings-row-contacts')).dy),
@@ -986,13 +984,43 @@ void main() {
     testWidgets('never asks for the permission by itself', (tester) async {
       final dialer = await openWith(tester);
       expect(dialer.permissionRequests, 0);
-      expect(ui.storage.readSettings().placeCallsDirectly, isFalse);
+      expect(ui.storage.readSettings().placeCallsDirectly, isTrue);
+    });
+
+    testWidgets(
+      'on without the permission says it is asked at the first call',
+      (tester) async {
+        await openWith(tester);
+        expect(
+          find.descendant(
+            of: _key(row),
+            matching: find.textContaining('You are asked at your first call'),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets('on with the permission says a sure name rings at once', (
+      tester,
+    ) async {
+      await openWith(tester, allowed: true);
+      expect(
+        find.descendant(
+          of: _key(row),
+          matching: find.textContaining('rings at once'),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('turning it on asks Android, and on a yes it stays on', (
       tester,
     ) async {
-      final dialer = await openWith(tester);
+      final dialer = await openWith(
+        tester,
+        settings: const AssistantSettings(placeCallsDirectly: false),
+      );
       await tester.ensureVisible(_key(switchKey));
       await tester.tap(_key(switchKey));
       await settleUi(tester);
@@ -1004,7 +1032,11 @@ void main() {
     testWidgets('a refusal leaves it off and says calls open the phone app', (
       tester,
     ) async {
-      final dialer = await openWith(tester, answer: false);
+      final dialer = await openWith(
+        tester,
+        answer: false,
+        settings: const AssistantSettings(placeCallsDirectly: false),
+      );
       await tester.ensureVisible(_key(switchKey));
       await tester.tap(_key(switchKey));
       await settleUi(tester);
@@ -1021,7 +1053,10 @@ void main() {
     });
 
     testWidgets('tapping the card turns it on like the switch', (tester) async {
-      final dialer = await openWith(tester);
+      final dialer = await openWith(
+        tester,
+        settings: const AssistantSettings(placeCallsDirectly: false),
+      );
       await tester.ensureVisible(_key(row));
       await tester.tap(_key(row));
       await settleUi(tester);
@@ -1030,11 +1065,7 @@ void main() {
     });
 
     testWidgets('turning it off does not ask and is saved', (tester) async {
-      final dialer = await openWith(
-        tester,
-        allowed: true,
-        settings: const AssistantSettings(placeCallsDirectly: true),
-      );
+      final dialer = await openWith(tester, allowed: true);
       expect(direct(tester).value, isTrue);
       await tester.ensureVisible(_key(switchKey));
       await tester.tap(_key(switchKey));
@@ -1047,15 +1078,11 @@ void main() {
     testWidgets('on with the permission taken back says the phone app opens', (
       tester,
     ) async {
-      await openWith(
-        tester,
-        allowed: false,
-        settings: const AssistantSettings(placeCallsDirectly: true),
-      );
+      await openWith(tester, allowed: false);
       expect(
         find.descendant(
           of: _key(row),
-          matching: find.textContaining('Phone permission is off'),
+          matching: find.textContaining('Phone permission is not allowed yet'),
         ),
         findsOneWidget,
       );
@@ -1065,7 +1092,7 @@ void main() {
       await openWith(tester);
       await tester.tap(_key('settings-switch-captions'));
       await tester.pump();
-      expect(ui.storage.readSettings().placeCallsDirectly, isFalse);
+      expect(ui.storage.readSettings().placeCallsDirectly, isTrue);
     });
 
     testWidgets('reads as one labelled switch to a screen reader', (
@@ -1077,7 +1104,7 @@ void main() {
       expect(node.label, contains('Place calls without opening the phone app'));
       expect(
         node.getSemanticsData().flagsCollection.isToggled,
-        Tristate.isFalse,
+        Tristate.isTrue,
       );
       handle.dispose();
     });

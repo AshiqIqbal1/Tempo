@@ -128,6 +128,22 @@ final class CallExplain extends CallPrompt {
   String toString() => 'CallExplain';
 }
 
+/// "To ring people straight away I need permission to make phone calls."
+/// Shown once, before Android's own prompt, the first time a call would be
+/// placed directly and the Phone permission is not allowed. Continue asks
+/// Android; the call is then placed, or the phone app is opened if it is
+/// refused.
+final class CallPhoneExplain extends CallPrompt {
+  const CallPhoneExplain({
+    required super.id,
+    required super.messageId,
+    required super.line,
+  });
+
+  @override
+  String toString() => 'CallPhoneExplain';
+}
+
 /// "Who should I call?" The next thing the person says or types is the name,
 /// and is matched on the phone like the name of any call.
 final class CallWho extends CallPrompt {
@@ -224,6 +240,9 @@ class CallOutcome {
 
 const callExplainLine =
     'To call someone I need to look in your contacts. They stay on this phone.';
+const phoneExplainLine =
+    'To ring people straight away I need permission to make phone calls. '
+    'Android will ask once.';
 const contactsOffLine =
     'Contacts is off. Turn it on in Settings to call people.';
 const contactsUnreadableLine = "I couldn't read your contacts.";

@@ -740,6 +740,9 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
         _set(state.copyWith(reply: state.reply + delta));
       },
       onBoundary: noteUpFirst,
+      // A call that is sure goes out at once, with no question: voice mode
+      // lets go first, as it does for a yes.
+      beforeLaunch: _beforeLaunch,
     );
     if (turn != _turnId) return;
     if (_isCallEnd(result.end)) {
@@ -845,7 +848,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   VoiceCallAsk _askOf(CallPrompt prompt) => switch (prompt) {
     CallConfirm() => VoiceCallAsk.confirm,
     CallChoose() => VoiceCallAsk.choose,
-    CallExplain() => VoiceCallAsk.explain,
+    CallExplain() || CallPhoneExplain() => VoiceCallAsk.explain,
     CallContactsOff() => VoiceCallAsk.off,
     CallWho() => VoiceCallAsk.who,
   };
@@ -1019,11 +1022,24 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
           () => _chat.confirmCall(id, beforeLaunch: _beforeLaunch),
         );
       case (CallReplyKind.yes, CallExplain(:final id)):
-        await _runCall(turn, () => _chat.continueCall(id));
+        await _runCall(
+          turn,
+          () => _chat.continueCall(id, beforeLaunch: _beforeLaunch),
+        );
+      case (CallReplyKind.yes, CallPhoneExplain(:final id)):
+        await _runCall(
+          turn,
+          () => _chat.continuePhone(id, beforeLaunch: _beforeLaunch),
+        );
       case (CallReplyKind.pick, _):
         await _runCall(
           turn,
-          () => _chat.chooseCall(prompt.id, reply.index, thenConfirm: true),
+          () => _chat.chooseCall(
+            prompt.id,
+            reply.index,
+            thenConfirm: true,
+            beforeLaunch: _beforeLaunch,
+          ),
         );
       case (CallReplyKind.name, _):
         // "Who should I call?": the name goes through the same door as a call
@@ -1031,7 +1047,11 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
         final phrase = readCallPhrase(text);
         await _runCall(
           turn,
-          () => _chat.send(phrase != null ? text : 'call $text', voice: true),
+          () => _chat.send(
+            phrase != null ? text : 'call $text',
+            voice: true,
+            beforeLaunch: _beforeLaunch,
+          ),
         );
       case (CallReplyKind.no, _):
         await _runCall(turn, () async => _chat.cancelCall());

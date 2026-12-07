@@ -69,7 +69,11 @@ class _Rig {
         assistantBackendProvider.overrideWithValue(backend),
         playbackPortProvider.overrideWithValue(FakePlayback()),
         assistantScopeProvider.overrideWithValue('test|ana'),
-        assistantStorageProvider.overrideWithValue(MemoryAssistantStorage()),
+        // These tests are about the question that is asked first.
+        assistantStorageProvider.overrideWithValue(
+          MemoryAssistantStorage()
+            ..writeSettings(const AssistantSettings(placeCallsDirectly: false)),
+        ),
         deviceOfflineProvider.overrideWith((ref) => Stream.value(false)),
         // The real input over the plugin, not the fake that hands over one
         // finished sentence.

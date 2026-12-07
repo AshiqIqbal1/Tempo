@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tempo/src/assistant/call_providers.dart';
+import 'package:tempo/src/assistant/storage.dart';
 import 'package:tempo/src/assistant/chat_controller.dart';
+import 'package:tempo/src/calls/call_prompt.dart';
 import 'package:tempo/src/calls/contacts_port.dart';
 import 'package:tempo/src/views/assistant/chat_page.dart';
 
@@ -28,6 +30,7 @@ const _explainMore = Key('call-explain-more');
 const _sheetContinue = Key('call-sheet-continue');
 const _sheetClose = Key('call-sheet-close');
 const _openSettings = Key('call-open-settings');
+const _phoneContinue = Key('call-phone-continue');
 const _note = Key('call-opened-note');
 
 Key _option(int i) => Key('call-option-$i');
@@ -43,7 +46,11 @@ void main() {
     await TestCovers.prepare();
   });
   setUp(() {
-    ui = AssistantUi();
+    // Most of these tests are about the question that is asked first, so
+    // direct calls are off unless a test turns them on.
+    ui = AssistantUi(
+      settings: const AssistantSettings(placeCallsDirectly: false),
+    );
     contacts = FakeContacts(ContactsStatus.granted, list: phoneBook);
     dialer = FakeDialer();
   });
@@ -264,6 +271,68 @@ void main() {
       await say(tester, 'call John');
       expect(find.bySemanticsLabel(RegExp('^Call John Adams')), findsOneWidget);
       semantics.dispose();
+    });
+  });
+
+  group('direct calls', () {
+    Future<void> openDirect(WidgetTester tester, {bool asked = true}) async {
+      await ui.storage.writeSettings(const AssistantSettings());
+      if (asked) await ui.storage.writePhoneAsked();
+      await open(tester);
+    }
+
+    testWidgets('a sure name rings at once: no card, only the note', (
+      tester,
+    ) async {
+      dialer.callAllowed = true;
+      await openDirect(tester);
+      await say(tester, 'call Dad');
+      expect(find.byKey(_confirmCard), findsNothing);
+      expect(find.byKey(_note), findsOneWidget);
+      expect(find.text('Calling Dad'), findsOneWidget);
+      expect(dialer.called, ['+61400000121']);
+      expect(dialer.dialed, isEmpty);
+      expectServerSilent();
+    });
+
+    testWidgets('the first call explains the permission, then rings', (
+      tester,
+    ) async {
+      dialer.callAllowed = false;
+      await openDirect(tester, asked: false);
+      await say(tester, 'call Dad');
+      expect(find.text(phoneExplainLine), findsOneWidget);
+      expect(find.byKey(_phoneContinue), findsOneWidget);
+      expect(find.byKey(_cancel), findsOneWidget);
+      expect(dialer.permissionRequests, 0, reason: 'asked only after Continue');
+      expect(dialer.called, isEmpty);
+      await tester.tap(find.byKey(_phoneContinue));
+      await settleUi(tester);
+      expect(dialer.permissionRequests, 1);
+      expect(dialer.called, ['+61400000121']);
+      expect(find.text('Calling Dad'), findsOneWidget);
+      expect(find.byKey(_phoneContinue), findsNothing);
+      expectServerSilent();
+    });
+
+    testWidgets('a refusal opens the phone app and the note says so', (
+      tester,
+    ) async {
+      dialer
+        ..callAllowed = false
+        ..permissionAnswer = false;
+      await openDirect(tester, asked: false);
+      await say(tester, 'call Dad');
+      await tester.tap(find.byKey(_phoneContinue));
+      await settleUi(tester);
+      expect(dialer.called, isEmpty);
+      expect(dialer.dialed, ['+61400000121']);
+      expect(
+        find.text(
+          "Couldn't place the call directly, opened the phone app for Dad",
+        ),
+        findsOneWidget,
+      );
     });
   });
 

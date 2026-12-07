@@ -84,13 +84,22 @@ class _Rig {
   _Rig({
     ContactsStatus contacts = ContactsStatus.granted,
     AssistantSettings? settings,
+    bool direct = false,
+    bool phoneAsked = true,
     bool offline = false,
     VoiceTimings timings = _timings,
   }) {
     book = FakeContacts(contacts, list: phoneBook);
     dialer = _Dialer(this);
     final storage = MemoryAssistantStorage();
-    if (settings != null) storage.writeSettings(settings);
+    // Most of these tests are about the question that is asked first, so
+    // direct calls are off unless a test turns them on.
+    storage.writeSettings(
+      (settings ?? const AssistantSettings()).copyWith(
+        placeCallsDirectly: direct,
+      ),
+    );
+    if (phoneAsked) storage.writePhoneAsked();
     client.autoFinish = true;
     container = ProviderContainer(
       overrides: [
@@ -360,25 +369,21 @@ void main() {
     );
   });
 
-  group('saying yes with direct calls on', () {
-    _Rig direct({bool allowed = true}) {
-      final r = _Rig(
-        settings: const AssistantSettings(placeCallsDirectly: true),
-      );
+  group('direct calls on', () {
+    _Rig direct({bool allowed = true, bool asked = true}) {
+      final r = _Rig(direct: true, phoneAsked: asked);
       r.dialer.callAllowed = allowed;
       addTearDown(r.dispose);
       return r;
     }
 
-    test('it asks first, and the spoken yes places the call', () async {
+    test('call Mum rings at once, with no question', () async {
       final r = direct();
       r.musicPlaying();
       await r.open();
       await r.say('call Mum');
-      expect(r.prompt, isA<CallConfirm>());
-      expect(r.dialer.called, isEmpty, reason: 'the question is never skipped');
-      await r.say('yes');
 
+      expect(r.prompt, isNull, reason: 'no question is asked');
       expect(r.dialer.called, ['0400000111']);
       expect(r.dialer.dialed, isEmpty);
       expect(r.state.handedOff, isTrue);
@@ -392,8 +397,70 @@ void main() {
       r.expectNoDigitsSaid();
     });
 
-    test('a permission taken back opens the phone app and says so', () async {
-      final r = direct(allowed: false);
+    test('a person asked about by name is called when it is sure', () async {
+      final r = direct();
+      await r.open();
+      await r.say('call Dad');
+      expect(r.dialer.called, ['+61400000121']);
+      expect(r.prompt, isNull);
+    });
+
+    test('a guess is still asked, and a yes then rings', () async {
+      final r = direct();
+      await r.open();
+      await r.say('call Don');
+      expect(r.prompt, isA<CallConfirm>());
+      expect(r.dialer.called, isEmpty);
+      await r.say('yes');
+      expect(r.dialer.called, ['0400000151']);
+    });
+
+    test(
+      'several people are asked which, and the pick rings at once',
+      () async {
+        final r = direct();
+        await r.open();
+        await r.say('call John');
+        expect(r.prompt, isA<CallChoose>());
+        expect(r.dialer.called, isEmpty);
+        await r.say('the second one');
+        expect(r.prompt, isNull, reason: 'the choice was the answer');
+        expect(r.dialer.called, hasLength(1));
+        expect(r.dialer.dialed, isEmpty);
+        expect(r.state.handedOff, isTrue);
+      },
+    );
+
+    test('the name said after "who should I call" rings at once', () async {
+      final r = direct();
+      await r.open();
+      await r.say('call');
+      expect(r.prompt, isA<CallWho>());
+      await r.say('Mum');
+      expect(r.dialer.called, ['0400000111']);
+      expect(r.state.handedOff, isTrue);
+    });
+
+    test('the permission is explained first, once, and a yes asks', () async {
+      final r = direct(allowed: false, asked: false);
+      r.dialer.permissionAnswer = true;
+      await r.open();
+      await r.say('call Mum');
+      expect(r.prompt, isA<CallPhoneExplain>());
+      expect(r.dialer.permissionRequests, 0);
+      expect(r.dialer.called, isEmpty);
+      expect(r.state.handedOff, isFalse, reason: 'voice mode stays open');
+      await r.say('yes');
+      expect(r.dialer.permissionRequests, 1);
+      expect(r.dialer.called, ['0400000111']);
+      expect(r.state.handedOff, isTrue);
+      r.expectSilent();
+      r.expectNoDigitsSaid();
+    });
+
+    test('a refused permission opens the phone app, and says so', () async {
+      final r = direct(allowed: false, asked: false);
+      r.dialer.permissionAnswer = false;
       await r.open();
       await r.say('call Mum');
       await r.say('yes');
@@ -405,13 +472,30 @@ void main() {
       );
     });
 
-    test('no is still a no', () async {
-      final r = direct();
+    test(
+      'once asked, a missing permission opens the phone app at once',
+      () async {
+        final r = direct(allowed: false, asked: true);
+        await r.open();
+        await r.say('call Mum');
+        expect(r.prompt, isNull);
+        expect(r.dialer.permissionRequests, 0);
+        expect(r.dialer.dialed, ['0400000111']);
+        expect(
+          r.chatState.messages.last.actions.single.label,
+          "Couldn't place the call directly, opened the phone app for Mum",
+        );
+      },
+    );
+
+    test('a no to the explanation dials nothing', () async {
+      final r = direct(allowed: false, asked: false);
       await r.open();
       await r.say('call Mum');
       await r.say('no');
       expect(r.dialer.called, isEmpty);
       expect(r.dialer.dialed, isEmpty);
+      expect(r.dialer.permissionRequests, 0);
     });
   });
 

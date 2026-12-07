@@ -111,6 +111,9 @@ class ChatController extends Notifier<ChatState> {
   ///
   /// [onStatus] hears the step the assistant is on ("Searching your library")
   /// and the tool behind it, null while it is only thinking.
+  ///
+  /// [beforeLaunch] is for a call sentence that is placed at once, with no
+  /// question: see [confirmCall].
   Future<TurnResult> send(
     String text, {
     bool voice = false,
@@ -118,6 +121,7 @@ class ChatController extends Notifier<ChatState> {
     void Function()? onBoundary,
     Future<bool> Function(String line)? onAnnounce,
     void Function(String text, String? tool)? onStatus,
+    Future<void> Function()? beforeLaunch,
   }) async {
     final message = text.trim();
     if (message.isEmpty || state.busy) return const TurnResult.rejected();
@@ -128,7 +132,7 @@ class ChatController extends Notifier<ChatState> {
     // goes on its way.
     final waiting = _calls.prompt;
     if (waiting != null) {
-      final replied = _replyToCall(waiting, message, voice);
+      final replied = _replyToCall(waiting, message, voice, beforeLaunch);
       if (replied != null) return replied;
       _dropCall();
     }
@@ -158,7 +162,7 @@ class ChatController extends Notifier<ChatState> {
     final call = readCallPhrase(message);
     if (call != null) {
       return _callTurn(
-        (id) => _calls.start(call, messageId: id),
+        (id) => _calls.start(call, messageId: id, beforeLaunch: beforeLaunch),
         said: message,
         voice: voice,
       );
@@ -241,6 +245,9 @@ class ChatController extends Notifier<ChatState> {
     markRefused: () =>
         ref.read(contactsPromptRefusedProvider.notifier).state = true,
     placeDirectly: () => ref.read(assistantSettingsProvider).placeCallsDirectly,
+    phoneAsked: () => ref.read(assistantStorageProvider).readPhoneAsked(),
+    markPhoneAsked: () =>
+        unawaited(ref.read(assistantStorageProvider).writePhoneAsked()),
     readTimeout: ref.read(assistantTimingsProvider).contactsRead,
   );
 
@@ -276,12 +283,37 @@ class ChatController extends Notifier<ChatState> {
   /// The person tapped Continue on "To call someone I need to look in your
   /// contacts": asks Android for the permission and carries on with the same
   /// call.
-  Future<TurnResult> continueCall(int promptId) {
+  Future<TurnResult> continueCall(
+    int promptId, {
+    Future<void> Function()? beforeLaunch,
+  }) {
     final p = _calls.prompt;
     if (state.busy || p is! CallExplain || p.id != promptId) {
       return Future.value(const TurnResult.rejected());
     }
-    return _callTurn((id) => _calls.continueCall(promptId, messageId: id));
+    return _callTurn(
+      (id) => _calls.continueCall(
+        promptId,
+        messageId: id,
+        beforeLaunch: beforeLaunch,
+      ),
+    );
+  }
+
+  /// The person tapped Continue on "To ring people straight away I need
+  /// permission to make phone calls": asks Android, then places the call, or
+  /// opens the phone app when it is refused.
+  Future<TurnResult> continuePhone(
+    int promptId, {
+    Future<void> Function()? beforeLaunch,
+  }) {
+    final p = _calls.prompt;
+    if (state.busy || p is! CallPhoneExplain || p.id != promptId) {
+      return Future.value(const TurnResult.rejected());
+    }
+    return _callTurn(
+      (_) => _calls.continuePhone(promptId, beforeLaunch: beforeLaunch),
+    );
   }
 
   /// The person chose card [index] of "Which John do you mean?" or "Which
@@ -292,6 +324,7 @@ class ChatController extends Notifier<ChatState> {
     int promptId,
     int index, {
     bool thenConfirm = false,
+    Future<void> Function()? beforeLaunch,
   }) {
     final p = _calls.prompt;
     if (state.busy ||
@@ -307,6 +340,7 @@ class ChatController extends Notifier<ChatState> {
         index,
         thenConfirm: thenConfirm,
         messageId: id,
+        beforeLaunch: beforeLaunch,
       ),
     );
   }
@@ -344,8 +378,9 @@ class ChatController extends Notifier<ChatState> {
   Future<TurnResult>? _replyToCall(
     CallPrompt waiting,
     String message,
-    bool voice,
-  ) {
+    bool voice, [
+    Future<void> Function()? beforeLaunch,
+  ]) {
     final answer = readCallAnswer(message);
     if (answer == CallAnswer.no) {
       return _callTurn(
@@ -364,7 +399,18 @@ class ChatController extends Notifier<ChatState> {
       }
       if (waiting is CallExplain) {
         return _callTurn(
-          (id) => _calls.continueCall(waiting.id, messageId: id),
+          (id) => _calls.continueCall(
+            waiting.id,
+            messageId: id,
+            beforeLaunch: beforeLaunch,
+          ),
+          said: message,
+          voice: voice,
+        );
+      }
+      if (waiting is CallPhoneExplain) {
+        return _callTurn(
+          (_) => _calls.continuePhone(waiting.id, beforeLaunch: beforeLaunch),
           said: message,
           voice: voice,
         );
@@ -381,7 +427,12 @@ class ChatController extends Notifier<ChatState> {
       final request =
           readCallPhrase('call $message') ?? CallRequest(name: message);
       return _callTurn(
-        (id) => _calls.continueWho(waiting.id, request, messageId: id),
+        (id) => _calls.continueWho(
+          waiting.id,
+          request,
+          messageId: id,
+          beforeLaunch: beforeLaunch,
+        ),
         said: message,
         voice: voice,
       );
@@ -391,8 +442,13 @@ class ChatController extends Notifier<ChatState> {
       if (at != null) {
         // Chosen in words, so it is still asked.
         return _callTurn(
-          (id) =>
-              _calls.choose(waiting.id, at, thenConfirm: true, messageId: id),
+          (id) => _calls.choose(
+            waiting.id,
+            at,
+            thenConfirm: true,
+            messageId: id,
+            beforeLaunch: beforeLaunch,
+          ),
           said: message,
           voice: voice,
         );
