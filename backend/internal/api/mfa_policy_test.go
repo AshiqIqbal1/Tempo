@@ -282,7 +282,7 @@ func TestAnAdminCreatedWhileThePolicyIsOnIsRestrictedUntilItEnrols(t *testing.T)
 	root := e.adminAccount()
 	root.enroll()
 
-	rec := e.postJSON(apiV1+"/users", jsonBody("username", "bea", "password", "bea-password-1", "role", "admin"), bearer(root.token)...)
+	rec := e.postJSON(apiV1+"/users", jsonBody("username", "bea", "password", "bea-password-1", "role", "admin", "admin_password", adminPassword), bearer(root.token)...)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create admin: %d %s", rec.Code, rec.Body.String())
 	}
@@ -809,7 +809,7 @@ func TestAPasswordResetByAnAdminLeavesTwoStepOn(t *testing.T) {
 	e := newEnv(t)
 	carol := e.newMFAAccount("carol")
 	carol.enroll()
-	rec := e.sendJSON(http.MethodPatch, fmt.Sprintf("%s/users/%d", apiV1, carol.user.ID), `{"password":"a-new-password-9"}`)
+	rec := e.sendJSON(http.MethodPatch, fmt.Sprintf("%s/users/%d", apiV1, carol.user.ID), `{"password":"a-new-password-9","admin_password":"`+adminPassword+`"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PATCH: %d %s", rec.Code, rec.Body.String())
 	}
@@ -1113,7 +1113,7 @@ func TestACodeStepThatPassedItsCodeCheckDoesNotOutliveTheEndOfTheAccountsSession
 			}
 		}},
 		{"a new password set by an administrator", func(t *testing.T, e *testEnv, carol *mfaAccount) {
-			rec := e.sendJSON(http.MethodPatch, fmt.Sprintf("%s/users/%d", apiV1, carol.user.ID), `{"password":"a-new-password-9"}`, bearer(e.adminToken)...)
+			rec := e.sendJSON(http.MethodPatch, fmt.Sprintf("%s/users/%d", apiV1, carol.user.ID), `{"password":"a-new-password-9","admin_password":"`+adminPassword+`"}`, bearer(e.adminToken)...)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("password change: %d %s", rec.Code, rec.Body.String())
 			}

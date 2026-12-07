@@ -366,7 +366,7 @@ func TestANewPasswordEndsASignInWaitingForItsCode(t *testing.T) {
 			return a.post("/me/password", jsonBody("current_password", mfaPW, "new_password", "a-new-password-9"))
 		}, http.StatusNoContent},
 		{"an administrator's reset", func(e *testEnv, a *mfaAccount) *httptest.ResponseRecorder {
-			return e.sendJSON(http.MethodPatch, fmt.Sprintf("%s/users/%d", mfaAPI, a.user.ID), `{"password":"a-new-password-9"}`, bearer(e.adminToken)...)
+			return e.sendJSON(http.MethodPatch, fmt.Sprintf("%s/users/%d", mfaAPI, a.user.ID), `{"password":"a-new-password-9","admin_password":"`+adminPassword+`"}`, bearer(e.adminToken)...)
 		}, http.StatusOK},
 	}
 	for _, tc := range cases {
