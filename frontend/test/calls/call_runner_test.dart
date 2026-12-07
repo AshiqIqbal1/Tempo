@@ -1380,15 +1380,15 @@ void main() {
     test('a stop while the permission is checked places no call', () async {
       final r = directRig(playing: true);
       r.dialer.directGate = Completer<void>();
-      final p = (await r.say('call Mum'))!.prompt as CallConfirm;
-      final pending = r.runner.confirm(p.id);
+      // A sure match is called at once, so the call itself waits on the gate.
+      final pending = r.say('call Mum');
       await pumpEventQueue();
       r.runner.reset();
       r.dialer.directGate!.complete();
       expect(await pending, isNull);
       expect(r.dialer.called, isEmpty);
       expect(r.dialer.dialed, isEmpty);
-      expect(r.log, ['pause', 'resume']);
+      expect(r.log, isEmpty, reason: 'nothing was paused while it waited');
       expect(r.playing, isTrue);
     });
 
