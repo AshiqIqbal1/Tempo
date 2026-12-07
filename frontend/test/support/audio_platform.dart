@@ -24,6 +24,10 @@ class FakeAudioPlatform extends JustAudioPlatform {
   /// The position each load was asked to start at, in load order.
   final initialPositions = <Duration?>[];
 
+  /// The audio attributes the player was given, in order. Each one makes
+  /// Android start a new audio session, which drops the equalizer.
+  final audioAttributes = <SetAndroidAudioAttributesRequest>[];
+
   /// While set and not completed, loads wait for it.
   Completer<void>? loadGate;
 
@@ -196,6 +200,14 @@ class FakePlatformPlayer extends AudioPlayerPlatform {
     _emit();
     _open(_index!);
     return SeekResponse();
+  }
+
+  @override
+  Future<SetAndroidAudioAttributesResponse> setAndroidAudioAttributes(
+    SetAndroidAudioAttributesRequest request,
+  ) async {
+    _platform.audioAttributes.add(request);
+    return SetAndroidAudioAttributesResponse();
   }
 
   @override
