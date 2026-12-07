@@ -672,6 +672,10 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
         clearFailure: true,
       ),
     );
+    while (_chat.state.busy) {
+      await _chatIdle();
+      if (turn != _turnId) return;
+    }
     final speak = ref.read(assistantSettingsProvider).spokenReplies;
     final before = _player.snapshot();
     final startedWith = before.current?.id;
@@ -686,10 +690,6 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
       }
     }
 
-    while (_chat.state.busy) {
-      await _chatIdle();
-      if (turn != _turnId) return;
-    }
     final local = matchLocalCommand(text);
     final result = await _chat.send(
       text,

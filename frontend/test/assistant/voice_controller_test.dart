@@ -215,6 +215,39 @@ void main() {
       },
     );
 
+    test(
+      'a song the interrupted turn starts is not said as the next one\'s',
+      () async {
+        rig.backend.script = (_) => _reply('Sure. Playing some rock.');
+        rig.backend.resolver = (text) => text == 'play munbe vaa'
+            ? VoiceResolution(
+                action: VoiceAction.playSong,
+                confident: true,
+                confidence: 100,
+                name: 'Munbe Vaa',
+                tracks: [card(7, title: 'Munbe Vaa')],
+                total: 1,
+              )
+            : null;
+        await rig.open();
+        rig.backend.resolveGate = Completer<void>();
+        final chat = rig.container.read(chatControllerProvider.notifier);
+        final first = chat.send('play munbe vaa');
+        await rig.settle();
+
+        rig.input.say('play some rock');
+        await rig.settle();
+        rig.backend.resolveGate!.complete();
+        await first;
+        await rig.settle();
+
+        expect(rig.player.snapshot().current?.id, 7);
+        expect(rig.backend.requests.last.message, 'play some rock');
+        expect(rig.state.upFirst, isNull);
+        expect(rig.client.spoken, isNot(contains('Playing Munbe Vaa')));
+      },
+    );
+
     test('goes through thinking and speaking on the way', () async {
       final seen = <OrbPhase>[];
       rig.container.listen(voiceControllerProvider, (prev, next) {
