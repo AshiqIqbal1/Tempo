@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:tempo/src/api/media_urls.dart';
 import 'package:tempo/src/audio/eq_store.dart';
+import 'package:tempo/src/audio/interruptions.dart';
 import 'package:tempo/src/audio/stream_quality.dart';
 import 'package:tempo/src/models/track.dart';
 import 'package:just_audio/just_audio.dart';
@@ -103,8 +105,15 @@ ErrorAction errorActionFor({required int failures, required bool hasNext}) =>
 
 class TempoAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
-  TempoAudioHandler({EqStore? eqStore}) : _eqStore = eqStore ?? EqStore() {
+  /// [interruptions] and [becomingNoisy] stand in for the phone's audio
+  /// session in tests.
+  TempoAudioHandler({
+    EqStore? eqStore,
+    Stream<AudioInterruptionEvent>? interruptions,
+    Stream<void>? becomingNoisy,
+  }) : _eqStore = eqStore ?? EqStore() {
     _listenToPlaybackState();
+    _listenToAudioSession(interruptions, becomingNoisy);
   }
 
   /// Code just_audio reports when a newer load replaces one in progress.
@@ -120,10 +129,52 @@ class TempoAudioHandler extends BaseAudioHandler
   final _equalizer = AndroidEqualizer();
   AndroidEqualizer get equalizer => _equalizer;
 
+  /// The music is its own audio, whatever else the app asks the audio session
+  /// for. [AudioPlayer] would copy the session's attributes (voice mode sets
+  /// speech ones), and each change starts a new Android audio session, which
+  /// drops the equalizer. Its own handling of interruptions would change the
+  /// volume (see [MusicInterruptions]). Both are done here instead.
   late final _player = AudioPlayer(
     audioPipeline: AudioPipeline(androidAudioEffects: [_equalizer]),
+    handleInterruptions: false,
+    androidApplyAudioAttributes: false,
   );
   AudioPlayer get player => _player;
+
+  late final _interruptions = MusicInterruptions(
+    isPlaying: () => _player.playing,
+    pause: _player.pause,
+    play: _player.play,
+  );
+
+  void _listenToAudioSession(
+    Stream<AudioInterruptionEvent>? interruptions,
+    Stream<void>? becomingNoisy,
+  ) {
+    unawaited(
+      _player.setAndroidAudioAttributes(
+        const AndroidAudioAttributes(
+          contentType: AndroidAudioContentType.music,
+          usage: AndroidAudioUsage.media,
+        ),
+      ),
+    );
+    if (interruptions != null || becomingNoisy != null) {
+      interruptions?.listen(_interruptions.onInterruption);
+      becomingNoisy?.listen((_) => _interruptions.onBecomingNoisy());
+      return;
+    }
+    AudioSession.instance
+        .then((session) {
+          session.interruptionEventStream.listen(_interruptions.onInterruption);
+          session.becomingNoisyEventStream.listen(
+            (_) => _interruptions.onBecomingNoisy(),
+          );
+        })
+        .catchError((Object _) {
+          // No audio session on this platform: the music plays on regardless.
+        });
+  }
 
   final List<TrackModel> _tracks = [];
   _QueueShuffleOrder _shuffleOrder = _QueueShuffleOrder();
@@ -245,7 +296,10 @@ class TempoAudioHandler extends BaseAudioHandler
   Future<void> play() => _player.play();
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() {
+    _interruptions.userPaused();
+    return _player.pause();
+  }
 
   @override
   Future<void> stop() => _player.stop();
