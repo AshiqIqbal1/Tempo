@@ -45,7 +45,7 @@ func TestAdminCreatesAccounts(t *testing.T) {
 	if s := e.login("carol", "carol-password-1"); s.User.ID != u.ID {
 		t.Errorf("the new account cannot sign in")
 	}
-	a := decodeUser(t, e.postJSON("/users", userJSON("dave", "dave-password-12", "admin"), bearer(e.adminToken)...), http.StatusCreated)
+	a := decodeUser(t, e.createUserAs("dave", "admin", adminPassword), http.StatusCreated)
 	if a.Role != models.RoleAdmin {
 		t.Errorf("role = %q, want admin", a.Role)
 	}
@@ -195,9 +195,9 @@ func TestAdminResetsAPassword(t *testing.T) {
 	path := fmt.Sprintf("/users/%d", alice.ID)
 
 	assertError(t, e.sendJSON("PATCH", path, `{}`), http.StatusBadRequest, "bad_request")
-	assertError(t, e.sendJSON("PATCH", path, `{"password":"p4ss!"}`), http.StatusBadRequest, "bad_request")
+	assertError(t, e.sendJSON("PATCH", path, `{"password":"p4ss!","admin_password":"`+adminPassword+`"}`), http.StatusBadRequest, "bad_request")
 
-	decodeUser(t, e.sendJSON("PATCH", path, `{"password":"reset-password-123"}`), http.StatusOK)
+	decodeUser(t, e.sendJSON("PATCH", path, `{"password":"reset-password-123","admin_password":"`+adminPassword+`"}`), http.StatusOK)
 	assertError(t, e.get("/me", bearer(token)...), http.StatusUnauthorized, "session_expired")
 	assertError(t, e.tryLogin(aliceName, alicePassword), http.StatusUnauthorized, "invalid_credentials")
 	e.login(aliceName, "reset-password-123")

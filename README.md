@@ -174,11 +174,17 @@ curl -X POST http://localhost:8081/invites -H "Authorization: Bearer $TOKEN"
 curl -X POST http://localhost:8081/users -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"username":"sam","password":"another long passphrase","role":"user"}'
+# an admin account also needs your own password, in admin_password
+curl -X POST http://localhost:8081/users -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"kim","password":"another long passphrase","role":"admin","admin_password":"your password"}'
 ```
+
+Making an admin account asks for **your own** password again, in `admin_password` (the `password` field is the new account's), so that a stolen admin session cannot make an admin whose password it knows. A regular user needs nothing more. A missing `admin_password` is `400`, a wrong one is `401 invalid_credentials`, and wrong guesses count against the same sign-in limits as every other place that asks for a password (after ten in a minute, `429 rate_limited`).
 
 The person enters an invite code in the app by tapping **Have an invite code? Join here** on the sign-in screen. Without the app it is `POST /register` with `{"invite_code":"...","username":"...","password":"..."}`. An invite always creates a regular user; admin accounts come only from setup or `POST /users`.
 
-**Managing accounts.** `GET /users` lists accounts, `PATCH /users/{id}` disables or re-enables one (`{"disabled":true}`) or sets a new password (`{"password":"..."}`), and `DELETE /users/{id}` deletes one. Disabling, setting a new password and deleting all end that person's sessions at once. Deleting an account also deletes its playlists and its assistant conversations. People change their own password with `POST /me/password`.
+**Managing accounts.** `GET /users` lists accounts, `PATCH /users/{id}` disables or re-enables one (`{"disabled":true}`) or sets a new password (`{"password":"...","admin_password":"your password"}`), and `DELETE /users/{id}` deletes one. Setting a new password, for anyone including yourself, asks for your own password in `admin_password`, with the same answers as when making an admin (`400` missing, `401 invalid_credentials` wrong, `429 rate_limited` after too many wrong guesses), and nothing is changed when it is refused. Disabling and re-enabling need no password. There is no way to turn an existing account into an admin: make a new admin account instead. Disabling, setting a new password and deleting all end that person's sessions at once. Deleting an account also deletes its playlists and its assistant conversations. People change their own password with `POST /me/password`.
 
 **Playlists are private.** A playlist belongs to the person who made it. `GET /playlists` lists your own playlists and the shared auto playlists, and nobody else's, admins included. Reading, changing or deleting a playlist that belongs to someone else gets `404`, the same answer as for an id that does not exist. A regular user who tries to change an auto playlist gets `403` with the code `system_playlist_read_only`. Two people can each have a playlist called `Favourites`; one person cannot have two with the same name (`409`).
 

@@ -21,6 +21,23 @@ var (
 	}
 )
 
+// accountChangeRefusedMsg is the log message of an account change refused for
+// its step-up password.
+const accountChangeRefusedMsg = "an administrator's account change was refused"
+
+// stepUpFor asks for the acting admin's password, with the refusal logged as
+// accountChangeRefusedMsg: the action (create_admin or set_password), the acting
+// admin, the target (0 when there is none yet), the reason and the client
+// address, and no password.
+func (a *Router) stepUpFor(r *http.Request, action string, targetID int64, password string) error {
+	p := principalFrom(r)
+	return a.confirmActingAdmin(r, p, password, func(reason string, err error) error {
+		a.logger.Warn(accountChangeRefusedMsg, "request_id", infoFrom(r).id, "action", action, "reason", reason,
+			"admin_id", p.user.ID, "user_id", targetID, "remote_ip", auth.RequestKey(r, a.trustedProxies))
+		return err
+	})
+}
+
 // validRole returns role, or the default user role when it is empty.
 func validRole(role string) (string, error) {
 	switch role {
@@ -43,10 +60,15 @@ func (a *Router) listUsers(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, r, http.StatusOK, nonNil(users))
 }
 
+// createUser is POST /users. An admin account needs the acting admin's own
+// password in "admin_password" (not the new account's), because an admin is the
+// one thing a stolen admin session could make that it holds the password of. A
+// regular user needs nothing more.
 func (a *Router) createUser(w http.ResponseWriter, r *http.Request) error {
 	var body struct {
 		credentials
-		Role string `json:"role"`
+		Role          string `json:"role"`
+		AdminPassword string `json:"admin_password"`
 	}
 	if err := decodeBody(w, r, &body); err != nil {
 		return err
@@ -60,6 +82,11 @@ func (a *Router) createUser(w http.ResponseWriter, r *http.Request) error {
 	role, err := validRole(body.Role)
 	if err != nil {
 		return err
+	}
+	if role == models.RoleAdmin {
+		if err := a.stepUpFor(r, "create_admin", 0, body.AdminPassword); err != nil {
+			return err
+		}
 	}
 	hash, err := a.hasher.Hash(r.Context(), body.Password)
 	if err != nil {
@@ -76,15 +103,21 @@ func (a *Router) createUser(w http.ResponseWriter, r *http.Request) error {
 }
 
 // updateUser disables or enables an account, or sets a new password for it,
-// which ends its sessions.
+// which ends its sessions. Setting a password, for anyone including the acting
+// admin, needs the acting admin's own password in "admin_password" (not the new
+// one), because a session that could set a password it knows could use it to
+// reset anyone's two-step verification. Disabling and enabling need nothing more.
+// The password is checked before anything is changed, so a refused request
+// changes nothing.
 func (a *Router) updateUser(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r, "id", "User")
 	if err != nil {
 		return err
 	}
 	var body struct {
-		Disabled *bool   `json:"disabled"`
-		Password *string `json:"password"`
+		Disabled      *bool   `json:"disabled"`
+		Password      *string `json:"password"`
+		AdminPassword string  `json:"admin_password"`
 	}
 	if err := decodeBody(w, r, &body); err != nil {
 		return err
@@ -101,6 +134,11 @@ func (a *Router) updateUser(w http.ResponseWriter, r *http.Request) error {
 		return errUserNotFound
 	} else if err != nil {
 		return internalError(err)
+	}
+	if body.Password != nil {
+		if err := a.stepUpFor(r, "set_password", id, body.AdminPassword); err != nil {
+			return err
+		}
 	}
 	if body.Disabled != nil {
 		err := a.store.SetUserDisabled(id, *body.Disabled, a.now())
