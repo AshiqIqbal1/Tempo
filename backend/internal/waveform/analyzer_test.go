@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -180,7 +182,7 @@ func TestFailureIsStoredAndNotRetried(t *testing.T) {
 	var calls atomic.Int32
 	decode := func(context.Context, string) ([]byte, error) {
 		calls.Add(1)
-		return nil, errors.New("invalid data found when processing input")
+		return nil, fmt.Errorf("%w: invalid data found when processing input", ErrUndecodable)
 	}
 	a := analyzer(t, store, decode)
 
@@ -196,6 +198,47 @@ func TestFailureIsStoredAndNotRetried(t *testing.T) {
 	w, ok, _ := store.GetWaveform(1)
 	if !ok || w.Peaks != nil || w.Failure == "" {
 		t.Fatalf("stored row = %+v, ok %v; want a failure record", w, ok)
+	}
+}
+
+func TestATimeoutOrReadErrorIsPendingAndTriedAgain(t *testing.T) {
+	for _, fail := range []error{
+		fmt.Errorf("ffmpeg: %w", context.DeadlineExceeded),
+		errors.New("open /music/a.mp3: input/output error"),
+	} {
+		t.Run(fail.Error(), func(t *testing.T) {
+			store := newMemStore()
+			var calls atomic.Int32
+			decode := func(context.Context, string) ([]byte, error) {
+				if calls.Add(1) == 1 {
+					return nil, fail
+				}
+				return flatPeaks(7), nil
+			}
+			a := analyzer(t, store, decode)
+			if got := a.Get(context.Background(), src(1)); got.Status != Pending {
+				t.Fatalf("first = %+v, want pending", got)
+			}
+			if store.count() != 0 {
+				t.Fatal("a passing failure was stored as the file's result")
+			}
+			if got := a.Get(context.Background(), src(1)); got.Status != Ready {
+				t.Fatalf("second = %+v, want ready once the decode works", got)
+			}
+		})
+	}
+}
+
+func TestTailWriterKeepsOnlyTheEndOfALongOutput(t *testing.T) {
+	var w tailWriter
+	for i := 0; i < 1000; i++ {
+		fmt.Fprintf(&w, "line %04d\n", i)
+	}
+	if len(w.buf) != stderrLimit {
+		t.Fatalf("kept %d bytes, want %d", len(w.buf), stderrLimit)
+	}
+	if !strings.HasSuffix(string(w.buf), "line 0999\n") {
+		t.Fatalf("kept %q, want the last lines", w.buf)
 	}
 }
 

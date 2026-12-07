@@ -91,8 +91,8 @@ func (c *artCache) markStored(hashes []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, h := range hashes {
-		if e := c.entries[h]; e != nil {
-			e.stored = true
+		if c.entries[h] != nil {
+			c.entries[h] = &artEntry{stored: true}
 		}
 	}
 }

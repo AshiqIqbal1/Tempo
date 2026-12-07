@@ -660,3 +660,42 @@ func TestResolveStaysFastOnABigLibrary(t *testing.T) {
 		}
 	}
 }
+
+// A title that ends in "next" is played, not queued after what is playing; a
+// plain "play X next" is still a play next.
+func TestTitleEndingInNextIsPlayed(t *testing.T) {
+	l := newLib(t).add(
+		song{"thank u, next", "Ariana Grande", "thank u, next"},
+		song{"What's Next", "Drake", "Scary Hours"},
+		song{"Who's Next", "Nas", "Who's Next"},
+		song{"Get Lucky", "Daft Punk", "RAM"},
+	)
+	for _, tc := range []struct{ say, title string }{
+		{"play thank u next", "thank u, next"},
+		{"play whats next", "What's Next"},
+		{"play who's next", "Who's Next"},
+	} {
+		res, trace := l.resolve(tc.say)
+		if !res.Match || res.Action != PlaySong || res.Mode != "replace" || !slices.Equal(titlesOf(res.Tracks), []string{tc.title}) {
+			t.Errorf("%q = %+v, want %q played now", tc.say, res, tc.title)
+		}
+		if trace.Intent != IntentPlay.String() {
+			t.Errorf("%q: trace intent = %q, want %q", tc.say, trace.Intent, IntentPlay.String())
+		}
+	}
+	if res, _ := l.resolve("play get lucky next"); !res.Match || res.Action != PlayNext || res.Mode != "next" {
+		t.Errorf("play get lucky next = %+v, want a play next", res)
+	}
+}
+
+// "put this on repeat" is not an add to a playlist called "repeat", even when
+// a playlist is called "On Repeat".
+func TestOnRepeatIsNotAPlaylist(t *testing.T) {
+	l := newLib(t).add(song{"Get Lucky", "Daft Punk", "RAM"})
+	l.playlist(l.user, "On Repeat", "Get Lucky|Daft Punk")
+	for _, say := range []string{"put this on repeat", "put it on shuffle", "put this on loop"} {
+		if res, _ := l.resolve(say); res.Match && res.Action == AddToPlaylist {
+			t.Errorf("%q = %+v, want no add to a playlist", say, res)
+		}
+	}
+}

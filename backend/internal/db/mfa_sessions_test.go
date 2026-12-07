@@ -220,7 +220,7 @@ func TestAPasswordOnlySessionIsWrittenOnlyWhileTwoStepIsOff(t *testing.T) {
 	}
 	insert := func(u models.User, name string) bool {
 		t.Helper()
-		ok, err := e.db.CreatePasswordSession(newSession(u, name))
+		ok, err := e.db.CreatePasswordSession(newSession(u, name), "hash-of-"+u.Username)
 		if err != nil {
 			t.Fatalf("CreatePasswordSession(%s): %v", name, err)
 		}
@@ -257,7 +257,7 @@ func TestAPasswordOnlySessionIsWrittenOnlyWhileTwoStepIsOff(t *testing.T) {
 func TestAPasswordOnlySessionRefusedLeavesNoRow(t *testing.T) {
 	e := newMFAEnv(t)
 	e.enroll()
-	ok, err := e.db.CreatePasswordSession(NewSession{TokenHash: tokenHash("x"), UserID: e.user.ID, CreatedAt: e.now, ExpiresAt: e.now.Add(time.Hour)})
+	ok, err := e.db.CreatePasswordSession(NewSession{TokenHash: tokenHash("x"), UserID: e.user.ID, CreatedAt: e.now, ExpiresAt: e.now.Add(time.Hour)}, "hash-of-alice")
 	if ok || err != nil {
 		t.Fatalf("CreatePasswordSession = %v, %v, want false and no error", ok, err)
 	}
@@ -265,7 +265,7 @@ func TestAPasswordOnlySessionRefusedLeavesNoRow(t *testing.T) {
 	if err := e.db.read.QueryRow("SELECT COUNT(*) FROM sessions WHERE user_id = ?", e.user.ID).Scan(&n); err != nil || n != 0 {
 		t.Errorf("%d session rows (err %v), want none", n, err)
 	}
-	if _, err := e.db.CreatePasswordSession(NewSession{TokenHash: tokenHash("x"), UserID: 9999, CreatedAt: e.now, ExpiresAt: e.now.Add(time.Hour)}); err == nil {
+	if _, err := e.db.CreatePasswordSession(NewSession{TokenHash: tokenHash("x"), UserID: 9999, CreatedAt: e.now, ExpiresAt: e.now.Add(time.Hour)}, "hash-of-alice"); err == nil {
 		t.Errorf("a session for an account that does not exist was written")
 	}
 }
@@ -280,7 +280,7 @@ func TestAChallengeFailureNamesTheAccountOnceTheChallengeIsFound(t *testing.T) {
 	e.enroll()
 	challenge := func(name string) []byte {
 		h := tokenHash(name)
-		if _, err := e.db.CreateMFAChallenge(h, e.user.ID, e.now); err != nil {
+		if _, err := e.db.CreateMFAChallenge(h, e.user.ID, "hash-of-alice", e.now); err != nil {
 			t.Fatal(err)
 		}
 		return h

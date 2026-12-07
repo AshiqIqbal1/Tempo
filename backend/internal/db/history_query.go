@@ -1,8 +1,10 @@
 package db
 
 import (
+	"cmp"
 	"database/sql"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
@@ -21,7 +23,7 @@ type HistoryRow struct {
 
 // ListeningHistory reads one user's plays from since on (the zero time reads
 // them all), at most limit rows. by is "tracks" (most played first), "artists"
-// (most played first) or "recent" (newest plays first, one row each). Only that
+// (lead artists, most played first) or "recent" (newest plays first, one row each). Only that
 // user's plays are read, tracks that a scan marked missing are left out, and
 // every recorded play counts.
 func (db *DB) ListeningHistory(userID int64, by string, since time.Time, limit int) ([]HistoryRow, error) {
@@ -40,8 +42,7 @@ func (db *DB) ListeningHistory(userID int64, by string, since time.Time, limit i
 		query = `SELECT ` + trackCols + `, COUNT(*), MAX(p.started_at)` + from + `
 			GROUP BY t.id ORDER BY COUNT(*) DESC, MAX(p.started_at) DESC, t.id LIMIT ?`
 	case "artists":
-		query = `SELECT t.artist, COUNT(*), MAX(p.started_at)` + from + `
-			GROUP BY t.artist ORDER BY COUNT(*) DESC, MAX(p.started_at) DESC, t.artist LIMIT ?`
+		return db.artistHistory(`SELECT t.artist, COUNT(*), MAX(p.started_at)`+from+` GROUP BY t.artist`, userID, cut, limit)
 	case "recent":
 		query = `SELECT ` + trackCols + `, 1, p.started_at` + from + `
 			ORDER BY p.started_at DESC, p.id DESC LIMIT ?`
@@ -55,15 +56,45 @@ func (db *DB) ListeningHistory(userID int64, by string, since time.Time, limit i
 	return collect(rows, func(r *sql.Rows) (HistoryRow, error) {
 		var h HistoryRow
 		var last int64
-		var err error
-		if by == "artists" {
-			err = r.Scan(&h.Artist, &h.Plays, &last)
-		} else {
-			var t models.LibraryTrack
-			err = r.Scan(append(libraryDests(&t), &h.Plays, &last)...)
-			h.Track = &t
-		}
+		var t models.LibraryTrack
+		err := r.Scan(append(libraryDests(&t), &h.Plays, &last)...)
+		h.Track = &t
 		h.LastPlayed = time.Unix(last, 0).UTC()
 		return h, err
 	})
+}
+
+// artistHistory ranks the lead artists (see PrimaryArtist) of a user's plays,
+// so "A / B" and "A feat. C" count for A as they do in the artist list.
+func (db *DB) artistHistory(query string, userID, cut int64, limit int) ([]HistoryRow, error) {
+	rows, err := db.read.Query(query, userID, cut)
+	if err != nil {
+		return nil, err
+	}
+	type tally struct {
+		tag   string
+		plays int
+		last  int64
+	}
+	tags, err := collect(rows, func(r *sql.Rows) (tally, error) {
+		var t tally
+		return t, r.Scan(&t.tag, &t.plays, &t.last)
+	})
+	if err != nil {
+		return nil, err
+	}
+	byArtist := map[string]tally{}
+	for _, t := range tags {
+		name := PrimaryArtist(t.tag)
+		cur := byArtist[name]
+		byArtist[name] = tally{name, cur.plays + t.plays, max(cur.last, t.last)}
+	}
+	out := make([]HistoryRow, 0, len(byArtist))
+	for name, t := range byArtist {
+		out = append(out, HistoryRow{Artist: name, Plays: t.plays, LastPlayed: time.Unix(t.last, 0).UTC()})
+	}
+	slices.SortFunc(out, func(a, b HistoryRow) int {
+		return cmp.Or(cmp.Compare(b.Plays, a.Plays), b.LastPlayed.Compare(a.LastPlayed), cmp.Compare(a.Artist, b.Artist))
+	})
+	return out[:min(len(out), limit)], nil
 }

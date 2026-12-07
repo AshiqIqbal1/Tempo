@@ -196,6 +196,17 @@ func TestAdapterStreamsTextAndAssemblesToolCalls(t *testing.T) {
 	}
 }
 
+func TestAdapterRefusesAStreamThatEndsWithoutDone(t *testing.T) {
+	p := newProvider(t, func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"Here are three songs by"}}]}`+"\n\n")
+	})
+	_, err := p.client().Chat(context.Background(), assistant.Request{Model: "m", Messages: []assistant.Message{{Role: "user", Content: "hi"}}}, func(assistant.StreamEvent) {})
+	if err == nil {
+		t.Fatal("a stream cut off before [DONE] was taken as a whole answer")
+	}
+}
+
 func TestAdapterMapsProviderStatuses(t *testing.T) {
 	tests := []struct {
 		name   string

@@ -354,3 +354,36 @@ func TestPlaylistsAreOwnedByTheirCreator(t *testing.T) {
 		t.Errorf("a second user creating the same name: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// An admin's own password needs the current one, so a stolen admin session
+// cannot set a new one through the admin route.
+func TestAdminCannotSetTheirOwnPasswordWithoutTheCurrentOne(t *testing.T) {
+	e := newEnv(t)
+	path := fmt.Sprintf("/users/%d", e.admin.ID)
+	assertError(t, e.sendJSON("PATCH", path, `{"password":"taken-over-password-1"}`), http.StatusForbidden, "forbidden")
+	assertError(t, e.tryLogin(adminName, "taken-over-password-1"), http.StatusUnauthorized, "invalid_credentials")
+	e.login(adminName, adminPassword)
+	if rec := e.get("/me", bearer(e.adminToken)...); rec.Code != http.StatusOK {
+		t.Errorf("the admin's session ended: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A new password set while someone's sign-in is checking the old one wins: that
+// sign-in gets no session.
+func TestASignInCheckingTheOldPasswordGetsNoSessionAfterAReset(t *testing.T) {
+	e := newEnv(t)
+	alice, _ := e.newAccount(aliceName, alicePassword, models.RoleUser)
+
+	gate := e.hasher.hold(t)
+	late := make(chan *httptest.ResponseRecorder, 1)
+	go func() { late <- e.tryLogin(aliceName, alicePassword) }()
+	reached(t, gate.reached, "the sign-in's password check")
+	decodeUser(t, e.sendJSON("PATCH", fmt.Sprintf("/users/%d", alice.ID), `{"password":"reset-password-123"}`), http.StatusOK)
+	gate.let()
+
+	assertError(t, <-late, http.StatusUnauthorized, "invalid_credentials")
+	if n := e.sessionCount(alice.ID); n != 0 {
+		t.Errorf("%d sessions after the reset, want none", n)
+	}
+	e.login(aliceName, "reset-password-123")
+}

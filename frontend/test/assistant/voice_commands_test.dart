@@ -15,7 +15,7 @@ import 'package:tempo/src/assistant/voice_command.dart';
 import 'package:tempo/src/data/playlist_repository.dart';
 import 'package:tempo/src/data/providers.dart';
 
-import '../support/fakes.dart' show trackModel;
+import '../support/fakes.dart' show trackJson, trackModel;
 import 'fake_playback.dart';
 import 'support.dart';
 
@@ -48,6 +48,9 @@ class _Rig {
   final List<String> log = [];
   bool refusePlaylistChanges = false;
 
+  /// The track ids each playlist already holds.
+  final Map<int, List<int>> held = {};
+
   late final PlaylistRepository playlists = PlaylistRepository(
     ApiClient(
       baseUrl: Uri.parse('http://tempo.test:8081'),
@@ -62,10 +65,18 @@ class _Rig {
             headers: {'content-type': 'application/json'},
           );
         }
+        final listed = RegExp(
+          r'^/playlists/(\d+)/tracks$',
+        ).firstMatch(request.url.path);
         return http.Response(
           jsonEncode(
             request.method == 'POST' && request.url.path == '/playlists'
                 ? {'id': 9}
+                : request.method == 'GET' && listed != null
+                ? [
+                    for (final id in held[int.parse(listed[1]!)] ?? const [])
+                      trackJson(id),
+                  ]
                 : {},
           ),
           200,
@@ -354,7 +365,7 @@ void main() {
         _action(VoiceAction.like, name: 'Liked Songs', playlistId: 4),
       );
       await rig.chat.send('like this');
-      expect(rig.log, ['POST /playlists/4/tracks']);
+      expect(rig.log, ['GET /playlists/4/tracks', 'POST /playlists/4/tracks']);
     });
 
     test('Undo takes the like back, and the playlist made for it', () async {
@@ -382,6 +393,33 @@ void main() {
       expect(rig.log, ['DELETE /playlists/4/tracks/5']);
     });
 
+    test('a song already liked is said, with nothing to undo', () async {
+      rig.player.startWith([trackModel(5, title: 'Munbe Vaa')]);
+      rig.held[4] = [3, 5];
+      rig.resolveTo(
+        _action(VoiceAction.like, name: 'Liked Songs', playlistId: 4),
+      );
+      final result = await rig.chat.send('like this');
+
+      expect(rig.log, ['GET /playlists/4/tracks']);
+      expect(result.reply, 'Munbe Vaa is already in Liked Songs.');
+      expect(result.undoId, isNull);
+      expect(rig.state.undoableId, isNull);
+    });
+
+    test('a song already in the named playlist is not added again', () async {
+      rig.player.startWith([trackModel(5, title: 'Munbe Vaa')]);
+      rig.held[4] = [5];
+      rig.resolveTo(
+        _action(VoiceAction.addToPlaylist, name: 'Gym', playlistId: 4),
+      );
+      final result = await rig.chat.send('add this to gym');
+
+      expect(rig.log, ['GET /playlists/4/tracks']);
+      expect(result.reply, 'Munbe Vaa is already in Gym.');
+      expect(result.undoId, isNull);
+    });
+
     test(
       'nothing playing: there is nothing to like, and nothing is done',
       () async {
@@ -400,7 +438,7 @@ void main() {
       );
       final result = await rig.chat.send('add this to gym');
 
-      expect(rig.log, ['POST /playlists/4/tracks']);
+      expect(rig.log, ['GET /playlists/4/tracks', 'POST /playlists/4/tracks']);
       expect(result.reply, 'Added Munbe Vaa to Gym.');
       expect(rig.reply.actions.single.label, 'Added to Gym');
     });

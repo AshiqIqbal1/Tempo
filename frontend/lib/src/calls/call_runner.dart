@@ -791,7 +791,7 @@ class CallRunner {
     // goes directly.
     var how = CallHow.dialer;
     if (wantDirect) {
-      if (await _placed(dial)) {
+      if (await _placed(dial, epoch)) {
         return CallOutcome(
           CallEnd.opened,
           callingLine(name),
@@ -832,9 +832,10 @@ class CallRunner {
   /// Places the call directly. False when the permission is not allowed or
   /// the phone would not place it: the caller opens the dialer instead. Any
   /// error is dropped, so no message can hold a name or a number.
-  Future<bool> _placed(String dial) async {
+  Future<bool> _placed(String dial, int epoch) async {
     try {
       if (!await dialer.canCallDirectly().timeout(readTimeout)) return false;
+      if (epoch != _epoch) return false;
       await dialer.callDirect(dial);
       return true;
     } on Object {

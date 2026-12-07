@@ -1152,3 +1152,55 @@ func TestInvalidUTF8TagsAreIndexed(t *testing.T) {
 		t.Errorf("a missing track with a bad tag is found: %+v", got)
 	}
 }
+
+// Short filter and text words fold like long ones: "mø" finds the artist MØ,
+// whose Ø the index and Fold both read as o.
+func TestShortWordsIgnoreCaseAndAccents(t *testing.T) {
+	database, _ := openTestDB(t)
+	addTrack(t, database, fixtureTrack{"Lean On", "MØ", "Peace Is the Mission", "Pop", 2015})
+	addTrack(t, database, fixtureTrack{"Kiss", "Prince", "Parade", "Funk", 1986})
+	for _, q := range []Query{{Artist: "mø"}, {Artist: "MO"}, {Artist: "mo"}, {Text: "mø"}, {Text: "Mø", Genre: "po"}} {
+		if got := titleList(runQuery(t, database, q).Items); !slices.Equal(got, []string{"Lean On"}) {
+			t.Errorf("%+v = %v, want [Lean On]", q, got)
+		}
+	}
+}
+
+// A word longer than one index phrase must still match in full, not just its
+// first maxPhraseRunes letters.
+func TestLongWordsMatchInFull(t *testing.T) {
+	database, _ := openTestDB(t)
+	prefix := strings.Repeat("a", maxPhraseRunes)
+	addTrack(t, database, fixtureTrack{"Long " + prefix + "xyz", "Artist " + prefix + "xyz", "Album", "Rock", 2000})
+	for _, q := range []Query{{Text: prefix + "qqq"}, {Artist: prefix + "qqq"}} {
+		if got := runQuery(t, database, q).Items; len(got) != 0 {
+			t.Errorf("%+v found %v, want nothing: only the first %d letters agree", q, titleList(got), maxPhraseRunes)
+		}
+	}
+	for _, q := range []Query{{Text: prefix + "xyz"}, {Artist: prefix + "xyz"}} {
+		if got := runQuery(t, database, q).Items; len(got) != 1 {
+			t.Errorf("%+v found %v, want the track", q, titleList(got))
+		}
+	}
+}
+
+// A decade from 1 to 9 is the first decade of the calendar, years 1 to 9, not
+// every year; and an upper year bound never takes in a track without a year.
+func TestEarlyDecadeAndYearMaxSkipUnknownYears(t *testing.T) {
+	database, _ := openTestDB(t)
+	addTrack(t, database, fixtureTrack{"No Year", "A", "B", "C", 0})
+	addTrack(t, database, fixtureTrack{"Year Five", "A", "B", "C", 5})
+	addTrack(t, database, fixtureTrack{"Modern", "A", "B", "C", 1999})
+	for _, tc := range []struct {
+		q    Query
+		want []string
+	}{
+		{Query{Decade: 5}, []string{"Year Five"}},
+		{Query{YearMax: 2000}, []string{"Year Five", "Modern"}},
+		{Query{Text: "year", YearMax: 2000}, []string{"Year Five"}},
+	} {
+		if got := titleList(runQuery(t, database, tc.q).Items); !sameSet(got, tc.want) {
+			t.Errorf("%+v = %v, want %v", tc.q, got, tc.want)
+		}
+	}
+}

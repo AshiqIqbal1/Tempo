@@ -365,7 +365,7 @@ func (w *dirWatcher) run(ctx context.Context) {
 			now := time.Now()
 			quiet, waited := now.Sub(w.last), now.Sub(w.first)
 			if quiet < w.opts.Debounce && waited < w.opts.MaxWait {
-				arm(w.opts.Debounce - quiet)
+				arm(min(w.opts.Debounce-quiet, w.opts.MaxWait-waited))
 				continue
 			}
 			switch w.flush() {

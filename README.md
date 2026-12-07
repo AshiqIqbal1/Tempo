@@ -53,7 +53,7 @@ cp .env.example .env        # set TEMPO_MUSIC_DIR to your music folder
 docker compose up -d --build
 ```
 
-The music folder is mounted read-only. The server listens on port `8081`, scans the folder in the background, and its API is available straight away. New music you copy in later is picked up on its own, see [Automatic updates](docs/operations.md#automatic-updates). The settings in `.env` are `TEMPO_MUSIC_DIR`, `TEMPO_UID`, `TEMPO_GID` and the assistant settings, see [Configuration](#configuration).
+The music folder is mounted read-only. The server listens on port `8081`, scans the folder in the background, and its API is available straight away. New music you copy in later is picked up on its own, see [Automatic updates](docs/operations.md#automatic-updates). The settings in `.env` are `TEMPO_MUSIC_DIR`, `TEMPO_UID`, `TEMPO_GID`, `TEMPO_MFA_REQUIRE_ADMIN` and the assistant settings, see [Configuration](#configuration).
 
 The image is about 130 MB and runs as a non-root user (UID 10001). If your music files are not world-readable, set `TEMPO_UID` and `TEMPO_GID` to the owner of the folder.
 
@@ -134,7 +134,7 @@ The variables above are checked at startup, so a mistake shows up then. Variable
 | `TEMPO_MUSIC_DIR` | (required) | Absolute path of your music folder on the host. It is mounted read-only at `/music`. |
 | `TEMPO_UID`, `TEMPO_GID` | `10001` | The user and group the server runs as. Set them to the owner of your music folder if its files are not readable by other users. |
 
-The supplied `docker-compose.yml` passes only the `TEMPO_ASSISTANT_*` settings except `TEMPO_ASSISTANT_MONTHLY_BUDGET_USD` through to the container. To set any other variable, add it in a `docker-compose.override.yml` next to it, which Compose reads automatically:
+The supplied `docker-compose.yml` passes only `TEMPO_MFA_REQUIRE_ADMIN` and the `TEMPO_ASSISTANT_*` settings except `TEMPO_ASSISTANT_MONTHLY_BUDGET_USD` through to the container. To set any other variable, add it in a `docker-compose.override.yml` next to it, which Compose reads automatically:
 
 ```yaml
 services:
@@ -159,7 +159,7 @@ A secret file holds the value alone (a line break after it is fine) and must be 
 
 ### Accounts and multiple users
 
-Every route except `GET /health`, `POST /setup`, `POST /login` and `POST /register` needs a session token in an `Authorization: Bearer <token>` header. That includes streams and cover art. A token is never accepted in the URL.
+Every route except `GET /health`, `POST /setup`, `POST /login`, `POST /api/v1/login/mfa` and `POST /register` needs a session token in an `Authorization: Bearer <token>` header. That includes streams and cover art. A token is never accepted in the URL.
 
 **Roles.** An account is either an `admin` or a `user`. Admins can start library scans (the app's Rescan library), create, disable, re-enable and delete accounts, make invites, and change or delete the shared auto playlists (`2021-2026`, `Audiobooks`). Everyone else can play the library, keep their own playlists, and change their own password. The last enabled admin cannot be deleted or disabled.
 
@@ -178,7 +178,7 @@ curl -X POST http://localhost:8081/users -H "Authorization: Bearer $TOKEN" \
 
 The person enters an invite code in the app by tapping **Have an invite code? Join here** on the sign-in screen. Without the app it is `POST /register` with `{"invite_code":"...","username":"...","password":"..."}`. An invite always creates a regular user; admin accounts come only from setup or `POST /users`.
 
-**Managing accounts.** `GET /users` lists accounts, `PATCH /users/{id}` disables or re-enables one (`{"disabled":true}`) or sets a new password (`{"password":"..."}`), and `DELETE /users/{id}` deletes one. Disabling, setting a new password and deleting all end that person's sessions at once. Deleting an account also deletes its playlists and its assistant conversations. People change their own password with `POST /me/password`.
+**Managing accounts.** `GET /users` lists accounts, `PATCH /users/{id}` disables or re-enables one (`{"disabled":true}`) or sets a new password (`{"password":"..."}`), and `DELETE /users/{id}` deletes one. Disabling, setting a new password and deleting all end that person's sessions at once. Deleting an account also deletes its playlists and its assistant conversations. People change their own password with `POST /me/password`; an admin sending their own id with `password` gets `403 forbidden`.
 
 **Playlists are private.** A playlist belongs to the person who made it. `GET /playlists` lists your own playlists and the shared auto playlists, and nobody else's, admins included. Reading, changing or deleting a playlist that belongs to someone else gets `404`, the same answer as for an id that does not exist. A regular user who tries to change an auto playlist gets `403` with the code `system_playlist_read_only`. Two people can each have a playlist called `Favourites`; one person cannot have two with the same name (`409`).
 
@@ -418,7 +418,7 @@ The routes of the server, from its router. Routes are also reachable under `/api
 | POST | `/api/v1/me/mfa/disable` | session | Turn it off: `{"password":"...","code":"..."}` takes a code or a backup code, and signs out your other sessions |
 | GET | `/users` | admin | Accounts, with their playlist counts |
 | POST | `/users` | admin | Create an account: `{"username":"...","password":"...","role":"user"}` |
-| PATCH | `/users/{id}` | admin | `{"disabled":true}` and/or `{"password":"..."}` |
+| PATCH | `/users/{id}` | admin | `{"disabled":true}` and/or `{"password":"..."}` (not for your own id: use `/me/password`) |
 | DELETE | `/users/{id}` | admin | Delete an account with its playlists and assistant conversations |
 | POST | `/api/v1/users/{id}/mfa/reset` | admin | Turn off someone's two-step verification and end their sessions: `{"password":"..."}` is the acting admin's own password. See [Requiring it for administrators](#requiring-it-for-administrators) |
 | GET | `/invites` | admin | Unused invites |

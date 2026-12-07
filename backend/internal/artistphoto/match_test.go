@@ -59,6 +59,7 @@ func TestChooseTakesTheClosestNameThenTheMostFans(t *testing.T) {
 		{"a common name with two contenders", "Mohan", []Candidate{cand("Mohan", 1_000), cand("Mohan", 800)}, ""},
 		{"a common name with contenders, the second just under the bar", "Mohan", []Candidate{cand("Mohan", 3_000), cand("Mohan", 1_001)}, ""},
 		{"a common name with a leader exactly at the bar", "Mohan", []Candidate{cand("Mohan", 3_000), cand("Mohan", 1_000)}, "Mohan"},
+		{"a common name where no namesake has fans", "Mohan", []Candidate{cand("Mohan", 0), cand("Mohan", 0)}, ""},
 
 		// Near misses are not matches.
 		{"a longer name", "Adele", []Candidate{cand("Adele Dazeem", 90_000)}, ""},

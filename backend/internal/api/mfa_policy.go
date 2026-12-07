@@ -91,13 +91,13 @@ func (a *Router) withPolicy(u models.User) models.User {
 
 // mfaReset is POST /api/v1/users/{id}/mfa/reset: an administrator turns off
 // someone's two-step verification, for a person who lost their authenticator and
-// their backup codes. It needs the acting admin's own password, so that a stolen
-// admin session cannot strip anyone's two-step verification silently, and it
-// counts guesses at that password against the sign-in limits, like every other
-// place that asks for a password. It ends all of the target's sessions and
-// changes nothing else about the account: not the password, not the role, not
-// whether it is disabled. An account whose setup was never finished has nothing
-// to reset.
+// their backup codes. It needs the acting admin's own password, and it counts
+// guesses at that password against the sign-in limits, like every other place
+// that asks for a password. That is not a wall against a stolen admin session,
+// which can create an admin with a password it knows and reset as that admin.
+// It ends all of the target's sessions and changes nothing else about the
+// account: not the password, not the role, not whether it is disabled. An
+// account whose setup was never finished has nothing to reset.
 //
 // An admin cannot use it on their own account. Turning it off asks for the
 // password and a code; a reset asks for the password only, so it would be a way

@@ -149,6 +149,23 @@ func TestFFmpegCorruptFileFailsAndIsStored(t *testing.T) {
 	}
 }
 
+func TestFFmpegUnreadableFileIsPendingAndNotStored(t *testing.T) {
+	ffmpeg := requireFFmpeg(t)
+	dir := t.TempDir()
+	p := writeWAV(t, dir, "song.wav", tone(1, 330, 15000))
+	source := fileSource(t, 1, p)
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	store := newMemStore()
+	if got := realAnalyzer(t, store, ffmpeg).Get(context.Background(), source); got.Status != Pending {
+		t.Fatalf("unreadable file = %v, want pending", got.Status)
+	}
+	if store.count() != 0 {
+		t.Fatal("a file that could not be read was stored as a failure")
+	}
+}
+
 func TestFFmpegFileNameStartingWithDashIsAFile(t *testing.T) {
 	ffmpeg := requireFFmpeg(t)
 	dir := t.TempDir()

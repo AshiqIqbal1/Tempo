@@ -21,7 +21,7 @@ class _Feed {
 ApiClient _client(
   Future<http.StreamedResponse> Function(http.BaseRequest) handler, {
   String? Function()? token,
-  void Function()? onSessionExpired,
+  void Function(String token)? onSessionExpired,
   Duration requestTimeout = const Duration(seconds: 5),
 }) => ApiClient(
   httpClient: MockClient.streaming((request, body) async => handler(request)),
@@ -155,7 +155,7 @@ void main() {
       final api = _client(
         (_) async => _error(401, 'session_expired', 'Gone.'),
         token: () => 'tok',
-        onSessionExpired: () => expired++,
+        onSessionExpired: (_) => expired++,
       );
       await expectLater(
         api.postStream('/chat', {}),
@@ -221,6 +221,35 @@ void main() {
       var abortSeen = false;
       await aborted!.then((_) => abortSeen = true);
       expect(abortSeen, isTrue, reason: 'the connection is dropped');
+    });
+
+    test('cancel stays quiet when the dropped connection reports its abort, '
+        'as http does with RequestAbortedException, even before anyone '
+        'listens', () async {
+      final feed = _Feed();
+      final api = _client((request) async {
+        final trigger = (request as http.Abortable).abortTrigger!;
+        unawaited(
+          trigger.then(
+            (_) => feed.controller.addError(
+              http.RequestAbortedException(request.url),
+            ),
+          ),
+        );
+        return _ok(feed.controller.stream);
+      });
+      final stream = await api.postStream('/chat', {});
+      feed.add('partial');
+      await Future<void>.delayed(Duration.zero);
+
+      stream.cancel();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      final received = <Object>[];
+      await stream.bytes
+          .handleError((Object e) => received.add(e))
+          .drain<void>();
+      expect(received, isEmpty, reason: 'a cancelled stream reports nothing');
     });
   });
 }

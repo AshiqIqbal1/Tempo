@@ -286,7 +286,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _keepQueue();
+    unawaited(_keepQueue());
     _errorSub = ref.read(audioHandlerProvider).playbackErrors.listen((message) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -299,14 +299,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   /// Brings back the queue the last launch left, paused, and saves it from
-  /// here on. It belongs to this server and user, as this screen does.
-  void _keepQueue() {
+  /// here on. It belongs to this server and user, as this screen does. The
+  /// restored queue takes the quality for the network the phone is on, so it
+  /// waits for the phone to say which that is.
+  Future<void> _keepQueue() async {
     final store = ref.read(queueStoreProvider);
     final server = ref.read(serverUrlProvider);
     final auth = ref.read(authProvider);
     if (store == null || server == null || auth is! SignedIn) return;
+    final handler = ref.read(audioHandlerProvider);
+    try {
+      await ref
+          .read(networkKindProvider.future)
+          .timeout(const Duration(seconds: 3));
+    } on Object {
+      // No answer from the phone: the quality for an unknown network stands.
+    }
+    if (!mounted) return;
+    handler.setStreamQuality(ref.read(effectiveStreamQualityProvider));
     _keeper = QueueKeeper(
-      handler: ref.read(audioHandlerProvider),
+      handler: handler,
       store: store,
       scope: '$server|${auth.session.username}',
     )..start();

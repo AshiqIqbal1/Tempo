@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tempo/src/audio/queue_providers.dart';
 import 'package:tempo/src/audio/queue_store.dart';
+import 'package:tempo/src/audio/stream_quality.dart';
+import 'package:tempo/src/audio/stream_quality_providers.dart';
 import 'package:tempo/src/models/track.dart';
 import 'package:tempo/src/auth/auth.dart';
 import 'package:flutter/material.dart';
@@ -20,6 +24,11 @@ class _QueueHandler extends FakeAudioHandler {
   final List<TrackModel> restored = [];
   int restoredIndex = -1;
   Duration restoredPosition = Duration.zero;
+  StreamQuality quality = StreamQuality.low;
+  StreamQuality? restoredQuality;
+
+  @override
+  void setStreamQuality(StreamQuality quality) => this.quality = quality;
 
   @override
   Future<void> restoreQueue(
@@ -28,6 +37,7 @@ class _QueueHandler extends FakeAudioHandler {
     Duration position,
   ) async {
     restored.addAll(tracks);
+    restoredQuality = quality;
     restoredIndex = index;
     restoredPosition = position;
   }
@@ -73,6 +83,34 @@ void main() {
     expect(handler.restoredPosition, const Duration(seconds: 30));
     expect(handler.loadedQueues, isEmpty, reason: 'nothing started playing');
     expect(handler.playbackState.value.playing, isFalse);
+  });
+
+  testWidgets('a queue restored on Wi-Fi streams the Wi-Fi quality even when '
+      'the phone names its network after the app opened', (tester) async {
+    final store = MemoryQueueStore();
+    await store.write(_scope, SavedQueue(tracks: [trackModel(4)], index: 0));
+    final handler = _QueueHandler();
+    final network = StreamController<NetworkKind>();
+    addTearDown(network.close);
+    await pumpTempo(
+      tester,
+      server: library(),
+      savedServerUrl: _server,
+      handler: handler,
+      overrides: [
+        queueStoreProvider.overrideWithValue(store),
+        networkKindProvider.overrideWith((ref) => network.stream),
+      ],
+    );
+    await settleScreen(tester);
+    expect(handler.restored, isEmpty, reason: 'waits for the network');
+
+    network.add(NetworkKind.wifi);
+    await settleScreen(tester);
+
+    expect(handler.restored.map((t) => t.id), [4]);
+    // Settings > Streaming quality defaults: Original on Wi-Fi (docs/api.md).
+    expect(handler.restoredQuality, StreamQuality.original);
   });
 
   testWidgets('nothing saved means nothing restored', (tester) async {

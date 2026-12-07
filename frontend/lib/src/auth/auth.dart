@@ -89,11 +89,14 @@ class AuthController extends Notifier<AuthState> {
 
   /// The server answered `mfa_enrollment_required` (a call, or the user in a
   /// sign-in reply): hold the admin on the setup. Only an admin is ever held,
-  /// so a member's phone ignores it. Called by every request that fails this
-  /// way; only the first one does anything.
-  void requireEnrollment() {
+  /// so a member's phone ignores it, and only when [token] is the session's
+  /// own, so a late answer to an earlier session's request changes nothing.
+  /// Called by every request that fails this way; only the first one does
+  /// anything.
+  void requireEnrollment(String token) {
     final current = state;
     if (current is! SignedIn || current.mustEnroll) return;
+    if (current.session.token != token) return;
     if (!current.session.isAdmin) return;
     state = SignedIn(current.session, mustEnroll: true);
   }
@@ -106,10 +109,13 @@ class AuthController extends Notifier<AuthState> {
     state = SignedIn(current.session);
   }
 
-  /// The server rejected the token. Goes back to sign in and says why. Called
-  /// by every request that fails this way; only the first one does anything.
-  void expire() {
-    if (state is! SignedIn) return;
+  /// The server rejected [token]. When it is the signed-in session's, goes
+  /// back to sign in and says why; a late answer to an earlier session's
+  /// request changes nothing. Called by every request that fails this way;
+  /// only the first one does anything.
+  void expire(String token) {
+    final current = state;
+    if (current is! SignedIn || current.session.token != token) return;
     state = const SignedOut(message: sessionExpiredMessage);
     unawaited(ref.read(sessionStoreProvider).clear());
   }

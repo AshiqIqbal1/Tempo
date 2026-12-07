@@ -62,13 +62,13 @@ func TestLimiterAllowsTwelveRequestsAMinute(t *testing.T) {
 	clock := newFakeClock(noon)
 	l := newLimiter(DefaultLimits(), clock.Now)
 	for i := 0; i < 12; i++ {
-		release, err := l.Admit(1)
+		release, _, err := l.Admit(1)
 		if err != nil {
 			t.Fatalf("request %d refused: %v", i+1, err)
 		}
 		release()
 	}
-	_, err := l.Admit(1)
+	_, _, err := l.Admit(1)
 	ae := asError(t, err)
 	if ae.Status != http.StatusTooManyRequests || ae.Code != "rate_limited" {
 		t.Errorf("13th request: %d %s, want 429 rate_limited", ae.Status, ae.Code)
@@ -78,13 +78,13 @@ func TestLimiterAllowsTwelveRequestsAMinute(t *testing.T) {
 	}
 
 	// Another user is not affected, and the window slides.
-	if release, err := l.Admit(2); err != nil {
+	if release, _, err := l.Admit(2); err != nil {
 		t.Errorf("user 2 refused: %v", err)
 	} else {
 		release()
 	}
 	clock.Advance(61 * time.Second)
-	if release, err := l.Admit(1); err != nil {
+	if release, _, err := l.Admit(1); err != nil {
 		t.Errorf("after a minute: %v", err)
 	} else {
 		release()
@@ -97,14 +97,14 @@ func TestLimiterAllowsOneHundredFiftyRequestsADay(t *testing.T) {
 	limits.PerMinute = 1000 // isolate the daily limit
 	l := newLimiter(limits, clock.Now)
 	for i := 0; i < 150; i++ {
-		release, err := l.Admit(7)
+		release, _, err := l.Admit(7)
 		if err != nil {
 			t.Fatalf("request %d refused: %v", i+1, err)
 		}
 		release()
 		clock.Advance(time.Minute)
 	}
-	_, err := l.Admit(7)
+	_, _, err := l.Admit(7)
 	ae := asError(t, err)
 	if ae.Status != http.StatusTooManyRequests || ae.Code != "rate_limited" {
 		t.Fatalf("151st request: %d %s, want 429 rate_limited", ae.Status, ae.Code)
@@ -113,7 +113,7 @@ func TestLimiterAllowsOneHundredFiftyRequestsADay(t *testing.T) {
 		t.Errorf("RetryAfter = %v, want hours until the oldest request leaves the day", ae.RetryAfter)
 	}
 	clock.Advance(24 * time.Hour)
-	if release, err := l.Admit(7); err != nil {
+	if release, _, err := l.Admit(7); err != nil {
 		t.Errorf("a day later: %v", err)
 	} else {
 		release()
@@ -123,30 +123,30 @@ func TestLimiterAllowsOneHundredFiftyRequestsADay(t *testing.T) {
 func TestLimiterAllowsTwoInFlight(t *testing.T) {
 	clock := newFakeClock(noon)
 	l := newLimiter(DefaultLimits(), clock.Now)
-	r1, err := l.Admit(1)
+	r1, _, err := l.Admit(1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r2, err := l.Admit(1)
+	r2, _, err := l.Admit(1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = l.Admit(1)
+	_, _, err = l.Admit(1)
 	if ae := asError(t, err); ae.Status != http.StatusTooManyRequests {
 		t.Errorf("third in flight: status %d, want 429", ae.Status)
 	}
-	if release, err := l.Admit(2); err != nil {
+	if release, _, err := l.Admit(2); err != nil {
 		t.Errorf("another user's request refused: %v", err)
 	} else {
 		release()
 	}
 	r1()
 	r1() // releasing twice must not free a second slot
-	r3, err := l.Admit(1)
+	r3, _, err := l.Admit(1)
 	if err != nil {
 		t.Fatalf("after one finished: %v", err)
 	}
-	if _, err := l.Admit(1); err == nil {
+	if _, _, err := l.Admit(1); err == nil {
 		t.Error("a double release freed two slots")
 	}
 	r2()

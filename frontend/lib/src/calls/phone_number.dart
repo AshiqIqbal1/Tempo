@@ -105,6 +105,23 @@ final RegExp _optionalZero = RegExp(r'\(\s*0\s*\)');
 /// A slash with a space on both sides: two numbers written in one field.
 final RegExp _spacedSlash = RegExp(r'\s/\s');
 
+/// The fewest digits that make a number of their own.
+const _wholeNumber = 7;
+
+int _digitCount(String text) => text.runes.where((r) => _digit(r) >= 0).length;
+
+/// Whether a slash in [text] has a whole number on both sides of it:
+/// "5551234/5551235" is two numbers written in one field.
+bool _twoAroundSlash(String text) {
+  for (var at = text.indexOf('/'); at >= 0; at = text.indexOf('/', at + 1)) {
+    if (_digitCount(text.substring(0, at)) >= _wholeNumber &&
+        _digitCount(text.substring(at + 1)) >= _wholeNumber) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// The symbols that start a phone code or a pause: `*`, `#`, `,`, `;`, and the
 /// full width and Arabic forms of them (full width star, hash, comma and
 /// semicolon, the Arabic five-pointed star, comma and semicolon).
@@ -180,7 +197,7 @@ NumberCheck checkNumber(String raw, {String? homeCountryCode}) {
 
   final digits = StringBuffer();
   var plus = false;
-  var unreadable = _spacedSlash.hasMatch(text);
+  var unreadable = _spacedSlash.hasMatch(text) || _twoAroundSlash(text);
   for (final r in text.runes) {
     final d = _digit(r);
     if (d >= 0) {
