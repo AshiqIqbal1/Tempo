@@ -675,13 +675,30 @@ void main() {
       expect(rig.mic.overlaps, 0);
     });
 
-    test('a tap while it listens changes nothing', () async {
+    test('a tap while words are being heard changes nothing', () async {
       await rig.open();
       await rig.sayHeyTempo();
+      rig.input.partial('play munbe');
+      await rig.settle();
       await rig.voice.onOrbTap();
       await rig.settle();
       expect(rig.input.listens, 1);
       expect(rig.state.orb.phase, OrbPhase.listening);
+      expect(rig.state.heard, 'play munbe');
     });
+
+    test(
+      'a tap on a listen that has heard nothing asks for it again',
+      () async {
+        await rig.open();
+        await rig.sayHeyTempo();
+        await rig.voice.onOrbTap();
+        await rig.settle();
+        expect(rig.input.listens, 2);
+        expect(rig.state.orb.phase, OrbPhase.listening);
+        expect(rig.input.listening, isTrue);
+        expect(rig.wake.armed, isFalse);
+      },
+    );
   });
 }
