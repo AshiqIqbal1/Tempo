@@ -662,6 +662,18 @@ func TestProviderRateLimitBecomesOneClearErrorWithTheResetTime(t *testing.T) {
 	}
 }
 
+func TestAProviderRateLimitWithAShortRetryAfterIsRetryableSoon(t *testing.T) {
+	model := am.Script(am.Fail(&assistant.RateLimitedError{RetryAfter: 30 * time.Second}))
+	h := newHarness(t, withModel(model))
+
+	_, err := h.chat(h.user("ann"), say("play something"))
+
+	ae := asError(t, err)
+	if ae.Code != "rate_limited" || !ae.Retryable || ae.RetryAfter != 30*time.Second || ae.Status != http.StatusTooManyRequests {
+		t.Errorf("error = %+v, want a retryable 429 rate_limited after 30s, not the day's quota", ae)
+	}
+}
+
 // Acceptance: the per-model daily counter counts every attempt, with a cap.
 func TestDailyCapRefusesBeforeTheProviderIsCalled(t *testing.T) {
 	model := am.Func(func(int, assistant.Request) am.Step { return am.Say("ok") })
@@ -1043,6 +1055,28 @@ func TestAConversationHoldsAtMostOneHundredTurns(t *testing.T) {
 	_, err := h.chat(ann, assistant.ChatRequest{Message: "one more", ConversationID: conv})
 	if ae := asError(t, err); ae.Status != http.StatusConflict {
 		t.Errorf("error = %+v, want 409 once a conversation is full", ae)
+	}
+}
+
+func TestRetryingAFullConversationDoesNotUseUpTheAllowance(t *testing.T) {
+	h := newHarness(t, withModel(am.Func(func(int, assistant.Request) am.Step { return am.Say("ok") })))
+	ann := h.user("ann")
+	var conv int64
+	for i := 0; i < 100; i++ {
+		var err error
+		conv, err = h.store.AppendAssistantTurn(context.Background(), models.AssistantTurn{UserID: ann, ConversationID: conv, Title: "t", UserText: "q", AssistantText: "a", At: start})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 20; i++ {
+		_, err := h.chat(ann, assistant.ChatRequest{Message: "one more", ConversationID: conv})
+		if ae := asError(t, err); ae.Status != http.StatusConflict {
+			t.Fatalf("retry %d: %+v, want 409 conversation full", i+1, ae)
+		}
+	}
+	if _, err := h.chat(ann, say("hi")); err != nil {
+		t.Errorf("a new chat after refused retries: %v, want it admitted", err)
 	}
 }
 

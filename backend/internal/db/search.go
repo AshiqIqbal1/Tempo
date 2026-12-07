@@ -50,10 +50,10 @@ const (
 	// More would only make a query that matches the same tracks.
 	maxQueryWords = 16
 	// trigramLen is the length of a word that the index can look up. A shorter
-	// word is matched with LIKE.
+	// word is matched against the folded columns.
 	trigramLen = 3
-	// maxPhraseRunes bounds a phrase sent to the index; the full word is still
-	// checked against the rows it finds.
+	// maxPhraseRunes bounds a phrase sent to the index; a longer word is also
+	// matched in full against the folded columns of the rows it finds.
 	maxPhraseRunes = 64
 )
 
@@ -63,13 +63,16 @@ type word struct {
 	fold   string // folded, which is what the index holds
 	letter []rune // the letters and digits of fold, for typo matching
 	long   bool   // fold is long enough for the trigram index
+	whole  bool   // fold fits in one phrase sent to the index
 	budget int    // the edits a typo match may be off by
 }
 
 func newWord(raw string) word {
 	w := word{raw: raw, fold: Fold(raw)}
 	w.letter = []rune(alnum(w.fold))
-	w.long = utf8.RuneCountInString(w.fold) >= trigramLen
+	n := utf8.RuneCountInString(w.fold)
+	w.long = n >= trigramLen
+	w.whole = n <= maxPhraseRunes
 	switch n := len(w.letter); {
 	case n < 5:
 		w.budget = 0
@@ -80,6 +83,9 @@ func newWord(raw string) word {
 	}
 	return w
 }
+
+// indexed reports whether the index alone checks the word in full.
+func (w word) indexed() bool { return w.long && w.whole }
 
 func newWords(text string) []word {
 	fields := strings.Fields(text)
@@ -117,7 +123,6 @@ func newSpec(q Query) (*spec, error) {
 		}
 	}
 	sp := &spec{Query: q, words: newWords(q.Text)}
-	sp.Decade -= sp.Decade % 10
 	for _, f := range []filter{
 		{"artist", newWords(q.Artist)}, {"album", newWords(q.Album)}, {"genre", newWords(q.Genre)},
 	} {
@@ -166,24 +171,24 @@ func longPhrases(words []word) []string {
 }
 
 // conditions returns the SQL conditions on the tracks table (aliased t) for
-// the words that are too short for the index and for the year, and their
+// the words that the index cannot check in full and for the year, and their
 // arguments.
 func (sp *spec) conditions(withText bool) (conds []string, args []any) {
-	like := func(w word) string { return "%" + escapeLike(w.raw) + "%" }
+	contains := func(col string) string { return "instr(" + foldFunc + "(t." + col + "), ?) > 0" }
 	if withText {
 		for _, w := range sp.words {
-			if w.long {
+			if w.indexed() {
 				continue
 			}
-			conds = append(conds, `(t.title LIKE ? ESCAPE '\' OR t.artist LIKE ? ESCAPE '\' OR t.album LIKE ? ESCAPE '\' OR t.genre LIKE ? ESCAPE '\')`)
-			args = append(args, like(w), like(w), like(w), like(w))
+			conds = append(conds, "("+contains("title")+" OR "+contains("artist")+" OR "+contains("album")+" OR "+contains("genre")+")")
+			args = append(args, w.fold, w.fold, w.fold, w.fold)
 		}
 	}
 	for _, f := range sp.filters {
 		for _, w := range f.words {
-			if !w.long {
-				conds = append(conds, "t."+f.column+` LIKE ? ESCAPE '\'`)
-				args = append(args, like(w))
+			if !w.indexed() {
+				conds = append(conds, contains(f.column))
+				args = append(args, w.fold)
 			}
 		}
 	}
@@ -192,15 +197,16 @@ func (sp *spec) conditions(withText bool) (conds []string, args []any) {
 		args = append(args, sp.Year)
 	}
 	if sp.Decade > 0 {
+		start := sp.Decade - sp.Decade%10
 		conds = append(conds, "t.year >= ? AND t.year < ?")
-		args = append(args, sp.Decade, sp.Decade+10)
+		args = append(args, max(start, 1), start+10)
 	}
 	if sp.YearMin > 0 {
 		conds = append(conds, "t.year >= ?")
 		args = append(args, sp.YearMin)
 	}
 	if sp.YearMax > 0 {
-		conds = append(conds, "t.year <= ?")
+		conds = append(conds, "t.year > 0 AND t.year <= ?")
 		args = append(args, sp.YearMax)
 	}
 	return conds, args

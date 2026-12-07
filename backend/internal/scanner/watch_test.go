@@ -195,6 +195,32 @@ func TestTheScanStartsAfterAMaximumWait(t *testing.T) {
 	<-done
 }
 
+// The maximum wait holds even when the wait for quiet would run past it.
+func TestTheMaximumWaitIsNotStretchedByTheWaitForQuiet(t *testing.T) {
+	st := &fakeStarter{}
+	root, _, _ := startWatching(t, st, func(o *AutoOptions) {
+		o.Debounce = 2 * time.Second
+		o.MaxWait = 2200 * time.Millisecond
+	})
+	album := filepath.Join(root, "A", "One")
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			write(t, filepath.Join(album, fmt.Sprintf("%03d.mp3", i)))
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	st.waitFor(t, 1, 3200*time.Millisecond)
+}
+
 // Several albums copied together are one scan that names each directory.
 func TestChangesInManyDirectoriesAreOneScan(t *testing.T) {
 	st := &fakeStarter{}

@@ -118,7 +118,7 @@ func Choose(name string, candidates []Candidate) (Candidate, bool) {
 		return Candidate{}, false
 	}
 	sort.SliceStable(pool, func(i, j int) bool { return pool[i].Fans > pool[j].Fans })
-	if len(pool) > 1 && pool[0].Fans < clearLead*pool[1].Fans {
+	if len(pool) > 1 && (pool[0].Fans == 0 || pool[0].Fans < clearLead*pool[1].Fans) {
 		return Candidate{}, false
 	}
 	return pool[0], true

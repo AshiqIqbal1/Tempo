@@ -19,8 +19,7 @@ type AccountStore interface {
 	HasAdmin() (bool, error)
 	CreateFirstAdmin(username, passwordHash string, now time.Time) (models.User, error)
 	GetUserCredentials(username string) (models.User, string, error)
-	SetPasswordHash(userID int64, passwordHash string) error
-	DeleteSessions(userID int64, except []byte) error
+	SetPassword(userID int64, passwordHash string, keepSession []byte) error
 }
 
 // ReadPasswordFile returns the contents of a secret file with one trailing
@@ -85,8 +84,5 @@ func ResetPassword(ctx context.Context, store AccountStore, hasher *Hasher, user
 	if err != nil {
 		return err
 	}
-	if err := store.SetPasswordHash(user.ID, hash); err != nil {
-		return err
-	}
-	return store.DeleteSessions(user.ID, nil)
+	return store.SetPassword(user.ID, hash, nil)
 }

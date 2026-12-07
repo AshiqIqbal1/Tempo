@@ -97,10 +97,11 @@ func (l *StoreLibrary) Album(_ context.Context, p AlbumParams) (AlbumResult, err
 	if err != nil || len(tracks) == 0 {
 		return AlbumResult{}, err
 	}
-	ref := AlbumRef{ID: tracks[0].AlbumID, Title: tracks[0].Album, Artist: tracks[0].Artist, TrackCount: len(tracks)}
-	for _, t := range tracks {
-		ref.Year = max(ref.Year, t.Year)
+	count, year, err := l.store.AlbumSize(id)
+	if err != nil {
+		return AlbumResult{}, err
 	}
+	ref := AlbumRef{ID: tracks[0].AlbumID, Title: tracks[0].Album, Artist: tracks[0].Artist, Year: year, TrackCount: count}
 	return AlbumResult{Album: &ref, Tracks: fromModels(tracks)}, nil
 }
 

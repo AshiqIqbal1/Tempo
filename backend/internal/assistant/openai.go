@@ -227,6 +227,7 @@ func (c *OpenAIClient) read(ctx context.Context, body io.Reader, emit func(Strea
 		text  strings.Builder
 		calls = map[int]*ToolCall{}
 		order []int
+		done  bool
 	)
 	for sc.Scan() {
 		line := sc.Text()
@@ -235,6 +236,7 @@ func (c *OpenAIClient) read(ctx context.Context, body io.Reader, emit func(Strea
 		}
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
+			done = true
 			break
 		}
 		var ch streamChunk
@@ -301,6 +303,9 @@ func (c *OpenAIClient) read(ctx context.Context, body io.Reader, emit func(Strea
 	}
 	if err := ctx.Err(); err != nil {
 		return Response{}, err
+	}
+	if !done {
+		return Response{}, errors.New("the model provider's answer was cut off")
 	}
 	out.Text = text.String()
 	for i, key := range order {

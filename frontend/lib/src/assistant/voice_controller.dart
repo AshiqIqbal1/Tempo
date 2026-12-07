@@ -947,6 +947,20 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
 
   // ---- a turn ----
 
+  /// Completes when the chat has no turn running, as after an interrupted
+  /// turn winds down.
+  Future<void> _chatIdle() {
+    final idle = Completer<void>();
+    final sub = ref.listen<bool>(chatControllerProvider.select((s) => s.busy), (
+      _,
+      busy,
+    ) {
+      if (!busy && !idle.isCompleted) idle.complete();
+    });
+    if (!_chat.state.busy && !idle.isCompleted) idle.complete();
+    return idle.future.whenComplete(sub.close);
+  }
+
   Future<void> _submit(String text, {bool unsure = false}) async {
     _confirm?.cancel();
     _relisten?.cancel();
@@ -977,6 +991,10 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
         clearFailure: true,
       ),
     );
+    while (_chat.state.busy) {
+      await _chatIdle();
+      if (turn != _turnId) return;
+    }
     final speak = ref.read(assistantSettingsProvider).spokenReplies;
     final before = _player.snapshot();
     final startedWith = before.current?.id;

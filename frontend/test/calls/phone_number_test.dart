@@ -192,6 +192,8 @@ void main() {
 
     test('two numbers in one field are not one number', () {
       expect(refused('5551234 / 5551235'), NumberProblem.unreadable);
+      expect(refused('5551234/5551235'), NumberProblem.unreadable);
+      expect(refused('0255500123/0255500124'), NumberProblem.unreadable);
       expect(refused('555-1234 / 555-5678'), NumberProblem.unreadable);
       expect(refused('02 9999 9999 / 12'), NumberProblem.unreadable);
       expect(refused('5551234\t/\t5551235'), NumberProblem.unreadable);

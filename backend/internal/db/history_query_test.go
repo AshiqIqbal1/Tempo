@@ -167,3 +167,26 @@ func TestListeningHistoryHonoursThePeriod(t *testing.T) {
 		t.Error("an unknown ranking was accepted")
 	}
 }
+
+// The artist ranking counts plays under the lead artist, as the artist list
+// does: "X / Z" and "X feat. W" are plays of X.
+func TestListeningHistoryByArtistUsesTheLeadArtist(t *testing.T) {
+	h := historyFixture(t)
+	duet := addGenreTrack(t, h.database, "/m/duet.mp3", "Duet", "X / Z", "")
+	feat := addGenreTrack(t, h.database, "/m/feat.mp3", "Feat", "X feat. W", "")
+	for _, id := range []int64{duet, feat} {
+		if _, err := h.database.RecordPlay(NewPlay{UserID: h.ann.ID, TrackID: id, StartedAt: h.now.Add(-time.Minute), PlayedMs: 60000}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := h.database.ListeningHistory(h.ann.ID, "artists", time.Time{}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Artist != "X" || rows[0].Plays != 6 || !rows[0].LastPlayed.Equal(h.now.Add(-time.Minute)) {
+		t.Errorf("by artists = %+v, want X first with 6 plays, last a minute ago", rows)
+	}
+	if one, _ := h.database.ListeningHistory(h.ann.ID, "artists", time.Time{}, 1); len(one) != 1 || one[0].Artist != "X" {
+		t.Errorf("limit 1 = %+v, want only X", one)
+	}
+}

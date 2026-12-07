@@ -85,13 +85,13 @@ type Store interface {
 	ListUsers() ([]models.UserListItem, error)
 	DeleteUser(id int64) error
 	SetUserDisabled(id int64, disabled bool, now time.Time) error
-	SetPasswordHash(userID int64, passwordHash string) error
+	SetPassword(userID int64, passwordHash string, keepSession []byte) error
+	UpgradePasswordHash(userID int64, oldHash, newHash string) error
 	CreateSession(s db.NewSession) error
-	CreatePasswordSession(s db.NewSession) (bool, error)
+	CreatePasswordSession(s db.NewSession, passwordHash string) (bool, error)
 	GetSession(tokenHash []byte, now time.Time) (models.User, db.SessionInfo, error)
 	TouchSession(tokenHash []byte, lastUsed, expires time.Time) error
 	DeleteSession(tokenHash []byte) error
-	DeleteSessions(userID int64, except []byte) error
 	PurgeSessions(now time.Time) error
 	CreateInvite(n db.NewInvite) (models.Invite, error)
 	ListInvites(now time.Time) ([]models.Invite, error)
@@ -103,7 +103,7 @@ type Store interface {
 	DisableMFA(userID int64, code db.MFACode, now time.Time, open db.MFAOpener, keepSession []byte, refuseAdmin bool) error
 	RegenerateMFABackupCodes(userID int64, code db.MFACode, hashes [][]byte, now time.Time, open db.MFAOpener) error
 	GetMFAStatus(userID int64, now time.Time) (db.MFAStatus, error)
-	CreateMFAChallenge(tokenHash []byte, userID int64, now time.Time) (time.Time, error)
+	CreateMFAChallenge(tokenHash []byte, userID int64, passwordHash string, now time.Time) (time.Time, error)
 	VerifyMFAChallenge(tokenHash []byte, code db.MFACode, now time.Time, open db.MFAOpener, session db.NewSession) (int64, db.MFAMethod, error)
 	ResetMFAAs(actor db.AdminActor, targetID int64, now time.Time) (bool, error)
 }

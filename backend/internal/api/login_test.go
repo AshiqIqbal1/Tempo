@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/AshiqIqbal1/Tempo/backend/internal/auth"
+	"github.com/AshiqIqbal1/Tempo/backend/internal/db"
 	"github.com/AshiqIqbal1/Tempo/backend/internal/models"
 )
 
@@ -291,4 +292,70 @@ func TestParallelGuessesAreCappedAtTheLimit(t *testing.T) {
 	if failed != 10 || limited != 30 {
 		t.Errorf("40 parallel wrong guesses: %d answered 401 and %d answered 429, want 10 and 30", failed, limited)
 	}
+}
+
+// rehashFirstStore stands in for a second sign-in to the same account that
+// upgrades the stored hash, to a new hash of the same password, just after this
+// sign-in has read and checked the old one.
+type rehashFirstStore struct {
+	Store
+	password string
+	done     bool
+}
+
+func (s *rehashFirstStore) upgrade(userID int64, oldHash string) error {
+	if s.done {
+		return nil
+	}
+	s.done = true
+	hash, err := auth.NewHasher(testHashParams, 1).Hash(context.Background(), s.password)
+	if err != nil {
+		return err
+	}
+	return s.Store.UpgradePasswordHash(userID, oldHash, hash)
+}
+
+func (s *rehashFirstStore) CreatePasswordSession(n db.NewSession, passwordHash string) (bool, error) {
+	if err := s.upgrade(n.UserID, passwordHash); err != nil {
+		return false, err
+	}
+	return s.Store.CreatePasswordSession(n, passwordHash)
+}
+
+func (s *rehashFirstStore) CreateMFAChallenge(tokenHash []byte, userID int64, passwordHash string, now time.Time) (time.Time, error) {
+	if err := s.upgrade(userID, passwordHash); err != nil {
+		return time.Time{}, err
+	}
+	return s.Store.CreateMFAChallenge(tokenHash, userID, passwordHash, now)
+}
+
+// A hash upgrade by another sign-in leaves the password the same, so a sign-in
+// that checked the right password against the old hash still gets in.
+func TestLoginSurvivesAConcurrentHashUpgrade(t *testing.T) {
+	t.Run("session", func(t *testing.T) {
+		s := &rehashFirstStore{password: alicePassword}
+		e := newEnv(t, withStore(func(d *db.DB) Store { s.Store = d; return s }))
+		e.newAccount(aliceName, alicePassword, models.RoleUser)
+		e.login(aliceName, alicePassword)
+		if !s.done {
+			t.Fatal("the hash was never upgraded mid sign-in")
+		}
+	})
+	t.Run("challenge", func(t *testing.T) {
+		s := &rehashFirstStore{password: mfaPW, done: true}
+		e := newEnv(t, withStore(func(d *db.DB) Store { s.Store = d; return s }))
+		a := e.newMFAAccount(aliceName)
+		a.enroll()
+		s.done = false
+		a.challenge()
+		if !s.done {
+			t.Fatal("the hash was never upgraded mid sign-in")
+		}
+	})
+	t.Run("password really changed", func(t *testing.T) {
+		s := &rehashFirstStore{password: "another-password-1"}
+		e := newEnv(t, withStore(func(d *db.DB) Store { s.Store = d; return s }))
+		e.newAccount(aliceName, alicePassword, models.RoleUser)
+		assertError(t, e.tryLogin(aliceName, alicePassword), http.StatusUnauthorized, "invalid_credentials")
+	})
 }

@@ -532,11 +532,17 @@ func (db *DB) VerifyMFAChallenge(tokenHash []byte, code MFACode, now time.Time, 
 // and returns when it expires. It drops every challenge that has expired, and
 // keeps an account to MFAMaxChallenges live ones by dropping its oldest, so a
 // password holder cannot fill the table and the person signing in always gets
-// theirs. It returns ErrMFANotEnabled for an account without two-step verification.
-func (db *DB) CreateMFAChallenge(tokenHash []byte, userID int64, now time.Time) (time.Time, error) {
+// theirs. It returns ErrMFANotEnabled for an account without two-step
+// verification, and ErrPasswordChanged when the account's password hash is no
+// longer passwordHash, the one the sign-in checked the password against, or the
+// account has been disabled since it was read.
+func (db *DB) CreateMFAChallenge(tokenHash []byte, userID int64, passwordHash string, now time.Time) (time.Time, error) {
 	expires := now.Add(MFAChallengeTTL)
 	err := db.inTx(func(tx *sql.Tx) error {
 		if _, err := loadEnrolled(tx, userID); err != nil {
+			return err
+		}
+		if err := checkPasswordHash(tx, userID, passwordHash); err != nil {
 			return err
 		}
 		if _, err := tx.Exec("DELETE FROM mfa_challenges WHERE expires_at <= ?", now.Unix()); err != nil {

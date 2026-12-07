@@ -435,7 +435,7 @@ void main() {
         httpClient: MockClient((_) async => reply),
         baseUrl: _base,
         tokenReader: () => token,
-        onEnrollmentRequired: () => fired.add('x'),
+        onEnrollmentRequired: (_) => fired.add('x'),
       );
       Object? error;
       try {

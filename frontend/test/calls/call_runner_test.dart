@@ -1377,6 +1377,21 @@ void main() {
       expect(r.playing, isTrue);
     });
 
+    test('a stop while the permission is checked places no call', () async {
+      final r = directRig(playing: true);
+      r.dialer.directGate = Completer<void>();
+      // A sure match is called at once, so the call itself waits on the gate.
+      final pending = r.say('call Mum');
+      await pumpEventQueue();
+      r.runner.reset();
+      r.dialer.directGate!.complete();
+      expect(await pending, isNull);
+      expect(r.dialer.called, isEmpty);
+      expect(r.dialer.dialed, isEmpty);
+      expect(r.log, isEmpty, reason: 'nothing was paused while it waited');
+      expect(r.playing, isTrue);
+    });
+
     test('an emergency number always goes to the dialer', () async {
       final r = directRig(playing: true);
       final out = (await r.say('call Ambulance'))!;

@@ -79,7 +79,7 @@ void main() {
   group('an expired session', () {
     test('signs out with the expiry message and forgets the token', () async {
       final c = await container(initial: _alice);
-      c.read(authProvider.notifier).expire();
+      c.read(authProvider.notifier).expire('tok-alice');
       final state = c.read(authProvider);
       expect(state, isA<SignedOut>());
       expect(
@@ -93,7 +93,7 @@ void main() {
 
     test('says nothing when nobody was signed in', () async {
       final c = await container();
-      c.read(authProvider.notifier).expire();
+      c.read(authProvider.notifier).expire('tok-alice');
       expect((c.read(authProvider) as SignedOut).message, isNull);
     });
 
@@ -103,16 +103,41 @@ void main() {
       c.listen(authProvider, (_, _) => changes++);
       final auth = c.read(authProvider.notifier);
       auth
-        ..expire()
-        ..expire()
-        ..expire();
+        ..expire('tok-alice')
+        ..expire('tok-alice')
+        ..expire('tok-alice');
       expect(changes, 1);
+    });
+
+    test(
+      'a late answer to the old session leaves the new one signed in',
+      () async {
+        final c = await container(initial: _alice);
+        final auth = c.read(authProvider.notifier);
+        auth.expire('tok-alice');
+        await auth.signIn(_bob);
+        auth.expire('tok-alice');
+        expect(c.read(authProvider), isA<SignedIn>());
+        expect(auth.token, 'tok-bob');
+        expect((await store.read())?.token, 'tok-bob');
+      },
+    );
+
+    test('a late enrollment demand for the old session holds nobody', () async {
+      final c = await container(initial: _bob);
+      final auth = c.read(authProvider.notifier);
+      await auth.signOut();
+      await auth.signIn(_alice);
+      auth.requireEnrollment('tok-bob');
+      expect((c.read(authProvider) as SignedIn).mustEnroll, isFalse);
+      auth.requireEnrollment('tok-alice');
+      expect((c.read(authProvider) as SignedIn).mustEnroll, isTrue);
     });
 
     test('a new sign in clears the message', () async {
       final c = await container(initial: _alice);
       final auth = c.read(authProvider.notifier);
-      auth.expire();
+      auth.expire('tok-alice');
       await auth.signIn(_bob);
       expect(c.read(authProvider), isA<SignedIn>());
     });
@@ -186,7 +211,7 @@ void main() {
     test('are empty while signed out and follow a sign out', () async {
       final c = await container(initial: _alice);
       expect(c.read(authHeadersProvider), isNotEmpty);
-      c.read(authProvider.notifier).expire();
+      c.read(authProvider.notifier).expire('tok-alice');
       expect(c.read(authHeadersProvider), isEmpty);
     });
   });

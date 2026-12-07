@@ -259,6 +259,26 @@ void main() {
       expect(names, ['Ibu', 'Ibu']);
     });
 
+    test('a family word inside a longer name is a title or a surname', () {
+      for (final saved in ['Ma Wei', 'Ibu Sari', 'Nan Li']) {
+        expect(match('mum', [person(saved)]), isA<NoContact>(), reason: saved);
+        expect(match('grandma', [person(saved)]), isA<NoContact>());
+      }
+      for (final saved in ['Pa Chen', 'Bapak Budi']) {
+        expect(match('dad', [person(saved)]), isA<NoContact>(), reason: saved);
+      }
+      final m = match('mum', [person('Ibu Sari'), person('Mom')]);
+      expect(sure(m).contact.displayName, 'Mom');
+      expect(best(match('sari', [person('Ibu Sari')])), 'Ibu Sari');
+    });
+
+    test('a plain family word still finds a longer saved name', () {
+      expect(best(match('mother', [person('Mom Cell')])), 'Mom Cell');
+      expect(best(match('daddy', [person('Dad Work')])), 'Dad Work');
+      expect(best(match('mum', [person('Mum Mobile')])), 'Mum Mobile');
+      expect(best(match('nana', [person('Grandma Rose')])), 'Grandma Rose');
+    });
+
     test('two mothers are offered as choices', () {
       final book = [person('Mum'), person('Mom'), person('Dad')];
       final m = match('ibu', book);

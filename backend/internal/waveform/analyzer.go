@@ -49,8 +49,9 @@ type Result struct {
 }
 
 // DecodeFunc turns the audio file at path into Points peak values. It must
-// return ErrNoAudio when the file has no audio, and an error when it cannot
-// decode the file.
+// return ErrNoAudio when the file has no audio, an error wrapping
+// ErrUndecodable when the file's contents cannot be decoded, and any other
+// error for a failure that may pass, such as a timeout or a read error.
 type DecodeFunc func(ctx context.Context, path string) ([]byte, error)
 
 // Option configures an Analyzer.
@@ -199,10 +200,15 @@ func (a *Analyzer) run(key flightKey, src Source, f *analysis) {
 	case a.ctx.Err() != nil:
 		// Shutdown: nothing is known about the file, so nothing is stored.
 		f.result = Result{Status: Pending}
-	default:
+	case errors.Is(err, ErrNoAudio) || errors.Is(err, ErrUndecodable):
 		a.log.Warn("waveform analysis failed", "track_id", src.TrackID, "err", err)
 		f.result = Result{Status: Failed}
 		a.save(src, models.Waveform{Size: src.Size, ModTime: src.ModTime, Failure: failureReason(err)})
+	default:
+		// A timeout or a read error says nothing lasting about the file, so
+		// nothing is stored and the next request tries again.
+		a.log.Warn("waveform analysis did not finish", "track_id", src.TrackID, "err", err)
+		f.result = Result{Status: Pending}
 	}
 }
 

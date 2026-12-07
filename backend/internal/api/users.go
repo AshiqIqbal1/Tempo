@@ -19,6 +19,11 @@ var (
 		code:    "conflict",
 		message: "This is the last enabled administrator account, so it cannot be deleted or disabled.",
 	}
+	errOwnPassword = &apiError{
+		status:  http.StatusForbidden,
+		code:    "forbidden",
+		message: "Change your own password with your current password, in POST /me/password.",
+	}
 )
 
 // accountChangeRefusedMsg is the log message of an account change refused for
@@ -103,9 +108,10 @@ func (a *Router) createUser(w http.ResponseWriter, r *http.Request) error {
 }
 
 // updateUser disables or enables an account, or sets a new password for it,
-// which ends its sessions. Setting a password, for anyone including the acting
-// admin, needs the acting admin's own password in "admin_password" (not the new
-// one), because a session that could set a password it knows could use it to
+// which ends its sessions and its sign-ins waiting for a code. An admin's own
+// password is refused here: it needs the current one, in changePassword. Setting
+// another account's password needs the acting admin's own password in
+// "admin_password" (not the new one), because a session that could set a password it knows could use it to
 // reset anyone's two-step verification. Disabling and enabling need nothing more.
 // The password is checked before anything is changed, so a refused request
 // changes nothing.
@@ -126,6 +132,9 @@ func (a *Router) updateUser(w http.ResponseWriter, r *http.Request) error {
 		return badRequest(`The request must set "disabled" or "password".`)
 	}
 	if body.Password != nil {
+		if id == principalFrom(r).user.ID {
+			return errOwnPassword
+		}
 		if err := auth.ValidatePassword(*body.Password); err != nil {
 			return inputError(err)
 		}
@@ -156,10 +165,7 @@ func (a *Router) updateUser(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return internalError(err)
 		}
-		if err := a.store.SetPasswordHash(id, hash); err != nil {
-			return internalError(err)
-		}
-		if err := a.store.DeleteSessions(id, nil); err != nil {
+		if err := a.store.SetPassword(id, hash, nil); err != nil {
 			return internalError(err)
 		}
 	}

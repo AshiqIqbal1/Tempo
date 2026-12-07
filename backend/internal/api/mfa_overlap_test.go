@@ -122,11 +122,11 @@ func TestASignInThatOverlapsTurningItOffGetsASession(t *testing.T) {
 // session would be written.
 type flipStore struct{ Store }
 
-func (flipStore) CreateMFAChallenge([]byte, int64, time.Time) (time.Time, error) {
+func (flipStore) CreateMFAChallenge([]byte, int64, string, time.Time) (time.Time, error) {
 	return time.Time{}, db.ErrMFANotEnabled
 }
 
-func (flipStore) CreatePasswordSession(db.NewSession) (bool, error) { return false, nil }
+func (flipStore) CreatePasswordSession(db.NewSession, string) (bool, error) { return false, nil }
 
 // Nothing is issued then, and the person signs in again: never a session, and
 // never a challenge nobody stored.
@@ -151,7 +151,7 @@ func TestAStoreFailureWritingThePasswordSessionIsAnError(t *testing.T) {
 
 type brokenPasswordSession struct{ Store }
 
-func (brokenPasswordSession) CreatePasswordSession(db.NewSession) (bool, error) {
+func (brokenPasswordSession) CreatePasswordSession(db.NewSession, string) (bool, error) {
 	return false, errors.New("disk full")
 }
 
@@ -351,5 +351,34 @@ func TestTheClockBehindWarningNamesTheAccountOnEveryRoute(t *testing.T) {
 	// And none of it counted against the account.
 	if rec := a.step2(a.challenge(), "backup_code", a.backups[0]); rec.Code != http.StatusOK {
 		t.Errorf("a backup code while the clock is behind: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Someone who has the password and a challenge for the code step is shut out by
+// a new password, whichever path sets it.
+func TestANewPasswordEndsASignInWaitingForItsCode(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(e *testEnv, a *mfaAccount) *httptest.ResponseRecorder
+		want   int
+	}{
+		{"the owner's change", func(e *testEnv, a *mfaAccount) *httptest.ResponseRecorder {
+			return a.post("/me/password", jsonBody("current_password", mfaPW, "new_password", "a-new-password-9"))
+		}, http.StatusNoContent},
+		{"an administrator's reset", func(e *testEnv, a *mfaAccount) *httptest.ResponseRecorder {
+			return e.sendJSON(http.MethodPatch, fmt.Sprintf("%s/users/%d", mfaAPI, a.user.ID), `{"password":"a-new-password-9","admin_password":"`+adminPassword+`"}`, bearer(e.adminToken)...)
+		}, http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			a := e.newMFAAccount(aliceName)
+			a.enroll()
+			stolen := a.challenge()
+			if rec := tc.change(e, a); rec.Code != tc.want {
+				t.Fatalf("password change: %d %s", rec.Code, rec.Body.String())
+			}
+			assertError(t, a.step2(stolen, "code", a.fresh()), http.StatusUnauthorized, "mfa_challenge_expired")
+		})
 	}
 }

@@ -12,12 +12,12 @@ The app tries three things in order: the exact phrases it handles on the phone (
 | `play the album abbey road`, `play songs by queen`, `play my gym playlist` | the same, when you say which kind it is |
 | `play nethu song` | the same as `play nethu`: when nothing is named by all the words, a `song`, `track` or `tune` after them is dropped and the rest is looked up as a song |
 | `shuffle my chill vibes playlist`, `play the beatles on shuffle` | the same, with `"shuffle":true` |
-| `play get lucky next`, `play get lucky after this` | `play_next` |
+| `play get lucky next`, `play get lucky after this` | `play_next`, unless everything after `play` read as one name is a sure or better match, so `play thank u next` plays "thank u, next" |
 | `add instant crush to the queue`, `queue up come together` | `add_to_queue` |
 | `clear the queue` | `clear_queue` |
 | `what's playing`, `what song is this` | `what_is_playing`: the app answers from its player |
 | `like this song` | `like`: add the playing track to your playlist `Liked Songs`, which the app creates the first time |
-| `add this to my road trip playlist` | `add_to_playlist`, only to a playlist of yours (a shared playlist is read only) |
+| `add this to my road trip playlist` | `add_to_playlist`, only to a playlist of yours (a shared playlist is read only). `put this on repeat` (or shuffle, loop, random) is not a playlist name |
 
 In voice mode, and only there, a title said alone plays too: `hey mister minor` is the same as `play hey mister minor` when the server is sure which song it is (see below).
 

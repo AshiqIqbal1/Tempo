@@ -214,15 +214,60 @@ func (db *DB) SetUserDisabled(id int64, disabled bool, now time.Time) error {
 	})
 }
 
-// SetPasswordHash replaces an account's password hash. It does not touch
-// sessions; see DeleteSessions. It returns sql.ErrNoRows if there is no such account.
-func (db *DB) SetPasswordHash(userID int64, passwordHash string) error {
-	res, err := db.write.Exec("UPDATE users SET password_hash = ? WHERE id = ?", passwordHash, userID)
+// ErrPasswordChanged is returned when an account's password hash is not the one
+// a sign-in checked the password against: the password changed meanwhile.
+var ErrPasswordChanged = errors.New("db: the password changed")
+
+// SetPassword replaces an account's password hash and, in the same transaction,
+// ends every session of the account except keepSession (nil keeps none) and
+// every sign-in of it that is waiting for its code. It returns sql.ErrNoRows if
+// there is no such account.
+func (db *DB) SetPassword(userID int64, passwordHash string, keepSession []byte) error {
+	return db.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec("UPDATE users SET password_hash = ? WHERE id = ?", passwordHash, userID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return sql.ErrNoRows
+		}
+		if _, err := tx.Exec("DELETE FROM mfa_challenges WHERE user_id = ?", userID); err != nil {
+			return err
+		}
+		return endSessions(tx, userID, keepSession)
+	})
+}
+
+// UpgradePasswordHash replaces oldHash with newHash, a hash of the same password
+// made with newer parameters. It changes nothing, and returns ErrPasswordChanged,
+// when the stored hash is no longer oldHash, so it never brings back a password
+// that was changed meanwhile.
+func (db *DB) UpgradePasswordHash(userID int64, oldHash, newHash string) error {
+	res, err := db.write.Exec("UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?", newHash, userID, oldHash)
 	if err != nil {
 		return err
 	}
-	if n, err := res.RowsAffected(); err == nil && n == 0 {
-		return sql.ErrNoRows
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrPasswordChanged
+	}
+	return nil
+}
+
+// checkPasswordHash returns ErrPasswordChanged unless the account's stored
+// password hash is passwordHash and the account is not disabled, inside tx, and
+// sql.ErrNoRows if there is no such account.
+func checkPasswordHash(tx *sql.Tx, userID int64, passwordHash string) error {
+	var stored string
+	var disabled sql.NullInt64
+	if err := tx.QueryRow("SELECT password_hash, disabled_at FROM users WHERE id = ?", userID).Scan(&stored, &disabled); err != nil {
+		return err
+	}
+	if stored != passwordHash || disabled.Valid {
+		return ErrPasswordChanged
 	}
 	return nil
 }
@@ -255,23 +300,33 @@ func (db *DB) CreateSession(s NewSession) error {
 // CreatePasswordSession stores the session of a sign-in that had only the
 // password, and reports whether it did. It stores nothing, and reports false,
 // when the account has two-step verification on, so a sign-in can never turn a
-// password into a session for an account that needs a code.
+// password into a session for an account that needs a code. It returns
+// ErrPasswordChanged, and stores nothing, when the account's password hash is no
+// longer passwordHash, the one the sign-in checked the password against, or the
+// account has been disabled since it was read.
 //
-// The check and the insert are one statement, and writes are serialised, so the
-// insert lands either before a confirmation of two-step verification, which then
-// ends it with the other sessions, or after, and is refused. That closes the gap
-// a sign-in has between reading the account and writing its session, which is as
-// long as the password check.
-func (db *DB) CreatePasswordSession(s NewSession) (bool, error) {
-	res, err := db.write.Exec(`
-		INSERT INTO sessions (token_hash, user_id, created_at, last_used_at, expires_at, device_name)
-		SELECT ?, ?, ?, ?, ?, ?
-		WHERE NOT EXISTS (SELECT 1 FROM user_mfa WHERE user_id = ? AND confirmed_at IS NOT NULL)`,
-		s.TokenHash, s.UserID, s.CreatedAt.Unix(), s.CreatedAt.Unix(), s.ExpiresAt.Unix(), s.DeviceName, s.UserID)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
+// The checks and the insert are one transaction, and writes are serialised, so
+// the insert lands either before a confirmation of two-step verification or a
+// new password, which then end it with the other sessions, or after, and is
+// refused. That closes the gap a sign-in has between reading the account and
+// writing its session, which is as long as the password check.
+func (db *DB) CreatePasswordSession(s NewSession, passwordHash string) (bool, error) {
+	var n int64
+	err := db.inTx(func(tx *sql.Tx) error {
+		if err := checkPasswordHash(tx, s.UserID, passwordHash); err != nil {
+			return err
+		}
+		res, err := tx.Exec(`
+			INSERT INTO sessions (token_hash, user_id, created_at, last_used_at, expires_at, device_name)
+			SELECT ?, ?, ?, ?, ?, ?
+			WHERE NOT EXISTS (SELECT 1 FROM user_mfa WHERE user_id = ? AND confirmed_at IS NOT NULL)`,
+			s.TokenHash, s.UserID, s.CreatedAt.Unix(), s.CreatedAt.Unix(), s.ExpiresAt.Unix(), s.DeviceName, s.UserID)
+		if err != nil {
+			return err
+		}
+		n, err = res.RowsAffected()
+		return err
+	})
 	return n == 1, err
 }
 
@@ -302,17 +357,6 @@ func (db *DB) TouchSession(tokenHash []byte, lastUsed, expires time.Time) error 
 // DeleteSession ends one session. A session that does not exist is not an error.
 func (db *DB) DeleteSession(tokenHash []byte) error {
 	_, err := db.write.Exec("DELETE FROM sessions WHERE token_hash = ?", tokenHash)
-	return err
-}
-
-// DeleteSessions ends every session of a user except the one with the hash
-// except, if given.
-func (db *DB) DeleteSessions(userID int64, except []byte) error {
-	if except == nil {
-		_, err := db.write.Exec("DELETE FROM sessions WHERE user_id = ?", userID)
-		return err
-	}
-	_, err := db.write.Exec("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", userID, except)
 	return err
 }
 

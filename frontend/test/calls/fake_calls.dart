@@ -119,8 +119,14 @@ class FakeDialer implements DialerPort {
     dialed.add(number);
   }
 
+  /// When set, [canCallDirectly] waits for it before it answers.
+  Completer<void>? directGate;
+
   @override
-  Future<bool> canCallDirectly() async => callAllowed;
+  Future<bool> canCallDirectly() async {
+    await directGate?.future;
+    return callAllowed;
+  }
 
   @override
   Future<bool> requestCallPermission() async {

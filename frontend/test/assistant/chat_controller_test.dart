@@ -90,6 +90,7 @@ PlaylistRepository _playlistApi(
           headers: {'content-type': 'application/json'},
         );
         if (request.url.path == '/playlists') return ok({'id': playlistId});
+        if (request.method == 'GET') return ok(<Object>[]);
         added++;
         if (added == failTrackNumber) {
           return http.Response(

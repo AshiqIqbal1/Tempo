@@ -119,15 +119,16 @@ func TestSettingAPasswordThroughPatchNeedsTheActingAdminsPassword(t *testing.T) 
 }
 
 // A new password for the acting admin's own account is the same gap: the session
-// would set a password it knows, and use it for the reset.
-func TestAnAdminSettingTheirOwnPasswordThroughPatchIsAskedToo(t *testing.T) {
+// would set a password it knows, and use it for the reset. PATCH refuses it
+// outright, whatever admin_password says; the owner uses POST /me/password.
+func TestAnAdminCannotSetTheirOwnPasswordThroughPatch(t *testing.T) {
 	e := newEnv(t)
 	set := map[string]any{"password": "attacker-chosen-1"}
-	assertError(t, e.patchUserAs(e.admin.ID, set, ""), http.StatusBadRequest, "bad_request")
-	assertError(t, e.patchUserAs(e.admin.ID, set, "wrong-password"), http.StatusUnauthorized, "invalid_credentials")
+	for _, given := range []string{"", "wrong-password", adminPassword} {
+		assertError(t, e.patchUserAs(e.admin.ID, set, given), http.StatusForbidden, "forbidden")
+	}
 	e.login(adminName, adminPassword)
-	decodeUser(t, e.patchUserAs(e.admin.ID, set, adminPassword), http.StatusOK)
-	e.login(adminName, "attacker-chosen-1")
+	assertError(t, e.tryLogin(adminName, "attacker-chosen-1"), http.StatusUnauthorized, "invalid_credentials")
 }
 
 func TestAPasswordChangeCombinedWithDisablingChangesNothingWhenRefused(t *testing.T) {
@@ -229,7 +230,7 @@ func TestAStolenAdminSessionCannotReachTheResetThroughAccountChanges(t *testing.
 	victim.enroll()
 
 	assertError(t, e.createUserAs("x", models.RoleAdmin, ""), http.StatusBadRequest, "bad_request")
-	assertError(t, e.patchUserAs(e.admin.ID, map[string]any{"password": "attacker-chosen-1"}, ""), http.StatusBadRequest, "bad_request")
+	assertError(t, e.patchUserAs(e.admin.ID, map[string]any{"password": "attacker-chosen-1"}, ""), http.StatusForbidden, "forbidden")
 	assertError(t, e.tryLogin("x", "x-password-1"), http.StatusUnauthorized, "invalid_credentials")
 	assertError(t, e.tryLogin(adminName, "attacker-chosen-1"), http.StatusUnauthorized, "invalid_credentials")
 	assertError(t, e.resetMFA(e.adminToken, victim.user.ID, "x-password-1"), http.StatusUnauthorized, "invalid_credentials")

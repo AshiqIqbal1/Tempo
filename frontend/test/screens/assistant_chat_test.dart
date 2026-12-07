@@ -705,7 +705,10 @@ void main() {
       await _sendText(tester, 'like this');
 
       expect(find.text('Added Munbe Vaa to Liked Songs.'), findsOneWidget);
-      expect(ui.playlistLog, ['POST /playlists/4/tracks']);
+      expect(ui.playlistLog, [
+        'GET /playlists/4/tracks',
+        'POST /playlists/4/tracks',
+      ]);
       expect(find.byKey(const Key('assistant-undo')), findsNothing);
       expect(find.text('Undone'), findsNothing);
     });

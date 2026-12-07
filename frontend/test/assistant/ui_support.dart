@@ -80,6 +80,9 @@ class AssistantUi {
         if (request.url.path == '/playlists' && request.method == 'POST') {
           return ok({'id': 9});
         }
+        if (request.method == 'GET' && request.url.path.endsWith('/tracks')) {
+          return ok(<Object>[]);
+        }
         return ok({});
       }),
     ),
