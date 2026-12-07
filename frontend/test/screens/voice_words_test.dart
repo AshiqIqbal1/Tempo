@@ -427,6 +427,68 @@ void main() {
     );
   });
 
+  group('waiting for the wake word', () {
+    const waiting = OrbState(OrbPhase.paused, reason: PauseReason.waiting);
+
+    test('it is a calm idle orb that says to say hey Tempo', () {
+      final w = _words(const VoiceState(orb: waiting, opening: false));
+      expect(w.phase, OrbPhase.paused);
+      expect(w.dim, isFalse, reason: 'dim is the microphone-off look');
+      expect(w.headline, 'Say "Hey Tempo"');
+      expect(w.sub, 'Or tap the orb.');
+      expect(w.hint, contains('Hey Tempo'));
+    });
+
+    test('the answer to the last command stays under the orb', () {
+      final w = _words(
+        VoiceState(
+          orb: waiting,
+          opening: false,
+          reply: 'Playing Munbe Vaa',
+          upFirst: trackModel(7, title: 'Munbe Vaa'),
+        ),
+      );
+      expect(_text(w.reply!), 'Playing Munbe Vaa');
+      expect(w.upFirst, isNotNull);
+      expect(w.headline, isNull);
+      expect(w.hint, contains('Hey Tempo'));
+    });
+
+    test('with captions off the answer stays out, the state line stays', () {
+      final w = _words(
+        const VoiceState(orb: waiting, opening: false, reply: 'Playing it'),
+        captions: false,
+      );
+      expect(w.reply, isNull);
+      expect(w.headline, 'Say "Hey Tempo"');
+    });
+
+    test('a detector that failed says to tap, with the reason once', () {
+      final first = _words(
+        const VoiceState(
+          orb: waiting,
+          opening: false,
+          wakeFailed: true,
+          wakeNotice: true,
+        ),
+      );
+      expect(first.headline, 'Tap the orb to talk');
+      expect(first.sub, contains('Hey Tempo'));
+      expect(first.dim, isFalse);
+      final later = _words(
+        const VoiceState(orb: waiting, opening: false, wakeFailed: true),
+      );
+      expect(later.headline, 'Tap the orb to talk');
+      expect(later.sub, isNull);
+      expect(later.hint, isNot(contains('Say "Hey Tempo"')));
+    });
+
+    test('an opening page still draws as listening, as before', () {
+      final w = _words(const VoiceState());
+      expect(w.phase, OrbPhase.listening);
+    });
+  });
+
   test('every state has a hint', () {
     final states = <VoiceState>[
       const VoiceState(),

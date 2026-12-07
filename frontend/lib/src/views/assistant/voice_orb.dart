@@ -45,6 +45,7 @@ class VoiceOrb extends StatefulWidget {
     this.micOff = false,
     this.size = 250,
     this.small = false,
+    this.waiting = false,
     this.onTap,
   });
 
@@ -68,6 +69,9 @@ class VoiceOrb extends StatefulWidget {
 
   /// Chat sizes: a stronger ring, so it shows at a few dozen dp.
   final bool small;
+
+  /// With [phase] paused: the orb waits for "hey Tempo".
+  final bool waiting;
   final VoidCallback? onTap;
 
   @override
@@ -150,7 +154,9 @@ class _VoiceOrbState extends State<VoiceOrb>
 
     return Semantics(
       button: widget.onTap != null,
-      label: orbLabel(widget.phase),
+      label: widget.waiting && widget.phase == OrbPhase.paused
+          ? 'Waiting for Hey Tempo'
+          : orbLabel(widget.phase),
       hint: hint.isEmpty ? null : hint,
       onTap: widget.onTap,
       excludeSemantics: true,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tempo/src/assistant/call_mic.dart';
@@ -12,6 +13,8 @@ import 'package:tempo/src/assistant/providers.dart';
 import 'package:tempo/src/assistant/speech.dart';
 import 'package:tempo/src/assistant/spoken_answer.dart';
 import 'package:tempo/src/assistant/voice_ports.dart';
+import 'package:tempo/src/assistant/wake_word.dart';
+import 'package:tempo/src/assistant/wake_word_android.dart';
 import 'package:tempo/src/calls/call_phrase.dart';
 import 'package:tempo/src/calls/call_prompt.dart';
 import 'package:tempo/src/calls/call_voice.dart';
@@ -48,6 +51,20 @@ final voiceAudioProvider = Provider<VoiceAudio>(
   (ref) => AudioSessionVoiceAudio(),
 );
 
+/// The wake word detector. Only Android has one: elsewhere voice mode listens
+/// hands free, as it did before there was a wake word.
+final wakeWordProvider = Provider<WakeWordDetector>(
+  (ref) => Platform.isAndroid ? SherpaWakeWord() : const UnsupportedWakeWord(),
+);
+
+/// What tells the person the wake word was heard.
+final wakeCueProvider = Provider<WakeCue>((ref) => const HapticWakeCue());
+
+/// Whether the line that says the wake word is not working has been shown
+/// during this run of the app. It is said once, not each time voice mode
+/// opens.
+final wakeNoticeShownProvider = StateProvider<bool>((ref) => false);
+
 /// The waits of voice mode.
 class VoiceTimings {
   const VoiceTimings({
@@ -58,6 +75,7 @@ class VoiceTimings {
     this.retry = const Duration(milliseconds: 400),
     this.retryCap = const Duration(seconds: 5),
     this.duckRelease = const Duration(milliseconds: 1500),
+    this.wakeCooldown = const Duration(seconds: 2),
   });
 
   /// How long after a listen starts a loss of the audio is taken to be the
@@ -88,6 +106,10 @@ class VoiceTimings {
   /// How long the music stays lowered after the last words heard, when no
   /// sentence follows them.
   final Duration duckRelease;
+
+  /// How long a "hey Tempo" is ignored after the orb goes back to waiting: the
+  /// tail of the last answer, or the music, must not wake it again.
+  final Duration wakeCooldown;
 }
 
 final voiceTimingsProvider = Provider<VoiceTimings>(
@@ -132,6 +154,8 @@ class VoiceState {
     this.noRecognizer = false,
     this.call,
     this.handedOff = false,
+    this.wakeFailed = false,
+    this.wakeNotice = false,
   });
 
   final OrbState orb;
@@ -182,6 +206,13 @@ class VoiceState {
   /// of the microphone and the audio and the page closes.
   final bool handedOff;
 
+  /// The wake word detector could not be used: the orb listens when it is
+  /// tapped instead.
+  final bool wakeFailed;
+
+  /// The line that says so is shown now (once per run of the app).
+  final bool wakeNotice;
+
   VoiceState copyWith({
     OrbState? orb,
     bool? opening,
@@ -203,6 +234,8 @@ class VoiceState {
     VoiceCall? call,
     bool clearCall = false,
     bool? handedOff,
+    bool? wakeFailed,
+    bool? wakeNotice,
   }) => VoiceState(
     orb: orb ?? this.orb,
     opening: opening ?? this.opening,
@@ -219,6 +252,8 @@ class VoiceState {
     noRecognizer: noRecognizer ?? this.noRecognizer,
     call: clearCall ? null : call ?? this.call,
     handedOff: handedOff ?? this.handedOff,
+    wakeFailed: wakeFailed ?? this.wakeFailed,
+    wakeNotice: wakeNotice ?? this.wakeNotice,
   );
 }
 
@@ -229,8 +264,15 @@ final voiceControllerProvider =
 
 /// Voice mode: listens, sends what was heard, and listens again, hands free.
 ///
-/// It listens until the page is left. Silence never stops it: when the phone's
-/// recognizer gives up on a quiet stretch it is asked again. What was said
+/// On a phone with a wake word detector it waits for "hey Tempo" instead: the
+/// detector has the microphone, the music plays on, and the recognizer, which
+/// would hear the lyrics, listens only for one command after the wake word or
+/// a tap, and then the detector takes the microphone back. The two never hold
+/// it together.
+///
+/// Without a detector it listens until the page is left. Silence never stops
+/// it: when the phone's recognizer gives up on a quiet stretch it is asked
+/// again. What was said
 /// runs as it would in the chat, music keeps playing, and the only thing said
 /// aloud is "Playing" and the title of a song that starts.
 ///
@@ -294,8 +336,25 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   /// The share of its volume the music keeps while someone is speaking.
   static const duckShare = 0.25;
 
+  // The wake word. [_wakeMode] is set when the phone has a detector, and holds
+  // for the whole visit, even if the detector then fails and the orb is left to
+  // taps. [_wakeReady] says the model loaded. [_micWithDetector] is true from
+  // before the detector is asked for the microphone until it has let go, so a
+  // recognizer is never started in between. Starting and stopping the detector
+  // run one after another in [_wakeOps].
+  bool _wakeMode = false;
+  bool _wakeReady = false;
+  bool _micWithDetector = false;
+  bool _lostForGood = false;
+  bool _cooldownPending = false;
+  DateTime _wakeBlockedUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  StreamSubscription<void>? _wakeSub;
+  Future<void> _wakeOps = Future.value();
+
   // Taken once, in build: leaving runs while the provider is being disposed,
   // and a provider cannot be read after that.
+  late WakeWordDetector _detector;
+  late WakeCue _cue;
   late SpeechInput _input;
   late VoiceAudio _audio;
   late ChatController _chat;
@@ -330,6 +389,16 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     _duckBase = null;
     _duckedTo = null;
     _volume = Future.value();
+    _wakeSub = null;
+    _wakeMode = false;
+    _wakeReady = false;
+    _micWithDetector = false;
+    _lostForGood = false;
+    _cooldownPending = false;
+    _wakeBlockedUntil = DateTime.fromMillisecondsSinceEpoch(0);
+    _wakeOps = Future.value();
+    _detector = ref.read(wakeWordProvider);
+    _cue = ref.read(wakeCueProvider);
     _input = ref.read(speechInputProvider);
     _audio = ref.read(voiceAudioProvider);
     _chat = ref.read(chatControllerProvider.notifier);
@@ -356,7 +425,11 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   void _orb(OrbEvent event) {
     if (_disposed) return;
     final next = reduceOrb(state.orb, event);
-    if (next != state.orb) state = state.copyWith(orb: next);
+    if (next != state.orb) {
+      state = state.copyWith(orb: next);
+      // The detector has the microphone exactly while the orb waits.
+      if (_wakeMode) unawaited(_syncWake());
+    }
   }
 
   /// The caption follows the voice: each sentence joins it as it is said.
@@ -435,8 +508,167 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
         noRecognizer: false,
       ),
     );
+    if (await _startWake()) return;
+    if (_left) return;
     _orb(OrbEvent.opened);
     _listen();
+  }
+
+  // ---- the wake word ----
+
+  /// Loads the detector and waits for "hey Tempo". False when the phone has no
+  /// detector, and voice mode listens hands free.
+  Future<bool> _startWake() async {
+    if (!_detector.supported) return false;
+    _wakeMode = true;
+    var ready = _wakeReady;
+    if (!ready) {
+      try {
+        ready = await _detector.load();
+      } on Object {
+        ready = false;
+      }
+      if (_left || _disposed) return true;
+    }
+    if (!ready) {
+      // The orb waits for a tap, says so once, and does not try again.
+      _wakeFailed();
+      _arriveWaiting();
+      return true;
+    }
+    _wakeReady = true;
+    _wakeSub ??= _detector.detections.listen(
+      (_) => _onWakeHeard(),
+      onError: (Object _) => _wakeBroke(),
+    );
+    _arriveWaiting();
+    return true;
+  }
+
+  /// Voice mode has opened, or a microphone that was off is on: it waits.
+  void _arriveWaiting() {
+    _orb(OrbEvent.opened);
+    _orb(OrbEvent.waiting);
+  }
+
+  /// Whether the detector should have the microphone now: the orb waits, or
+  /// shows a failed turn, which "hey Tempo" can try again.
+  bool get _wantDetector {
+    if (!_wakeMode || !_wakeReady || state.wakeFailed) return false;
+    if (_left || _disposed) return false;
+    final orb = state.orb;
+    return orb.phase == OrbPhase.paused &&
+        (orb.reason == PauseReason.waiting || orb.reason == PauseReason.error);
+  }
+
+  /// Gives the detector the microphone, or takes it back, to match the orb.
+  Future<void> _syncWake() => _wakeOps = _wakeOps.then((_) => _applyWake());
+
+  Future<void> _applyWake() async {
+    final want = _wantDetector;
+    if (want && !_micWithDetector) {
+      _micWithDetector = true;
+      try {
+        await _detector.start();
+      } on Object {
+        _micWithDetector = false;
+        _wakeFailed();
+        return;
+      }
+      if (_cooldownPending) {
+        _cooldownPending = false;
+        _wakeBlockedUntil = DateTime.now().add(_timings.wakeCooldown);
+      }
+    } else if (!want && _micWithDetector) {
+      await _stopWake();
+    }
+  }
+
+  /// The detector lets go of the microphone. Complete only when it has.
+  Future<void> _stopWake() async {
+    try {
+      await _detector.stop();
+    } on Object {
+      // Nothing more can be done for a microphone that will not let go.
+    } finally {
+      _micWithDetector = false;
+    }
+  }
+
+  /// Makes sure the detector does not have the microphone, whatever the orb
+  /// says, before something else listens.
+  Future<void> _releaseWake() => _wakeOps = _wakeOps.then((_) async {
+    if (_micWithDetector) await _stopWake();
+  });
+
+  void _onWakeHeard() {
+    if (!_micWithDetector || !_wantDetector) return;
+    if (DateTime.now().isBefore(_wakeBlockedUntil)) return;
+    unawaited(_woke());
+  }
+
+  /// "Hey Tempo": the cue, the music steps back, and the recognizer listens
+  /// for the command once the detector has let go of the microphone.
+  Future<void> _woke() async {
+    final from = state.orb;
+    _orb(OrbEvent.woke);
+    if (state.orb == from) return;
+    unawaited(_cue.play());
+    _set(
+      state.copyWith(
+        clearPending: true,
+        clearFailure: true,
+        reply: '',
+        spoken: '',
+        clearUpFirst: true,
+      ),
+    );
+    unawaited(_duck());
+    _listen();
+  }
+
+  /// The detector cannot be used: the orb listens when it is tapped. Said
+  /// once per run of the app, never an error, never a crash.
+  void _wakeFailed() {
+    if (_disposed || state.wakeFailed) return;
+    final shown = ref.read(wakeNoticeShownProvider);
+    if (!shown) ref.read(wakeNoticeShownProvider.notifier).state = true;
+    _set(state.copyWith(wakeFailed: true, wakeNotice: !shown));
+    unawaited(_releaseWake());
+  }
+
+  void _wakeBroke() => _wakeFailed();
+
+  /// A command is over (or nothing was said): the recognizer lets go and the
+  /// detector takes the microphone back, after a short cooldown so that the
+  /// tail of the answer or the music cannot wake it at once.
+  Future<void> _toWaiting() async {
+    if (_left || _disposed) return;
+    _confirm?.cancel();
+    _relisten?.cancel();
+    _endListen();
+    final id = _listenId;
+    await _input.cancel();
+    // A tap, a call or leaving began something else meanwhile.
+    if (id != _listenId || _left || _disposed) return;
+    // A turn that began meanwhile is not interrupted.
+    if (state.orb.phase == OrbPhase.thinking ||
+        state.orb.phase == OrbPhase.speaking) {
+      return;
+    }
+    _cooldownPending = true;
+    _set(state.copyWith(level: 0, heard: '', clearPending: true));
+    _orb(OrbEvent.waiting);
+  }
+
+  /// What comes after a turn: the orb listens again, or waits for "hey Tempo".
+  void _afterTurn() {
+    if (state.orb.phase != OrbPhase.listening) return;
+    if (_wakeMode) {
+      unawaited(_toWaiting());
+    } else {
+      _listen();
+    }
   }
 
   // ---- listening ----
@@ -445,6 +677,12 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   /// that gives up is asked again by [_nothingUnderstood].
   void _listen() {
     if (_left || _disposed) return;
+    if (_micWithDetector) {
+      // The detector lets go of the microphone first, and only then does the
+      // recognizer ask for it.
+      unawaited(_releaseWake().then((_) => _listen()));
+      return;
+    }
     final turn = _turnId;
     if (_waitForRelease(() {
       if (turn == _turnId && state.orb.phase == OrbPhase.listening) _listen();
@@ -463,7 +701,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
               if (id == _listenId) _onHeard(heard);
             },
             onEnd: (end) {
-              if (id == _listenId) _onEnd();
+              if (id == _listenId) _onEnd(end);
             },
             onLevel: (level) {
               if (id == _listenId) _set(state.copyWith(level: level));
@@ -534,7 +772,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   void _handle(String text, double confidence) {
     if (text.isEmpty) {
       unawaited(_unduck());
-      _nothingUnderstood();
+      _nothingHeard();
     } else if (isUnsure(confidence) &&
         !_isCallText(text) &&
         !_chat.asksWhichSong) {
@@ -551,14 +789,28 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   /// handled on the phone.
   bool _isCallText(String text) => _callHeld || readCallPhrase(text) != null;
 
-  void _onEnd() {
+  void _onEnd(SpeechEnd end) {
     _endListen();
     // The end the app hears of is not always the end of the recognizer's
     // session, which can hold the audio for a while after. Telling it to let
     // go ends it now.
     unawaited(_input.cancel());
     unawaited(_unduck());
+    // With a wake word, a quiet listen is a command that was not given: the
+    // orb waits again. A recognizer that failed is asked once more first.
+    if (_wakeMode && end != SpeechEnd.failed) {
+      unawaited(_toWaiting());
+      return;
+    }
     _nothingUnderstood();
+  }
+
+  void _nothingHeard() {
+    if (_wakeMode) {
+      unawaited(_toWaiting());
+    } else {
+      _nothingUnderstood();
+    }
   }
 
   /// The recognizer ended with nothing it could use: a quiet stretch, or a
@@ -568,6 +820,11 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
   void _nothingUnderstood() {
     if (state.orb.phase != OrbPhase.listening) return;
     final lasted = DateTime.now().difference(_listenStarted);
+    if (_wakeMode && (lasted >= _timings.quickEnd || _quickEnds >= 1)) {
+      _quickEnds = 0;
+      unawaited(_toWaiting());
+      return;
+    }
     if (lasted >= _timings.quickEnd) {
       _quickEnds = 0;
       _listen();
@@ -648,7 +905,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     if (state.orb.reason != PauseReason.confirm) return;
     _orb(OrbEvent.orbTapped);
     _set(state.copyWith(clearPending: true));
-    if (state.orb.phase == OrbPhase.listening) _listen();
+    _afterTurn();
   }
 
   void _onAnswer(SpeechHeard heard) {
@@ -785,7 +1042,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
       }
     }
     _orb(OrbEvent.replyFinished);
-    if (state.orb.phase == OrbPhase.listening) _listen();
+    _afterTurn();
   }
 
   /// The song this turn put on, or null when it put on none: it started no
@@ -874,7 +1131,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
       default:
         // Nothing came of it (a step that was stopped or turned away).
         _orb(OrbEvent.replyFinished);
-        if (state.orb.phase == OrbPhase.listening) _listen();
+        _afterTurn();
     }
   }
 
@@ -894,7 +1151,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     if (prompt is CallContactsOff) {
       // A statement with a button, not a question: the orb listens as usual.
       _orb(OrbEvent.replyFinished);
-      if (state.orb.phase == OrbPhase.listening) _listen();
+      _afterTurn();
       return;
     }
     _orb(OrbEvent.callAsked);
@@ -907,7 +1164,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     await _speakCall(line);
     if (turn != _turnId) return;
     _orb(OrbEvent.replyFinished);
-    if (state.orb.phase == OrbPhase.listening) _listen();
+    _afterTurn();
   }
 
   Future<void> _speakCall(String line) async {
@@ -1007,7 +1264,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     final prompt = _chat.state.callPrompt;
     if (prompt == null) {
       _orb(OrbEvent.replyFinished);
-      if (state.orb.phase == OrbPhase.listening) _listen();
+      _afterTurn();
       return;
     }
     _set(state.copyWith(heard: text));
@@ -1140,6 +1397,7 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
             await _audio.begin();
             _focusHeld = true;
             _grabbed = false;
+            _lostForGood = false;
             _wake();
           case PauseReason.call:
             _cancelByTap();
@@ -1222,7 +1480,15 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
         final next = _afterRelease;
         _afterRelease = null;
         next?.call();
+        // A call ended: the orb waits for the wake word again. Not after
+        // another app took the audio for good, which needs a tap.
+        if (_wakeMode &&
+            !_lostForGood &&
+            state.orb.reason == PauseReason.audioTaken) {
+          unawaited(_toWaiting());
+        }
       case AudioFocusChange.lostForGood:
+        _lostForGood = true;
         unawaited(_audioLost());
       case AudioFocusChange.lostForNow:
         _focusHeld = false;
@@ -1294,14 +1560,28 @@ class VoiceController extends AutoDisposeNotifier<VoiceState> {
     // Not awaited: the answer to a cancel carries nothing the next steps need.
     unawaited(_focusSub?.cancel());
     _focusSub = null;
+    unawaited(_wakeSub?.cancel());
+    _wakeSub = null;
     // A question about a call that still waits goes with the page, and
     // nothing is dialed. After a hand-off the call is already going: the turn
     // that opens the dialer is not stopped, or it would never open.
     if (!_keepPaused && !_disposed) _dropHeldCall();
     await _queue.stop();
     if (!_keepPaused) _chat.cancel();
+    await _shutdownWake();
     await _input.cancel();
     await _unduck();
     if (_audioOpen) await _audio.end();
+  }
+
+  /// The detector lets go of the microphone and the model, for good.
+  Future<void> _shutdownWake() async {
+    if (!_wakeMode) return;
+    await _releaseWake();
+    try {
+      await _detector.dispose();
+    } on Object {
+      // Gone either way.
+    }
   }
 }

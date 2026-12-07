@@ -57,6 +57,10 @@ void main() {
         PauseReason.micOff,
         PauseReason.confirm,
         PauseReason.audioTaken,
+        // Only the controller's own "back to waiting" event, sent when voice
+        // mode waits for the wake word. A quiet listen never sends it
+        // without a wake word to wait for.
+        PauseReason.waiting,
       };
       for (final event in OrbEvent.values) {
         final next = reduceOrb(listening, event);
@@ -302,6 +306,69 @@ void main() {
         OrbEvent.failed,
       ]);
       expect(s.phase, OrbPhase.listening);
+    });
+  });
+
+  group('waiting for the wake word', () {
+    const waiting = OrbState(OrbPhase.paused, reason: PauseReason.waiting);
+
+    test('an opened orb can wait instead of listening', () {
+      expect(_run([OrbEvent.waiting]), waiting);
+    });
+
+    test('the wake word moves waiting to listening', () {
+      expect(_run([OrbEvent.waiting, OrbEvent.woke]).phase, OrbPhase.listening);
+    });
+
+    test('a tap moves waiting to listening, as it does a pause', () {
+      final s = _run([OrbEvent.waiting, OrbEvent.orbTapped]);
+      expect(s.phase, OrbPhase.listening);
+    });
+
+    test('the wake word does nothing anywhere but waiting', () {
+      for (final s in const [
+        OrbState(OrbPhase.listening),
+        OrbState(OrbPhase.thinking),
+        OrbState(OrbPhase.speaking),
+        OrbState(OrbPhase.paused, reason: PauseReason.micOff),
+        OrbState(OrbPhase.paused, reason: PauseReason.audioTaken),
+        OrbState(OrbPhase.paused, reason: PauseReason.confirm),
+      ]) {
+        expect(reduceOrb(s, OrbEvent.woke), s, reason: '$s');
+      }
+    });
+
+    test('the wake word tries a failed turn again, as a tap does', () {
+      const failed = OrbState(OrbPhase.paused, reason: PauseReason.error);
+      expect(reduceOrb(failed, OrbEvent.woke).phase, OrbPhase.listening);
+    });
+
+    test('a finished command goes back to waiting, never to a closed mic', () {
+      final s = _run([
+        OrbEvent.waiting,
+        OrbEvent.woke,
+        OrbEvent.transcriptSent,
+        OrbEvent.speechStarted,
+        OrbEvent.waiting,
+      ]);
+      expect(s, waiting);
+    });
+
+    test('waiting never overrides a microphone that is off', () {
+      const off = OrbState(OrbPhase.paused, reason: PauseReason.micOff);
+      expect(reduceOrb(off, OrbEvent.waiting), off);
+    });
+
+    test('a call that takes the audio pauses waiting, and waiting returns '
+        'after it', () {
+      final taken = _run([OrbEvent.waiting, OrbEvent.audioLost]);
+      expect(taken.reason, PauseReason.audioTaken);
+      expect(reduceOrb(taken, OrbEvent.waiting), waiting);
+    });
+
+    test('a failed turn is not turned into waiting by a late event', () {
+      const failed = OrbState(OrbPhase.paused, reason: PauseReason.error);
+      expect(reduceOrb(failed, OrbEvent.waiting), failed);
     });
   });
 }
