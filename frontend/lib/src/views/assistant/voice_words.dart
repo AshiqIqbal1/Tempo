@@ -37,6 +37,7 @@ class VoiceWords {
     this.dots = false,
     this.upFirst,
     this.openSettings = false,
+    this.waiting = false,
   });
 
   /// The orb's look. [OrbPhase.paused] with [dim] is the board's "idle dim"
@@ -66,6 +67,9 @@ class VoiceWords {
 
   /// The filled Open settings pill, the one button of voice mode.
   final bool openSettings;
+
+  /// The orb waits for "hey Tempo" (and not for a tap alone).
+  final bool waiting;
 
   /// The line at the bottom of the page.
   final String hint;
@@ -250,6 +254,8 @@ VoiceWords _paused(VoiceState v, {required bool captions}) {
         sub: call?.words.detail,
         hint: 'Tap the orb to cancel.',
       );
+    case PauseReason.waiting:
+      return _waiting(v, captions: captions);
     case PauseReason.none:
       return const VoiceWords(
         phase: OrbPhase.paused,
@@ -258,6 +264,40 @@ VoiceWords _paused(VoiceState v, {required bool captions}) {
         hint: _swipe,
       );
   }
+}
+
+/// The calm look between commands: the last answer stays, as it does while
+/// the orb listens, and otherwise the orb says what wakes it.
+VoiceWords _waiting(VoiceState v, {required bool captions}) {
+  if (v.wakeFailed) {
+    // The detector is not working: the orb listens when it is tapped.
+    return VoiceWords(
+      phase: OrbPhase.paused,
+      headline: 'Tap the orb to talk',
+      sub: v.wakeNotice
+          ? 'Hey Tempo is not working on this phone, so Tempo listens '
+                'when you tap.'
+          : null,
+      hint: _swipe,
+    );
+  }
+  const hint = 'Say "Hey Tempo", or tap the orb. $_swipe';
+  if (captions && v.reply.isNotEmpty) {
+    return VoiceWords(
+      phase: OrbPhase.paused,
+      waiting: true,
+      reply: _spans(v.reply, v.upFirst),
+      upFirst: v.upFirst,
+      hint: hint,
+    );
+  }
+  return const VoiceWords(
+    phase: OrbPhase.paused,
+    waiting: true,
+    headline: 'Say "Hey Tempo"',
+    sub: 'Or tap the orb.',
+    hint: hint,
+  );
 }
 
 /// [text] split at its last word: the part that is done and the word still

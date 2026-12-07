@@ -17,6 +17,7 @@ import 'package:tempo/src/data/providers.dart';
 import '../support/screen_harness.dart';
 import 'fake_playback.dart';
 import 'fake_voice.dart';
+import 'fake_wake.dart';
 import 'support.dart';
 
 /// Everything the assistant screens talk to, faked: the server, the player,
@@ -34,6 +35,10 @@ class AssistantUi {
     if (settings != null) storage.writeSettings(settings);
     if (available != null) storage.writeAvailable(scope, available);
     client.autoFinish = true;
+    // Voice mode listens as it did, hands free, unless a test turns the wake
+    // word on.
+    wake.supported = false;
+    input.mic = wake.mic;
   }
 
   static const scope = 'test|ana';
@@ -47,6 +52,8 @@ class AssistantUi {
   final input = FakeSpeechInput();
   final client = FakeSpeechClient();
   final audio = FakeVoiceAudio();
+  final wake = FakeWakeWord();
+  final cue = FakeWakeCue();
   final FakeMic micPort;
 
   /// What the phone says about its connection: true is no connection.
@@ -93,6 +100,8 @@ class AssistantUi {
     micPermissionProvider.overrideWithValue(micPort),
     voiceAudioProvider.overrideWithValue(audio),
     voiceTimingsProvider.overrideWithValue(timings),
+    wakeWordProvider.overrideWithValue(wake),
+    wakeCueProvider.overrideWithValue(cue),
     playlistRepositoryProvider.overrideWithValue(playlists),
   ];
 

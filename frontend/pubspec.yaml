@@ -48,6 +48,7 @@ dependencies:
   flutter_tts: ^4.2.5
   permission_handler: ^12.0.1
   url_launcher: ^6.3.3
+  sherpa_onnx: ^2.0.3
 
 dev_dependencies:
   flutter_test:
@@ -69,6 +70,9 @@ dev_dependencies:
 
 # The following section is specific to Flutter packages.
 flutter:
+
+  assets:
+    - assets/wake/
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in

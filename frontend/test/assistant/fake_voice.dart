@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:tempo/src/assistant/speech.dart';
 import 'package:tempo/src/assistant/voice_ports.dart';
 
+import 'fake_wake.dart';
+
 /// A voice the test finishes by hand, or that finishes by itself.
 class FakeSpeechClient implements SpeechClient {
   final List<String> spoken = [];
@@ -73,6 +75,9 @@ class FakeSpeechInput implements SpeechInput {
   bool get listening => _onHeard != null && _active;
   bool _active = false;
 
+  /// When set, says when the recognizer takes and lets go of the microphone.
+  MicLog? mic;
+
   /// What the phone's recognizer does with the audio focus: it asks for it
   /// when a listen starts, keeps it for the whole listen, and gives it back
   /// when the listen ends, however it ends (the app cancels it, it finishes,
@@ -113,6 +118,7 @@ class FakeSpeechInput implements SpeechInput {
   }) async {
     listens++;
     _active = true;
+    mic?.inputStart();
     _takeFocus();
     _onHeard = onHeard;
     _onEnd = onEnd;
@@ -123,6 +129,7 @@ class FakeSpeechInput implements SpeechInput {
   Future<void> stop() async {
     stops++;
     _active = false;
+    mic?.inputEnd();
     _giveFocusBack();
   }
 
@@ -130,6 +137,7 @@ class FakeSpeechInput implements SpeechInput {
   Future<void> cancel() async {
     cancels++;
     _active = false;
+    mic?.inputEnd();
     _giveFocusBack();
   }
 
@@ -145,16 +153,19 @@ class FakeSpeechInput implements SpeechInput {
   void say(String text, {double confidence = 0.9}) {
     _onHeard?.call(SpeechHeard(text, isFinal: true, confidence: confidence));
     _onEnd?.call(SpeechEnd.finished);
+    mic?.inputEnd();
     _giveFocusBack();
   }
 
   void heardNothing() {
     _onEnd?.call(SpeechEnd.nothingHeard);
+    mic?.inputEnd();
     _giveFocusBack();
   }
 
   void fail() {
     _onEnd?.call(SpeechEnd.failed);
+    mic?.inputEnd();
     _giveFocusBack();
   }
 }

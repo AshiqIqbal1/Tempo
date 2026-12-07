@@ -29,6 +29,10 @@ enum PauseReason {
 
   /// The turn failed.
   error,
+
+  /// Voice mode waits for "hey Tempo". The microphone is closed to the
+  /// recognizer, the wake word detector has it, and a tap on the orb talks.
+  waiting,
 }
 
 enum OrbEvent {
@@ -63,6 +67,13 @@ enum OrbEvent {
 
   /// The turn failed.
   failed,
+
+  /// A turn, or a listen that heard nothing, is over and the orb goes back to
+  /// waiting for the wake word.
+  waiting,
+
+  /// The wake word was heard.
+  woke,
 }
 
 @immutable
@@ -128,6 +139,21 @@ OrbState reduceOrb(OrbState s, OrbEvent e) {
     case OrbEvent.failed:
       return busy
           ? const OrbState(OrbPhase.paused, reason: PauseReason.error)
+          : s;
+    case OrbEvent.waiting:
+      // A microphone that is off, or a turn that failed, is not hidden by a
+      // quiet orb: the person has to see why it is not answering.
+      if (paused &&
+          (s.reason == PauseReason.micOff || s.reason == PauseReason.error)) {
+        return s;
+      }
+      return const OrbState(OrbPhase.paused, reason: PauseReason.waiting);
+    case OrbEvent.woke:
+      // Waiting wakes, and so does a failed turn: "hey Tempo" is as good as a
+      // tap for trying again.
+      return paused &&
+              (s.reason == PauseReason.waiting || s.reason == PauseReason.error)
+          ? _listening
           : s;
   }
 }
